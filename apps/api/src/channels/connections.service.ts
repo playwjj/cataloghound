@@ -10,6 +10,8 @@ import { parseJson } from '../common/json.js';
 import { maskSecret, SecretBox } from '../common/secrets.js';
 import type { ChannelAdapter, ConnectionConfig, FieldSpec } from './adapter.js';
 import { AdapterRegistry } from './adapters.js';
+import { ChangeFeed } from '../events/change-feed.js';
+import { DEFAULT_SYNC_SETTINGS, readSyncSettings } from './sync-settings.js';
 
 export const CONNECTION_STATUSES = ['active', 'disabled'] as const;
 const TEST_TIMEOUT_MS = 15_000;
@@ -62,6 +64,7 @@ export class ConnectionsService {
     @Inject(APP_CONFIG) cfg: AppConfig,
     private readonly audit: AuditService,
     private readonly registry: AdapterRegistry,
+    private readonly feed: ChangeFeed,
   ) {
     this.box = new SecretBox(cfg.secretKey);
   }
@@ -87,6 +90,9 @@ export class ConnectionsService {
         ? { at: c.last_tested_at, ok: c.last_test_ok === 1, message: c.last_test_message }
         : null,
       users: users.map((u) => ({ id: u.id, username: u.username, displayName: u.display_name })),
+      capabilities: this.registry.has(c.platform) ? this.registry.get(c.platform).capabilities : [],
+      syncSettings: readSyncSettings(c.sync_settings),
+      lastOrderPullAt: c.last_order_pull_at,
       archivedAt: c.archived_at,
       createdAt: c.created_at,
       updatedAt: c.updated_at,
@@ -164,6 +170,8 @@ export class ConnectionsService {
     const credentials = pick(adapter.credentialFields, input.credentials, 'credentials');
     const absent = [...missing(adapter.settingsFields, settings), ...missing(adapter.credentialFields, credentials)];
     if (absent.length) throw invalid('Missing required fields', { missing: absent });
+    const credError = adapter.validateCredentials?.(credentials);
+    if (credError) throw invalid(credError);
     const userIds = await this.validateUsers(input.userIds ?? []);
     const dup = await this.db
       .selectFrom('channel_connections')
@@ -189,6 +197,13 @@ export class ConnectionsService {
           last_test_ok: null,
           last_test_message: null,
           archived_at: null,
+          sync_settings: JSON.stringify(DEFAULT_SYNC_SETTINGS),
+          // Sync starts now: earlier changes and orders are not replayed.
+          feed_cursor: await this.feed.head(),
+          orders_cursor: now.toISOString(),
+          last_order_pull_at: null,
+          sync_lock: null,
+          sync_lock_at: null,
           created_by: actor.userId,
           created_at: now,
           updated_at: now,
@@ -249,6 +264,8 @@ export class ConnectionsService {
       credentialsChanged = Object.keys(given);
       if (credentialsChanged.length) {
         const merged = { ...this.credentialsOf(c), ...given };
+        const credError = adapter.validateCredentials?.(merged);
+        if (credError) throw invalid(credError);
         Object.assign(patch, this.seal(adapter, merged));
       }
     }
@@ -352,6 +369,18 @@ export class ConnectionsService {
         'Stored credentials cannot be decrypted (was SECRET_KEY changed?). Enter them again.',
       );
     }
+  }
+
+  /** Store an internal secret (e.g. a generated webhook secret) next to the user's credentials. */
+  async setInternalCredential(id: string, key: string, value: string) {
+    const c = await this.row(id);
+    const adapter = this.registry.get(c.platform);
+    const merged = { ...this.credentialsOf(c), [key]: value };
+    await this.db
+      .updateTable('channel_connections')
+      .set({ ...this.seal(adapter, merged), updated_at: new Date() })
+      .where('id', '=', id)
+      .execute();
   }
 
   /** Decrypted configuration for adapters. Internal use only: never return it from the API. */

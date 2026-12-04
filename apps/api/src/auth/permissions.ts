@@ -9,6 +9,7 @@ export const PERMISSIONS = {
   'inventory.locations': 'Manage locations (warehouses)',
   'pricing.write': 'Edit prices',
   'sync.operate': 'Trigger sync jobs and resolve conflicts',
+  'orders.read': 'View orders pulled from channels',
   'channels.manage': 'Manage channel connections and credentials',
   'users.manage': 'Manage administrators',
   'roles.manage': 'Manage roles and permissions',
@@ -50,19 +51,19 @@ export const PRESET_ROLES: Array<{
     code: 'warehouse',
     name: 'Warehouse',
     description: 'Records stock movements and counts; cannot edit product data',
-    permissions: ['catalog.read', 'inventory.read', 'inventory.write'],
+    permissions: ['catalog.read', 'inventory.read', 'inventory.write', 'orders.read'],
   },
   {
     code: 'sync_operator',
     name: 'Sync operator',
     description: 'Triggers sync and resolves conflicts; cannot edit product data',
-    permissions: ['catalog.read', 'inventory.read', 'sync.operate'],
+    permissions: ['catalog.read', 'inventory.read', 'sync.operate', 'orders.read'],
   },
   {
     code: 'readonly',
     name: 'Read only',
-    description: 'Read-only access to the product library and inventory',
-    permissions: ['catalog.read', 'inventory.read'],
+    description: 'Read-only access to the product library, inventory and orders',
+    permissions: ['catalog.read', 'inventory.read', 'orders.read'],
   },
 ];
 

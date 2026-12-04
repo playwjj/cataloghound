@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import type { Actor } from '../auth/actor.js';
 import { AuditService, type Executor } from '../audit/audit.service.js';
 import { DATABASE, type Database } from '../db/database.js';
+import { ChangeFeed, TOPICS } from '../events/change-feed.js';
 import { ApiError, invalid, notFound } from '../common/errors.js';
 import { newId } from '../common/ids.js';
 import { toBool, type Page } from '../common/pagination.js';
@@ -65,6 +66,7 @@ export class InventoryService {
   constructor(
     @Inject(DATABASE) private readonly db: Database,
     private readonly audit: AuditService,
+    private readonly feed: ChangeFeed,
   ) {}
 
   /** Called when a variant is created: one inventory item per SKU. */
@@ -110,6 +112,22 @@ export class InventoryService {
         }
         throw e;
       }
+    }
+  }
+
+  /**
+   * Apply a movement inside the caller's transaction (e.g. order import, which
+   * must update its own rows atomically with the stock change). The caller
+   * handles deadlock retries. Returns the movement id.
+   */
+  async moveInTransaction(trx: Executor, actor: Actor, input: MovementInput): Promise<string> {
+    try {
+      return await this.moveInTrx(trx, actor, input, null);
+    } catch (e) {
+      if (e instanceof MovementError) {
+        throw new ApiError(HttpStatus.UNPROCESSABLE_ENTITY, 'inventory_rejected', e.message, e.details);
+      }
+      throw e;
     }
   }
 
@@ -284,6 +302,12 @@ export class InventoryService {
         .where('location_id', '=', locationId)
         .execute();
     }
+    await this.feed.emit(
+      trx,
+      TOPICS.inventoryChanged,
+      'inventory_item',
+      ledger.map((e) => e.key.split('|')[0]!),
+    );
     await this.audit.record(
       actor,
       {

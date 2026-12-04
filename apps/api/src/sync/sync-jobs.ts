@@ -1,0 +1,416 @@
+import { Injectable } from '@nestjs/common';
+import { SYSTEM_ACTOR } from '../auth/actor.js';
+import { ProductsService } from '../catalog/products.service.js';
+import { MappingsService } from '../channels/mappings.service.js';
+import type { InventorySet, RemoteProduct } from '../channels/model.js';
+import { ApiError } from '../common/errors.js';
+import { PermanentJobError, type JobHandler } from '../jobs/jobs.types.js';
+import { OrdersService } from '../orders/orders.service.js';
+import { PricesService } from '../pricing/prices.service.js';
+import { ProductSync, type PushOutcome } from './product-sync.js';
+import { SyncBase, type SyncRun } from './sync-base.js';
+
+export const SYNC_JOB = {
+  pushProducts: 'sync.products.push',
+  pushInventory: 'sync.inventory.push',
+  pullOrders: 'sync.orders.pull',
+  linkProducts: 'sync.products.link',
+} as const;
+
+export interface PushProductsPayload {
+  productIds?: string[];
+  all?: boolean;
+}
+export interface PushInventoryPayload {
+  inventoryItemIds?: string[];
+  all?: boolean;
+}
+export interface LinkPayload {
+  importUnmatched?: boolean;
+}
+
+function message(e: unknown) {
+  if (e instanceof ApiError) {
+    const body = e.getResponse() as { error: { message: string; details?: any } };
+    const d = body.error.details;
+    return d?.missing ? `${body.error.message}: ${d.missing.join(', ')}` : body.error.message;
+  }
+  return e instanceof Error ? e.message : String(e);
+}
+
+@Injectable()
+export class SyncJobs {
+  constructor(
+    private readonly base: SyncBase,
+    private readonly productSync: ProductSync,
+    private readonly orders: OrdersService,
+    private readonly mappings: MappingsService,
+    private readonly products: ProductsService,
+    private readonly prices: PricesService,
+  ) {}
+
+  private get db() {
+    return this.base.db;
+  }
+
+  handlers(): JobHandler[] {
+    return [
+      { type: SYNC_JOB.pushProducts, maxAttempts: 5, run: (ctx) => this.base.run(ctx, (r) => this.pushProducts(r)) },
+      { type: SYNC_JOB.pushInventory, maxAttempts: 5, run: (ctx) => this.base.run(ctx, (r) => this.pushInventory(r)) },
+      { type: SYNC_JOB.pullOrders, maxAttempts: 5, run: (ctx) => this.base.run(ctx, (r) => this.pullOrders(r)) },
+      { type: SYNC_JOB.linkProducts, maxAttempts: 2, run: (ctx) => this.base.run(ctx, (r) => this.linkProducts(r)) },
+    ];
+  }
+
+  // ------------------------------------------------------------ products
+
+  private async pushProducts(run: SyncRun) {
+    const payload = run.ctx.job.payload as PushProductsPayload;
+    let ids = [...new Set(payload.productIds ?? [])];
+    if (payload.all) {
+      const mapped = await this.db
+        .selectFrom('channel_mappings')
+        .select('internal_id')
+        .where('connection_id', '=', run.connection.id)
+        .where('object_type', '=', 'product')
+        .execute();
+      const published = await this.db
+        .selectFrom('products')
+        .select('id')
+        .where('status', '=', 'published')
+        .orderBy('code')
+        .execute();
+      ids = [...new Set([...published.map((p) => p.id), ...mapped.map((m) => m.internal_id)])];
+    }
+    const counts: Record<PushOutcome | 'failed', number> = { created: 0, updated: 0, linked: 0, skipped: 0, unchanged: 0, failed: 0 };
+    const errors: Array<{ productId: string; message: string }> = [];
+    await run.ctx.progress(0, ids.length);
+    for (const [i, id] of ids.entries()) {
+      try {
+        counts[await this.productSync.push(run, id)]++;
+      } catch (e) {
+        if (e instanceof PermanentJobError) throw e;
+        counts.failed++;
+        const msg = message(e);
+        if (errors.length < 200) errors.push({ productId: id, message: msg });
+        await this.base.recordError(run.connection.id, 'product', id, msg);
+        await run.ctx.log('error', `Product ${id}: ${msg}`);
+      }
+      await run.ctx.progress(i + 1);
+    }
+    await run.ctx.log(
+      counts.failed ? 'warn' : 'info',
+      `Created ${counts.created}, updated ${counts.updated}, linked ${counts.linked}, skipped ${counts.skipped}, failed ${counts.failed}`,
+    );
+    return { ...counts, errors };
+  }
+
+  // ----------------------------------------------------------- inventory
+
+  /**
+   * Push "available" per mapped item and channel location. Orders are pulled
+   * first so sales on the channel are booked before we overwrite its stock.
+   * Shopify sets are compare-and-set against the last pushed value: if the
+   * channel moved meanwhile, we re-read and set again (the library is authoritative).
+   */
+  private async pushInventory(run: SyncRun) {
+    const payload = run.ctx.job.payload as PushInventoryPayload;
+    if (run.settings.pullOrders) {
+      try {
+        await this.pullOrders(run);
+      } catch (e) {
+        await run.ctx.log('warn', `Order pull before inventory push failed: ${message(e)}`);
+      }
+    }
+    const map = run.settings.locationMap;
+    const internalLocations = Object.keys(map);
+    if (!internalLocations.length) {
+      await run.ctx.log('warn', 'No locations are mapped in the sync settings; nothing to push');
+      return { pushed: 0, unchanged: 0, failed: 0 };
+    }
+    let itemQuery = this.db
+      .selectFrom('channel_mappings as im')
+      .innerJoin('inventory_items', 'inventory_items.id', 'im.internal_id')
+      .innerJoin('channel_mappings as vm', (j) =>
+        j
+          .onRef('vm.internal_id', '=', 'inventory_items.variant_id')
+          .on('vm.object_type', '=', 'variant')
+          .on('vm.connection_id', '=', run.connection.id),
+      )
+      .innerJoin('variants', 'variants.id', 'inventory_items.variant_id')
+      .innerJoin('channel_mappings as pm', (j) =>
+        j
+          .onRef('pm.internal_id', '=', 'variants.product_id')
+          .on('pm.object_type', '=', 'product')
+          .on('pm.connection_id', '=', run.connection.id),
+      )
+      .select([
+        'inventory_items.id as item_id',
+        'inventory_items.tracked',
+        'variants.sku',
+        'im.external_id as item_ext',
+        'vm.external_id as variant_ext',
+        'pm.external_id as product_ext',
+      ])
+      .where('im.connection_id', '=', run.connection.id)
+      .where('im.object_type', '=', 'inventory_item');
+    if (!payload.all) {
+      const ids = [...new Set(payload.inventoryItemIds ?? [])];
+      if (!ids.length) return { pushed: 0, unchanged: 0, failed: 0 };
+      itemQuery = itemQuery.where('inventory_items.id', 'in', ids);
+    }
+    const items = (await itemQuery.execute()).filter((r) => r.tracked);
+    if (!items.length) return { pushed: 0, unchanged: 0, failed: 0 };
+
+    const levels = await this.db
+      .selectFrom('inventory_levels')
+      .select(['inventory_item_id', 'location_id', 'available'])
+      .where('inventory_item_id', 'in', items.map((i) => i.item_id))
+      .where('location_id', 'in', internalLocations)
+      .execute();
+    const state = await this.db
+      .selectFrom('channel_inventory_state')
+      .selectAll()
+      .where('connection_id', '=', run.connection.id)
+      .where('inventory_item_id', 'in', items.map((i) => i.item_id))
+      .execute();
+    const last = new Map(state.map((s) => [`${s.inventory_item_id}|${s.external_location_id}`, s.quantity]));
+    const externalLocations = [...new Set(Object.values(map))];
+
+    const sets: Array<InventorySet & { itemId: string; sku: string }> = [];
+    let unchanged = 0;
+    for (const it of items) {
+      for (const ext of externalLocations) {
+        const qty = levels
+          .filter((l) => l.inventory_item_id === it.item_id && map[l.location_id] === ext)
+          .reduce((sum, l) => sum + Number(l.available), 0);
+        const quantity = Math.max(0, qty);
+        const prev = last.get(`${it.item_id}|${ext}`);
+        if (prev === quantity && !payload.all) {
+          unchanged++;
+          continue;
+        }
+        sets.push({
+          itemId: it.item_id,
+          sku: it.sku,
+          inventoryItemExternalId: it.item_ext,
+          variantExternalId: it.variant_ext,
+          productExternalId: it.product_ext,
+          locationExternalId: ext,
+          quantity,
+          changeFrom: prev ?? null,
+        });
+      }
+    }
+    await run.ctx.progress(0, sets.length);
+    let pushed = 0;
+    let failed = 0;
+    const save = async (s: (typeof sets)[number]) => {
+      const now = new Date();
+      await this.db
+        .insertInto('channel_inventory_state')
+        .values({
+          connection_id: run.connection.id,
+          inventory_item_id: s.itemId,
+          external_location_id: s.locationExternalId,
+          quantity: s.quantity,
+          pushed_at: now,
+        })
+        .onDuplicateKeyUpdate({ quantity: s.quantity, pushed_at: now })
+        .execute();
+    };
+    for (let i = 0; i < sets.length; i += 100) {
+      const chunk = sets.slice(i, i + 100);
+      const results = await run.client.setInventory(chunk, `inv-${run.ctx.job.id}-${run.ctx.job.attempt}-${i}`);
+      for (const [j, r] of results.entries()) {
+        const s = chunk[j]!;
+        if (r.ok) {
+          pushed++;
+          await save(s);
+        } else if (r.stale) {
+          if (r.current === s.quantity) {
+            pushed++;
+            await save(s);
+            continue;
+          }
+          // The channel changed outside our knowledge (e.g. staff edit): the library wins.
+          const [retry] = await run.client.setInventory(
+            [{ ...s, changeFrom: r.current }],
+            `inv-${run.ctx.job.id}-${run.ctx.job.attempt}-${i}-${j}-r`,
+          );
+          if (retry?.ok) {
+            pushed++;
+            await save(s);
+            await run.ctx.log('warn', `${s.sku}: channel stock was ${r.current ?? 'unknown'}, set to ${s.quantity}`);
+          } else {
+            failed++;
+            await run.ctx.log('error', `${s.sku}: stock changed on the channel while pushing; will retry next time`);
+          }
+        } else {
+          failed++;
+          await run.ctx.log('error', `${s.sku}: ${r.message}`);
+        }
+      }
+      await run.ctx.progress(Math.min(sets.length, i + chunk.length));
+    }
+    await run.ctx.log(failed ? 'warn' : 'info', `Stock pushed ${pushed}, unchanged ${unchanged}, failed ${failed}`);
+    if (failed && !pushed) throw new Error(`All ${failed} stock updates failed`);
+    return { pushed, unchanged, failed };
+  }
+
+  // -------------------------------------------------------------- orders
+
+  async pullOrders(run: SyncRun) {
+    const since = run.connection.orders_cursor ?? new Date().toISOString();
+    let page: string | null = null;
+    let newest = since;
+    let created = 0;
+    let updated = 0;
+    let problems = 0;
+    let pages = 0;
+    do {
+      const r = await run.client.pullOrders(since, page);
+      for (const o of r.orders) {
+        const res = await this.orders.importOrder(run.connection.id, o, {
+          orderLocationId: run.settings.orderLocationId,
+          actor: { ...SYSTEM_ACTOR, name: `sync: ${run.connection.name}` },
+        });
+        if (res.created) created++;
+        else updated++;
+        if (res.inventoryError) {
+          problems++;
+          await run.ctx.log('warn', `${o.name}: ${res.inventoryError}`);
+        }
+        if (o.updatedAt > newest) newest = o.updatedAt;
+      }
+      page = r.next;
+      await run.ctx.progress(created + updated);
+      if (++pages > 200) break;
+    } while (page);
+    // Platforms may report updates with the same second; the boundary is re-read next time (imports are idempotent).
+    await this.base.setOrdersCursor(run.connection.id, newest);
+    run.connection.orders_cursor = newest;
+    await run.ctx.log('info', `Orders new ${created}, updated ${updated}${problems ? `, with stock problems ${problems}` : ''}`);
+    return { created, updated, problems };
+  }
+
+  // ---------------------------------------------------------------- link
+
+  /**
+   * Onboard an existing store: match platform products to ours by SKU and
+   * record the links (no data is changed on either side). Optionally import
+   * unmatched platform products as drafts.
+   */
+  private async linkProducts(run: SyncRun) {
+    const payload = run.ctx.job.payload as LinkPayload;
+    let cursor: string | null = null;
+    let linked = 0;
+    let imported = 0;
+    let unmatched = 0;
+    let ambiguous = 0;
+    let seen = 0;
+    const unmatchedSkus: string[] = [];
+    do {
+      const r = await run.client.listProducts(cursor);
+      for (const remote of r.products) {
+        seen++;
+        const skus = remote.variants.map((v) => v.sku).filter(Boolean);
+        const ours = skus.length
+          ? await this.db.selectFrom('variants').select(['id', 'sku', 'product_id']).where('sku', 'in', skus).execute()
+          : [];
+        const productIds = [...new Set(ours.map((v) => v.product_id))];
+        if (productIds.length > 1) {
+          ambiguous++;
+          await run.ctx.log('warn', `${remote.title}: SKUs belong to ${productIds.length} different products; not linked`);
+          continue;
+        }
+        if (productIds.length === 1) {
+          const n = await this.productSync.link(run, productIds[0]!, remote, ours);
+          // Remember the channel values as the agreed base: the next push only sends what we change.
+          await this.seedState(run, productIds[0]!, remote, ours);
+          linked++;
+          if (n < remote.variants.length) {
+            await run.ctx.log('warn', `${remote.title}: ${remote.variants.length - n} channel variants have no matching SKU`);
+          }
+          continue;
+        }
+        if (payload.importUnmatched && skus.length === remote.variants.length && skus.length) {
+          try {
+            await this.importRemote(run, remote);
+            imported++;
+          } catch (e) {
+            await run.ctx.log('error', `${remote.title}: import failed: ${message(e)}`);
+          }
+        } else {
+          unmatched++;
+          if (unmatchedSkus.length < 200) unmatchedSkus.push(...skus.slice(0, 5));
+        }
+      }
+      cursor = r.next;
+      await run.ctx.progress(seen);
+    } while (cursor);
+    await run.ctx.log('info', `Channel products ${seen}: linked ${linked}, imported ${imported}, unmatched ${unmatched}, ambiguous ${ambiguous}`);
+    return { seen, linked, imported, unmatched, ambiguous, unmatchedSkus };
+  }
+
+  private async seedState(run: SyncRun, productId: string, remote: RemoteProduct, ours: Array<{ id: string; sku: string }>) {
+    const fields: Record<string, unknown> = {
+      title: remote.title,
+      descriptionHtml: remote.descriptionHtml,
+      vendor: remote.vendor,
+      productType: remote.productType,
+    };
+    const bySku = new Map(remote.variants.map((v) => [v.sku, v]));
+    for (const v of ours) {
+      const rv = bySku.get(v.sku);
+      if (!rv) continue;
+      fields[`variant:${v.id}:price`] = rv.price;
+      fields[`variant:${v.id}:compareAtPrice`] = rv.compareAtPrice;
+      fields[`variant:${v.id}:barcode`] = rv.barcode;
+    }
+    await this.base.saveState(run.connection.id, 'product', productId, { fields, pins: {} });
+  }
+
+  /** Create a draft product from a platform product and link it. */
+  private async importRemote(run: SyncRun, remote: RemoteProduct) {
+    const actor = { ...SYSTEM_ACTOR, name: `sync: ${run.connection.name}` };
+    const base = (remote.variants[0]?.sku || remote.externalId).toUpperCase().replace(/[^A-Z0-9._-]/g, '-').slice(0, 50);
+    let code = base;
+    for (let n = 2; await this.db.selectFrom('products').select('id').where('code', '=', code).executeTakeFirst(); n++) {
+      code = `${base}-${n}`;
+    }
+    const created = await this.db.transaction().execute(async (trx) => {
+      const p = await this.products.create(
+        actor,
+        {
+          code,
+          name: remote.title || code,
+          brand: remote.vendor || undefined,
+          description: remote.descriptionHtml || undefined,
+          options: remote.options,
+        },
+        trx,
+      );
+      const variants: Array<{ id: string; sku: string }> = [];
+      for (const v of remote.variants) {
+        const nv = await this.products.addVariant(
+          actor,
+          p.id,
+          { sku: v.sku, optionValues: v.optionValues, barcode: v.barcode, weightGrams: v.weightGrams },
+          trx,
+        );
+        variants.push({ id: nv.id, sku: v.sku });
+      }
+      return { productId: p.id, variants };
+    });
+    const currency = run.settings.currency;
+    if (currency) {
+      const items = remote.variants
+        .filter((v) => v.price)
+        .map((v) => ({ sku: v.sku, currency, amount: v.price!, compareAtAmount: v.compareAtPrice }));
+      if (items.length) await this.prices.batchUpsert(actor, items);
+    }
+    await this.productSync.link(run, created.productId, remote, created.variants);
+    await this.seedState(run, created.productId, remote, created.variants);
+  }
+}

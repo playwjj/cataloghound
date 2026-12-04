@@ -352,7 +352,7 @@ describe('permissions', () => {
     await app.get(RolesService).ensurePresets();
     const roles = (await root.get('/v1/roles')).body;
     const perms = (code: string) => roles.find((r: any) => r.code === code).permissions;
-    assert.deepEqual(perms('readonly'), ['catalog.read', 'inventory.read']);
+    assert.deepEqual(perms('readonly'), ['catalog.read', 'inventory.read', 'orders.read']);
     assert.deepEqual(perms('editor'), ['catalog.publish', 'catalog.read', 'inventory.read', 'pricing.write']);
     assert.ok(perms('admin').includes('inventory.locations'));
   });

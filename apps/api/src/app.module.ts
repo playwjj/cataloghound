@@ -25,6 +25,9 @@ import { TransferModule } from './transfer/transfer.module.js';
 import { JobWorker } from './jobs/job-worker.js';
 import { ChannelsModule } from './channels/channels.module.js';
 import { MetafieldsModule } from './metafields/metafields.module.js';
+import { ChangeFeedModule } from './events/change-feed.js';
+import { SyncModule } from './sync/sync.module.js';
+import { SyncDispatcher } from './sync/dispatcher.js';
 
 /** On start: run migrations, seed preset roles, create the first super admin. */
 @Injectable()
@@ -37,6 +40,7 @@ export class Bootstrap implements OnApplicationBootstrap {
     private readonly roles: RolesService,
     private readonly users: UsersService,
     private readonly worker: JobWorker,
+    private readonly dispatcher: SyncDispatcher,
   ) {}
 
   async onApplicationBootstrap() {
@@ -44,7 +48,10 @@ export class Bootstrap implements OnApplicationBootstrap {
     if (applied.length) this.logger.log(`Applied migrations: ${applied.join(', ')}`);
     await this.roles.ensurePresets();
     await this.ensureAdmin();
-    if (this.cfg.workerEnabled) this.worker.start();
+    if (this.cfg.workerEnabled) {
+      this.worker.start();
+      this.dispatcher.start();
+    }
   }
 
   private async ensureAdmin() {
@@ -147,6 +154,7 @@ export class SystemController {
 @Module({
   imports: [
     CoreModule,
+    ChangeFeedModule,
     AuditModule,
     AuthModule,
     SettingsModule,
@@ -160,6 +168,7 @@ export class SystemController {
     TransferModule,
     ChannelsModule,
     MetafieldsModule,
+    SyncModule,
   ],
   controllers: [SystemController],
   providers: [Bootstrap, { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor }],

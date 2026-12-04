@@ -14,11 +14,14 @@ import {
   List,
   Picture,
   Setting,
+  ShoppingCart,
+  Warning,
   Sort,
   Tickets,
   User,
   UserFilled,
 } from '@element-plus/icons-vue';
+import { api } from '../api';
 import { LOCALES, locale, setLocale, t } from '../i18n';
 import { can, logout, session } from '../session';
 import { loadDisplaySettings } from '../format';
@@ -27,6 +30,16 @@ import ChangePassword from './ChangePassword.vue';
 const route = useRoute();
 const router = useRouter();
 const pwOpen = ref(false);
+const conflicts = ref(0);
+
+async function loadSummary() {
+  if (!can('channels.manage') && !can('sync.operate')) return;
+  try {
+    conflicts.value = (await api.get('/sync/summary')).openConflicts;
+  } catch {
+    /* badge only */
+  }
+}
 
 const menu = computed(() =>
   [
@@ -45,13 +58,21 @@ const menu = computed(() =>
       any: ['catalog.read', 'inventory.read'],
     },
     { path: '/jobs', label: t('Jobs'), icon: Files },
+    { path: '/orders', label: t('Orders'), icon: ShoppingCart, perm: 'orders.read' },
     { path: '/channels', label: t('Channels'), icon: Connection, any: ['channels.manage', 'sync.operate'] },
+    {
+      path: '/sync/conflicts',
+      label: t('Sync conflicts'),
+      icon: Warning,
+      any: ['channels.manage', 'sync.operate'],
+      badge: conflicts.value,
+    },
     { path: '/users', label: t('Administrators'), icon: User, perm: 'users.manage' },
     { path: '/roles', label: t('Roles'), icon: UserFilled, perm: 'users.manage' },
     { path: '/api-tokens', label: t('API tokens'), icon: Key, perm: 'tokens.manage' },
     { path: '/audit', label: t('Audit log'), icon: Document, perm: 'audit.read' },
     { path: '/settings', label: t('Settings'), icon: Setting },
-  ].filter((m: { perm?: string; any?: string[] }) => (!m.perm || can(m.perm)) && (!m.any || m.any.some(can))),
+  ].filter((m: { perm?: string; any?: string[]; badge?: number }) => (!m.perm || can(m.perm)) && (!m.any || m.any.some(can))),
 );
 
 const active = computed(() => {
@@ -71,6 +92,7 @@ async function onCommand(cmd: string) {
 
 onMounted(() => {
   loadDisplaySettings();
+  loadSummary();
   if (session.me?.mustChangePassword) pwOpen.value = true;
 });
 </script>
@@ -83,6 +105,7 @@ onMounted(() => {
         <el-menu-item v-for="m in menu" :key="m.path" :index="m.path">
           <el-icon><component :is="m.icon" /></el-icon>
           <span>{{ m.label }}</span>
+          <el-badge v-if="'badge' in m && m.badge" :value="m.badge" class="menu-badge" />
         </el-menu-item>
       </el-menu>
     </el-aside>
@@ -116,6 +139,14 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.menu-badge {
+  margin-left: 8px;
+  line-height: 1;
+}
+.menu-badge :deep(.el-badge__content) {
+  position: static;
+  transform: none;
+}
 .aside {
   background: #fff;
   border-right: 1px solid #e4e7ed;

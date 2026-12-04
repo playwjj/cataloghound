@@ -31,6 +31,17 @@ const en: Record<string, string> = {
   'status.succeeded': 'Succeeded',
   'status.failed': 'Failed',
   'status.cancelled': 'Cancelled',
+  'financial.pending': 'Pending',
+  'financial.authorized': 'Authorized',
+  'financial.partially_paid': 'Partially paid',
+  'financial.paid': 'Paid',
+  'financial.partially_refunded': 'Partially refunded',
+  'financial.refunded': 'Refunded',
+  'financial.voided': 'Voided',
+  'financial.expired': 'Expired',
+  'fulfillment.unfulfilled': 'Unfulfilled',
+  'fulfillment.partially_fulfilled': 'Partially fulfilled',
+  'fulfillment.fulfilled': 'Fulfilled',
 };
 
 export default en;

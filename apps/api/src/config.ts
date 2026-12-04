@@ -22,6 +22,11 @@ export interface AppConfig {
   /** Run the background job worker in this process. */
   workerEnabled: boolean;
   workerConcurrency: number;
+  /**
+   * Public base URL of this instance (https://pim.example.com). Needed for
+   * channel webhooks and for platforms to fetch product images.
+   */
+  publicUrl: string | null;
   /** Directory of the built admin console (served as static files). */
   webDir: string;
   /** Initial super admin, created on first start when no user exists. */
@@ -59,6 +64,7 @@ export function loadConfig(): AppConfig {
     workerEnabled: env('WORKER_ENABLED', 'true') !== 'false',
     workerConcurrency: Math.max(1, Number(env('WORKER_CONCURRENCY', '2'))),
     webDir: env('WEB_DIR', '../web/dist'),
+    publicUrl: process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\/+$/, '') : null,
     bootstrapAdmin:
       adminUser && adminPass ? { username: adminUser, password: adminPass } : null,
   };

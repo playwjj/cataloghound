@@ -34,11 +34,13 @@ compose 起两个服务：api + MariaDB（官方镜像），api 等数据库健�
 - 配置全部走环境变量，清单以仓库根目录 `.env.example` 为准；所有密码类变量在首次启动前必须改掉。
 - `SECRET_KEY` 用于加密渠道凭证，一旦投入使用不得更换——更换后已存的渠道凭证将无法解密。
 - 需要备份的数据：数据库（compose 卷 `db-data` 或外部实例）、媒体卷（`media`，应用内路径 `/data/media`）、导入导出文件卷（`files`，`/data/files`，可选）、`.env` 文件本身。`SECRET_KEY` 丢失或更换后，已保存的渠道凭证无法解密，需要重新填写。
+- `PUBLIC_URL`：本服务对外可访问的 HTTPS 地址（如 `https://pim.example.com`）。渠道同步用它生成带签名的图片 URL（店铺从这里下载图片）和 Webhook 回调地址；不设置也能同步，但不推图片、不收 Webhook（订单按间隔轮询）。
+- Shopify 凭证：2026 年起新建的 Shopify 应用在 Dev Dashboard 创建，连接时填 Client ID 与 Client secret（服务端自动换取 access token）；旧的自定义应用仍可直接填 Admin API access token。Webhook 签名使用 Client secret 校验。
 - 后台任务（导入、导出、同步）默认在 API 进程内执行；如需拆分，给 API 设 `WORKER_ENABLED=false`，再用同一镜像运行 `node dist/worker.js`（可多个实例）。
 
 ## GitHub Actions（约定）
 
-仓库用 GitHub Actions 做两件事，workflow 文件随首个正式版本落地到 `.github/workflows/`：
+仓库用 GitHub Actions 做两件事，workflow 文件在 `.github/workflows/`：
 
 ### CI（`ci.yml`）
 
@@ -50,7 +52,8 @@ compose 起两个服务：api + MariaDB（官方镜像），api 等数据库健�
 ### 发布（`release.yml`）
 
 - 触发：推送版本 tag（`v*`）；
-- 步骤：先跑一遍与 CI 同等的检查 → 构建镜像 → 推送 Docker Hub `passport888/cataloghound`（tag 规则见下）→ 以该 tag 创建 GitHub Release，发布说明由提交记录生成后人工修订。
+- 步骤：先跑一遍与 CI 同等的检查 → 构建镜像 → 推送 Docker Hub `passport888/cataloghound`（tag 规则见下）→ 以该 tag 创建 GitHub Release，发布说明由提交记录生成后人工修订；tag 含 `-` 的标记为预发布（pre-release）。
+- 前置：仓库 Actions secrets 里配置 `DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`。
 
 ## Tag 与版本规范
 

@@ -165,14 +165,15 @@ onMounted(async () => {
       </div>
     </div>
     <el-alert type="info" :closable="false" style="margin-bottom: 12px">
-      {{ t('Connections store the API credentials of your stores, encrypted. Product, inventory and order sync arrive in the next release.') }}
+      {{ t('Connections store the API credentials of your stores, encrypted. Open a store to set up product, stock and order sync.') }}
     </el-alert>
     <el-card shadow="never">
       <el-empty v-if="!rows.length" :description="t('No stores connected yet')" />
       <el-table v-else :data="rows">
         <el-table-column :label="t('Name')" min-width="160">
           <template #default="{ row }">
-            <b>{{ row.name }}</b>
+            <router-link v-if="!row.archivedAt" :to="`/channels/${row.id}`"><b>{{ row.name }}</b></router-link>
+            <b v-else>{{ row.name }}</b>
             <div class="muted">{{ row.platformName }}</div>
           </template>
         </el-table-column>
@@ -203,9 +204,12 @@ onMounted(async () => {
             <el-tag v-for="u in row.users" :key="u.id" size="small" style="margin-right: 4px">{{ u.displayName }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column v-if="manage" width="250">
+        <el-table-column width="290">
           <template #default="{ row }">
             <template v-if="!row.archivedAt">
+              <el-button link type="primary" @click="$router.push(`/channels/${row.id}`)">{{ t('Sync') }}</el-button>
+            </template>
+            <template v-if="manage && !row.archivedAt">
               <el-button link :loading="testing === row.id" @click="test(row)">{{ t('Test') }}</el-button>
               <el-button link @click="openEdit(row)">{{ t('Edit') }}</el-button>
               <el-button v-if="row.status === 'active'" link @click="setStatus(row, 'disable')">{{ t('Disable') }}</el-button>

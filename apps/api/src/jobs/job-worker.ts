@@ -8,7 +8,7 @@ import type { JobsTable } from '../db/schema.js';
 import { randomToken } from '../common/ids.js';
 import { parseJson } from '../common/json.js';
 import { JobsService } from './jobs.service.js';
-import { JobCancelled, PermanentJobError, type JobContext } from './jobs.types.js';
+import { JobCancelled, JobDeferred, PermanentJobError, type JobContext } from './jobs.types.js';
 
 const POLL_MS = 1000;
 const STALE_AFTER_MS = 5 * 60_000;
@@ -214,6 +214,20 @@ export class JobWorker implements OnApplicationShutdown {
       await ctx.log('info', 'Succeeded');
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
+      if (e instanceof JobDeferred) {
+        await this.db
+          .updateTable('jobs')
+          .set({
+            status: 'queued',
+            attempts: sql`GREATEST(attempts - 1, 0)`,
+            run_after: new Date(Date.now() + e.delayMs),
+            locked_by: null,
+          })
+          .where('id', '=', job.id)
+          .execute();
+        await ctx.log('info', `Deferred: ${message}`);
+        return;
+      }
       if (e instanceof JobCancelled) {
         await this.finish(job.id, 'cancelled', null);
         await ctx.log('warn', 'Cancelled');

@@ -6,6 +6,7 @@ import { CurrentActor } from '../auth/actor.js';
 import { RequirePermissions } from '../auth/decorators.js';
 import { AuditService } from '../audit/audit.service.js';
 import { DATABASE, type Database } from '../db/database.js';
+import { ChangeFeed, TOPICS } from '../events/change-feed.js';
 import type { MetafieldsTable } from '../db/schema.js';
 import { invalid, notFound } from '../common/errors.js';
 import { newId } from '../common/ids.js';
@@ -131,6 +132,7 @@ export class MetafieldsService {
   constructor(
     @Inject(DATABASE) private readonly db: Database,
     private readonly audit: AuditService,
+    private readonly feed: ChangeFeed,
   ) {}
 
   private async assertOwner(ownerType: OwnerType, ownerId: string) {
@@ -188,6 +190,7 @@ export class MetafieldsService {
           })
           .execute();
       }
+      await this.feed.emit(trx, TOPICS.metafieldChanged, dto.ownerType, [dto.ownerId]);
       await this.audit.record(
         actor,
         {
@@ -212,6 +215,7 @@ export class MetafieldsService {
     if (!m) throw notFound('Metafield');
     await this.db.transaction().execute(async (trx) => {
       await trx.deleteFrom('metafields').where('id', '=', id).execute();
+      await this.feed.emit(trx, TOPICS.metafieldChanged, m.owner_type, [m.owner_id]);
       await this.audit.record(
         actor,
         {

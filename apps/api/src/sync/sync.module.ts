@@ -1,0 +1,379 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Inject,
+  Module,
+  OnModuleInit,
+  Param,
+  Post,
+  Put,
+  Query,
+  Req,
+} from '@nestjs/common';
+import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
+import { IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Max, Min } from 'class-validator';
+import type { Request } from 'express';
+import { can, CurrentActor, type Actor } from '../auth/actor.js';
+import { Public, RequirePermissions } from '../auth/decorators.js';
+import { AuditService } from '../audit/audit.service.js';
+import { CatalogModule } from '../catalog/catalog.module.js';
+import { AdapterRegistry } from '../channels/adapters.js';
+import { ChannelsModule } from '../channels/channels.module.js';
+import { ConnectionsService } from '../channels/connections.service.js';
+import { readSyncSettings, validateSyncSettings, type SyncSettings } from '../channels/sync-settings.js';
+import { APP_CONFIG, type AppConfig } from '../config.js';
+import { DATABASE, type Database } from '../db/database.js';
+import { ApiError, invalid, notFound } from '../common/errors.js';
+import { randomToken } from '../common/ids.js';
+import { PageQuery } from '../common/pagination.js';
+import { InventoryModule } from '../inventory/inventory.module.js';
+import { JobsService } from '../jobs/jobs.service.js';
+import { MetafieldsModule } from '../metafields/metafields.module.js';
+import { OrdersService } from '../orders/orders.service.js';
+import { PricingModule } from '../pricing/pricing.module.js';
+import { ConflictsService, RESOLUTIONS, type Resolution } from './conflicts.service.js';
+import { SyncDispatcher } from './dispatcher.js';
+import { ProductSync } from './product-sync.js';
+import { SyncBase } from './sync-base.js';
+import { SYNC_JOB, SyncJobs } from './sync-jobs.js';
+
+const toBoolean = ({ value }: { value: unknown }) => value === true || value === 'true' || value === '1';
+
+function requireAny(actor: Actor, ...perms: string[]) {
+  if (!perms.some((p) => can(actor, p))) {
+    throw new ApiError(HttpStatus.FORBIDDEN, 'forbidden', `Missing permission ${perms.join(' or ')}`, { missing: perms });
+  }
+}
+
+class SyncSettingsDto {
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() autoPushProducts?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() autoPushInventory?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() pullOrders?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) @Max(1440) orderPullMinutes?: number;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() currency?: string | null;
+  @ApiPropertyOptional({ enum: ['active', 'draft'] }) @IsOptional() @IsIn(['active', 'draft']) productStatus?: 'active' | 'draft';
+  @ApiPropertyOptional({ description: 'internal location id -> channel location id' })
+  @IsOptional()
+  @IsObject()
+  locationMap?: Record<string, string>;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() orderLocationId?: string | null;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() pushImages?: boolean;
+}
+
+class PushProductsDto {
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) productIds?: string[];
+  @ApiPropertyOptional({ description: 'All published products plus everything already on the channel' })
+  @IsOptional()
+  @IsBoolean()
+  all?: boolean;
+}
+
+class LinkDto {
+  @ApiPropertyOptional({ description: 'Create draft products for channel products without matching SKUs' })
+  @IsOptional()
+  @IsBoolean()
+  importUnmatched?: boolean;
+}
+
+class ConflictQuery extends PageQuery {
+  @ApiPropertyOptional({ enum: ['open', 'resolved'] }) @IsOptional() @IsIn(['open', 'resolved']) status?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() connectionId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() productId?: string;
+}
+
+class ResolveDto {
+  @ApiProperty({ enum: RESOLUTIONS, description: 'library = push our value; channel = take the channel value into the library' })
+  @IsIn(RESOLUTIONS)
+  resolution!: Resolution;
+}
+
+class OrderQuery extends PageQuery {
+  @ApiPropertyOptional({ description: 'Order name, email, customer or SKU' }) @IsOptional() @IsString() q?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() connectionId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() financialStatus?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() fulfillmentStatus?: string;
+  @ApiPropertyOptional({ description: 'Only orders with unmatched lines or stock problems' })
+  @IsOptional()
+  @Transform(toBoolean)
+  @IsBoolean()
+  problems?: boolean;
+}
+
+@ApiTags('sync')
+@Controller()
+export class SyncController {
+  constructor(
+    @Inject(DATABASE) private readonly db: Database,
+    @Inject(APP_CONFIG) private readonly cfg: AppConfig,
+    private readonly base: SyncBase,
+    private readonly connections: ConnectionsService,
+    private readonly registry: AdapterRegistry,
+    private readonly jobs: JobsService,
+    private readonly conflicts: ConflictsService,
+    private readonly audit: AuditService,
+  ) {}
+
+  private async operate(actor: Actor, id: string, capability?: string) {
+    requireAny(actor, 'sync.operate');
+    const c = await this.connections.assertCanOperate(actor, id);
+    const adapter = this.registry.get(c.platform);
+    if (!adapter.connect) throw invalid(`${adapter.displayName} does not support sync yet`);
+    if (capability && !adapter.capabilities.includes(capability as never)) {
+      throw invalid(`${adapter.displayName} does not support ${capability}`);
+    }
+    return c;
+  }
+
+  @Get('channels/connections/:id/remote-locations')
+  async remoteLocations(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    requireAny(actor, 'channels.manage', 'sync.operate');
+    await this.connections.get(actor, id);
+    const client = await this.base.client(id);
+    try {
+      return await client.listLocations();
+    } catch (e) {
+      throw invalid(`Could not read locations from the channel: ${(e as Error).message}`);
+    }
+  }
+
+  @Put('channels/connections/:id/sync-settings')
+  @RequirePermissions('channels.manage')
+  async setSettings(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: SyncSettingsDto) {
+    const c = await this.base.connection(id);
+    if (c.archived_at) throw invalid('The connection is archived');
+    const current = readSyncSettings(c.sync_settings);
+    const next = validateSyncSettings(dto as Partial<SyncSettings>, current);
+    const locIds = [...Object.keys(next.locationMap), ...(next.orderLocationId ? [next.orderLocationId] : [])];
+    if (locIds.length) {
+      const found = await this.db.selectFrom('locations').select('id').where('id', 'in', locIds).execute();
+      const unknown = locIds.filter((l) => !found.some((f) => f.id === l));
+      if (unknown.length) throw invalid('Unknown locations', { locationIds: unknown });
+    }
+    await this.db
+      .updateTable('channel_connections')
+      .set({ sync_settings: JSON.stringify(next), updated_at: new Date() })
+      .where('id', '=', id)
+      .execute();
+    await this.audit.record(actor, {
+      action: 'channel.sync_settings_updated',
+      entityType: 'channel_connection',
+      entityId: id,
+      changes: { before: current, after: next },
+    });
+    return this.connections.get(actor, id);
+  }
+
+  @Post('channels/connections/:id/sync/products')
+  async pushProducts(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: PushProductsDto) {
+    await this.operate(actor, id, 'product.push');
+    if (!dto.all && !dto.productIds?.length) throw invalid('Give productIds or all: true');
+    return this.jobs.enqueue(actor, SYNC_JOB.pushProducts, { productIds: dto.productIds, all: !!dto.all }, { connectionId: id });
+  }
+
+  @Post('channels/connections/:id/sync/inventory')
+  async pushInventory(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    await this.operate(actor, id, 'inventory.push');
+    return this.jobs.enqueue(actor, SYNC_JOB.pushInventory, { all: true }, { connectionId: id });
+  }
+
+  @Post('channels/connections/:id/sync/orders')
+  async pullOrders(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    await this.operate(actor, id, 'order.pull');
+    return this.jobs.enqueue(actor, SYNC_JOB.pullOrders, {}, { connectionId: id });
+  }
+
+  @Post('channels/connections/:id/sync/link')
+  async link(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: LinkDto) {
+    await this.operate(actor, id, 'product.pull');
+    return this.jobs.enqueue(actor, SYNC_JOB.linkProducts, { importUnmatched: !!dto.importUnmatched }, { connectionId: id });
+  }
+
+  /** Register order webhooks on the channel (needs PUBLIC_URL). */
+  @Post('channels/connections/:id/webhooks')
+  @HttpCode(200)
+  @RequirePermissions('channels.manage')
+  async registerWebhooks(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    if (!this.cfg.publicUrl) throw invalid('Set PUBLIC_URL (the https address of this server) to receive webhooks');
+    const c = await this.base.connection(id);
+    const adapter = this.registry.get(c.platform);
+    if (!adapter.connect || !adapter.webhookSecret) throw invalid(`${adapter.displayName} webhooks are not supported`);
+    const config = await this.connections.config(id);
+    let secret = adapter.webhookSecret(config);
+    if (!secret && c.platform === 'woocommerce') {
+      secret = randomToken(24);
+      await this.connections.setInternalCredential(id, 'webhookSecret', secret);
+    }
+    if (!secret) throw invalid('Enter the app client secret (API secret key) in the connection credentials first');
+    const client = await this.base.client(id);
+    const url = `${this.cfg.publicUrl}/v1/webhooks/channels/${id}`;
+    let result: string[];
+    try {
+      result = await client.registerWebhooks(url, secret);
+    } catch (e) {
+      throw invalid(`Webhook registration failed: ${(e as Error).message}`);
+    }
+    await this.audit.record(actor, {
+      action: 'channel.webhooks_registered',
+      entityType: 'channel_connection',
+      entityId: id,
+      changes: { url, result },
+    });
+    return { url, result };
+  }
+
+  /** Sync status of one product on every channel (product page). */
+  @Get('products/:id/channels')
+  @RequirePermissions('catalog.read')
+  async productChannels(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    const rows = await this.db
+      .selectFrom('channel_connections as c')
+      .leftJoin('channel_mappings as m', (j) =>
+        j.onRef('m.connection_id', '=', 'c.id').on('m.object_type', '=', 'product').on('m.internal_id', '=', id),
+      )
+      .leftJoin('channel_sync_state as s', (j) =>
+        j.onRef('s.connection_id', '=', 'c.id').on('s.object_type', '=', 'product').on('s.internal_id', '=', id),
+      )
+      .select([
+        'c.id',
+        'c.name',
+        'c.platform',
+        'c.status',
+        'm.external_id',
+        'm.last_synced_at',
+        's.pushed_version',
+        's.pushed_at',
+        's.last_error',
+      ])
+      .where('c.archived_at', 'is', null)
+      .orderBy('c.name')
+      .execute();
+    const open = await this.db
+      .selectFrom('sync_conflicts')
+      .select(['connection_id', (eb) => eb.fn.countAll<number>().as('n')])
+      .where('product_id', '=', id)
+      .where('status', '=', 'open')
+      .groupBy('connection_id')
+      .execute();
+    const canOperate = can(actor, 'sync.operate');
+    return rows.map((r) => ({
+      connection: { id: r.id, name: r.name, platform: r.platform, status: r.status },
+      externalId: r.external_id,
+      lastSyncedAt: r.last_synced_at,
+      pushedVersion: r.pushed_version,
+      pushedAt: r.pushed_at,
+      lastError: r.last_error,
+      openConflicts: Number(open.find((o) => o.connection_id === r.id)?.n ?? 0),
+      canPush: canOperate && r.status === 'active',
+    }));
+  }
+
+  @Get('sync/conflicts')
+  conflictList(@CurrentActor() actor: Actor, @Query() q: ConflictQuery) {
+    requireAny(actor, 'sync.operate', 'channels.manage');
+    return this.conflicts.list(actor, q);
+  }
+
+  @Post('sync/conflicts/:id/resolve')
+  @HttpCode(200)
+  @RequirePermissions('sync.operate')
+  resolve(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: ResolveDto) {
+    return this.conflicts.resolve(actor, id, dto.resolution);
+  }
+
+  /** Counts for the console badge and dashboard. */
+  @Get('sync/summary')
+  async summary(@CurrentActor() actor: Actor) {
+    const canSee = can(actor, 'sync.operate') || can(actor, 'channels.manage');
+    const failedJobs = canSee
+      ? await this.db
+          .selectFrom('jobs')
+          .select((eb) => eb.fn.countAll<number>().as('n'))
+          .where('type', 'like', 'sync.%')
+          .where('status', '=', 'failed')
+          .where('created_at', '>', new Date(Date.now() - 7 * 86400_000))
+          .executeTakeFirstOrThrow()
+      : { n: 0 };
+    return {
+      openConflicts: canSee ? await this.conflicts.openCount(actor) : 0,
+      failedSyncJobs7d: Number(failedJobs.n),
+    };
+  }
+}
+
+/** Incoming platform webhooks: verified by signature, then turned into an order pull. */
+@ApiTags('webhooks')
+@Controller('webhooks')
+export class WebhooksController {
+  constructor(
+    private readonly base: SyncBase,
+    private readonly registry: AdapterRegistry,
+    private readonly connections: ConnectionsService,
+    private readonly dispatcher: SyncDispatcher,
+  ) {}
+
+  @Post('channels/:id')
+  @Public()
+  @HttpCode(200)
+  async receive(@Param('id') id: string, @Req() req: Request & { rawBody?: Buffer }) {
+    const raw = req.rawBody ?? Buffer.from('');
+    let c;
+    try {
+      c = await this.base.connection(id);
+    } catch {
+      throw notFound('Connection');
+    }
+    const adapter = this.registry.has(c.platform) ? this.registry.get(c.platform) : null;
+    if (!adapter?.connect || !adapter.webhookSecret) throw notFound('Connection');
+    // WooCommerce pings a new webhook with a form body and no signature.
+    if (c.platform === 'woocommerce' && raw.toString('utf8').startsWith('webhook_id=')) return { ok: true };
+    const config = await this.connections.config(id);
+    const secret = adapter.webhookSecret(config);
+    const client = adapter.connect({ ...config, connectionId: id }, { fetch, log: () => {} });
+    const topic = secret ? client.verifyWebhook({ headers: req.headers, rawBody: raw }, secret) : null;
+    if (!topic) throw new ApiError(HttpStatus.UNAUTHORIZED, 'invalid_signature', 'Invalid webhook signature');
+    if (c.archived_at || c.status !== 'active') return { ok: true, ignored: 'connection inactive' };
+    if (/order/i.test(topic) && readSyncSettings(c.sync_settings).pullOrders) {
+      await this.dispatcher.requestOrderPull(id);
+    }
+    return { ok: true };
+  }
+}
+
+@ApiTags('orders')
+@Controller('orders')
+export class OrdersController {
+  constructor(private readonly orders: OrdersService) {}
+
+  @Get()
+  @RequirePermissions('orders.read')
+  list(@Query() q: OrderQuery) {
+    return this.orders.list(q);
+  }
+
+  @Get(':id')
+  @RequirePermissions('orders.read')
+  get(@Param('id') id: string) {
+    return this.orders.get(id);
+  }
+}
+
+@Module({
+  imports: [CatalogModule, ChannelsModule, InventoryModule, PricingModule, MetafieldsModule],
+  controllers: [SyncController, WebhooksController, OrdersController],
+  providers: [SyncBase, ProductSync, SyncJobs, ConflictsService, SyncDispatcher, OrdersService],
+  exports: [SyncDispatcher, OrdersService, SyncBase],
+})
+export class SyncModule implements OnModuleInit {
+  constructor(
+    private readonly jobs: JobsService,
+    private readonly syncJobs: SyncJobs,
+  ) {}
+
+  onModuleInit() {
+    for (const h of this.syncJobs.handlers()) this.jobs.register(h);
+  }
+}

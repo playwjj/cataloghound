@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import type { Actor } from '../auth/actor.js';
 import { AuditService, diff, type Executor } from '../audit/audit.service.js';
 import { DATABASE, type Database } from '../db/database.js';
+import { ChangeFeed, TOPICS } from '../events/change-feed.js';
 import type { ProductsTable, VariantsTable } from '../db/schema.js';
 import { ApiError, conflict, invalid, notFound } from '../common/errors.js';
 import { newId } from '../common/ids.js';
@@ -140,6 +141,7 @@ export class ProductsService {
     private readonly categories: CategoriesService,
     private readonly inventory: InventoryService,
     private readonly prices: PricesService,
+    private readonly feed: ChangeFeed,
   ) {}
 
   /** Run in the caller's transaction when given, otherwise in a new one. */
@@ -638,6 +640,7 @@ export class ProductsService {
         )
         .where('id', '=', id)
         .execute();
+      await this.feed.emit(trx, archived ? TOPICS.productArchived : TOPICS.productRestored, 'product', [id]);
       await this.audit.record(
         actor,
         { action: archived ? 'product.archived' : 'product.restored', entityType: 'product', entityId: id },
@@ -691,6 +694,7 @@ export class ProductsService {
         })
         .where('id', '=', id)
         .execute();
+      await this.feed.emit(trx, TOPICS.productPublished, 'product', [id]);
       await this.audit.record(
         actor,
         { action: 'product.published', entityType: 'product', entityId: id, changes: { versionNo, note } },

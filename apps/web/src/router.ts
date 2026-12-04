@@ -57,6 +57,18 @@ export const router = createRouter({
           component: () => import('./views/Channels.vue'),
           meta: { anyPermission: ['channels.manage', 'sync.operate'] },
         },
+        {
+          path: 'channels/:id',
+          component: () => import('./views/ChannelSync.vue'),
+          meta: { anyPermission: ['channels.manage', 'sync.operate'] },
+        },
+        {
+          path: 'sync/conflicts',
+          component: () => import('./views/Conflicts.vue'),
+          meta: { anyPermission: ['channels.manage', 'sync.operate'] },
+        },
+        { path: 'orders', component: () => import('./views/Orders.vue'), meta: { permission: 'orders.read' } },
+        { path: 'orders/:id', component: () => import('./views/OrderDetail.vue'), meta: { permission: 'orders.read' } },
         { path: 'users', component: () => import('./views/Users.vue'), meta: { permission: 'users.manage' } },
         { path: 'roles', component: () => import('./views/Roles.vue'), meta: { permission: 'users.manage' } },
         {

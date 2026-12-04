@@ -1,0 +1,366 @@
+import { Injectable } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { MediaService } from '../catalog/media.service.js';
+import { ProductsService } from '../catalog/products.service.js';
+import { MappingsService } from '../channels/mappings.service.js';
+import type { ChannelProduct, ChannelVariant, ComparableField, RemoteProduct } from '../channels/model.js';
+import { newId } from '../common/ids.js';
+import { PermanentJobError } from '../jobs/jobs.types.js';
+import { MetafieldsService } from '../metafields/metafields.module.js';
+import { compareMoney, formatMoney, parseMoney } from '../pricing/money.js';
+import { PricesService } from '../pricing/prices.service.js';
+import { SyncBase, type ProductSyncState, type SyncRun } from './sync-base.js';
+
+const PRODUCT_FIELDS: ComparableField[] = ['title', 'descriptionHtml', 'vendor', 'productType'];
+const VARIANT_FIELDS: ComparableField[] = ['price', 'compareAtPrice', 'barcode'];
+const MONEY_FIELDS = new Set<ComparableField>(['price', 'compareAtPrice']);
+
+export type PushOutcome = 'created' | 'updated' | 'linked' | 'skipped' | 'unchanged';
+
+/** Field values compare equal when they mean the same thing (money "19.9" == "19.90", null == ""). */
+export function sameValue(field: string, a: unknown, b: unknown): boolean {
+  const name = field.split(':').pop() as ComparableField;
+  const norm = (v: unknown) => (v === undefined || v === null ? '' : String(v));
+  if (MONEY_FIELDS.has(name)) {
+    const ma = parseMoney(norm(a));
+    const mb = parseMoney(norm(b));
+    if (ma === null || mb === null) return norm(a) === norm(b);
+    return compareMoney(ma, mb) === 0;
+  }
+  return norm(a).trim() === norm(b).trim();
+}
+
+export interface FieldDecision {
+  /** Value to send to the channel. */
+  send: unknown;
+  /** New base (last agreed value) to remember. */
+  base: unknown;
+  conflict?: { base: unknown; library: unknown; channel: unknown };
+  overwroteChannel?: boolean;
+}
+
+/**
+ * Three-way merge for one field (library authoritative):
+ * - first push, or the channel still holds the last pushed value: send ours;
+ * - only the channel changed: ours wins (logged);
+ * - both changed to different values: keep the channel value and open a conflict;
+ * - a "use channel value" resolution pins the channel value until our value changes again.
+ */
+export function decideField(
+  field: string,
+  desired: unknown,
+  remote: unknown,
+  base: unknown,
+  hasBase: boolean,
+  pin?: { library: unknown; channel: unknown },
+): FieldDecision {
+  if (pin && sameValue(field, pin.library, desired)) return { send: remote, base: remote };
+  if (!hasBase) return { send: desired, base: desired };
+  if (sameValue(field, remote, base)) return { send: desired, base: desired };
+  if (sameValue(field, desired, remote)) return { send: desired, base: desired };
+  if (sameValue(field, desired, base)) return { send: desired, base: desired, overwroteChannel: true };
+  return { send: remote, base, conflict: { base, library: desired, channel: remote } };
+}
+
+@Injectable()
+export class ProductSync {
+  constructor(
+    private readonly base: SyncBase,
+    private readonly products: ProductsService,
+    private readonly prices: PricesService,
+    private readonly mappings: MappingsService,
+    private readonly metafields: MetafieldsService,
+    private readonly media: MediaService,
+  ) {}
+
+  private get db() {
+    return this.base.db;
+  }
+
+  /** Build what the channel should show, from the latest published snapshot plus live prices. */
+  async desired(run: SyncRun, productId: string, archived: boolean) {
+    const snap = await this.products.version(productId);
+    const currency = run.settings.currency;
+    if (!currency) throw new PermanentJobError('Set the store currency in the connection sync settings first');
+    const variantIds: string[] = snap.variants.map((v: { id: string }) => v.id);
+    const prices = await this.prices.forVariants(variantIds);
+    const ext = await this.mappings.getExtension<{ productType?: string }>(run.connection.id, 'product', productId);
+    const missingPrice: string[] = [];
+    const variants: ChannelVariant[] = [...snap.variants]
+      .sort((a: any, b: any) => a.position - b.position)
+      .map((v: any, i: number) => {
+        const p = (prices.get(v.id) ?? []).find((x) => x.currency === currency);
+        if (!p) missingPrice.push(v.sku);
+        return {
+          internalId: v.id,
+          sku: v.sku,
+          optionValues: v.optionValues ?? {},
+          price: p ? formatMoney(p.amount) : null,
+          compareAtPrice: p?.compareAtAmount ? formatMoney(p.compareAtAmount) : null,
+          barcode: v.barcode ?? null,
+          weightGrams: v.weightGrams ?? null,
+          position: i + 1,
+        };
+      });
+    if (!variants.length) throw new Error('The published version has no active variants');
+    if (missingPrice.length) throw new Error(`No ${currency} price for ${missingPrice.join(', ')}`);
+
+    const fields = await this.metafields.list({ ownerType: 'product', ownerId: productId });
+    const metafields = fields.map((m) => ({
+      namespace: m.namespace,
+      key: m.key,
+      type: m.type,
+      value: m.type === 'json' ? JSON.stringify(m.value) : String(m.value),
+    }));
+
+    let images: ChannelProduct['images'];
+    let mediaHash: string | null = null;
+    const media = [...(snap.media ?? [])]
+      .filter((m: any) => String(m.mimeType).startsWith('image/') && !m.variantId)
+      .sort((a: any, b: any) => Number(b.isPrimary) - Number(a.isPrimary) || a.position - b.position);
+    if (run.settings.pushImages && media.length) {
+      mediaHash = createHash('sha256')
+        .update(media.map((m: any) => `${m.assetId}:${m.alt ?? ''}`).join('|'))
+        .digest('hex');
+      const urls = media.map((m: any) => ({ url: this.media.signedUrl(m.assetId), alt: m.alt ?? null }));
+      if (urls.every((u) => u.url)) images = urls as Array<{ url: string; alt: string | null }>;
+      else mediaHash = null;
+    }
+
+    const product: ChannelProduct = {
+      title: snap.name,
+      descriptionHtml: snap.description ?? '',
+      vendor: snap.brand ?? '',
+      productType: ext.productType ?? snap.category?.name ?? '',
+      status: archived ? 'archived' : run.settings.productStatus,
+      options: snap.options ?? [],
+      variants,
+      metafields,
+      images,
+    };
+    return { product, versionNo: snap.versionNo as number, mediaHash, hasMedia: media.length > 0 };
+  }
+
+  private async openConflict(
+    run: SyncRun,
+    productId: string,
+    objectType: 'product' | 'variant',
+    internalId: string,
+    field: string,
+    c: { base: unknown; library: unknown; channel: unknown },
+  ) {
+    const now = new Date();
+    const values = {
+      base_value: JSON.stringify(c.base ?? null),
+      library_value: JSON.stringify(c.library ?? null),
+      channel_value: JSON.stringify(c.channel ?? null),
+      updated_at: now,
+    };
+    await this.db
+      .insertInto('sync_conflicts')
+      .values({
+        id: newId(),
+        connection_id: run.connection.id,
+        object_type: objectType,
+        internal_id: internalId,
+        product_id: productId,
+        field,
+        status: 'open',
+        open_flag: 1,
+        resolution: null,
+        resolved_by_name: null,
+        resolved_at: null,
+        created_at: now,
+        ...values,
+      })
+      .onDuplicateKeyUpdate(values)
+      .execute();
+  }
+
+  /** Close open conflicts on fields that now agree (someone fixed it on either side). */
+  private async closeConverged(run: SyncRun, internalId: string, fields: string[]) {
+    if (!fields.length) return;
+    await this.db
+      .updateTable('sync_conflicts')
+      .set({ status: 'resolved', open_flag: null, resolution: 'converged', resolved_at: new Date(), updated_at: new Date() })
+      .where('connection_id', '=', run.connection.id)
+      .where('internal_id', '=', internalId)
+      .where('field', 'in', fields)
+      .where('status', '=', 'open')
+      .execute();
+  }
+
+  /** Link a product (and its variants by SKU) to a platform product. */
+  async link(run: SyncRun, productId: string, remote: RemoteProduct, variants: Array<{ id: string; sku: string }>) {
+    const c = run.connection.id;
+    await this.mappings.link(c, 'product', productId, remote.externalId, { synced: true });
+    const bySku = new Map(remote.variants.map((v) => [v.sku, v]));
+    const items = await this.inventoryItems(variants.map((v) => v.id));
+    let linked = 0;
+    for (const v of variants) {
+      const rv = bySku.get(v.sku);
+      if (!rv) continue;
+      await this.mappings.link(c, 'variant', v.id, rv.externalId, { synced: true });
+      const item = items.get(v.id);
+      if (item && rv.inventoryItemExternalId) await this.mappings.link(c, 'inventory_item', item, rv.inventoryItemExternalId);
+      linked++;
+    }
+    return linked;
+  }
+
+  private async inventoryItems(variantIds: string[]) {
+    if (!variantIds.length) return new Map<string, string>();
+    const rows = await this.db
+      .selectFrom('inventory_items')
+      .select(['id', 'variant_id'])
+      .where('variant_id', 'in', variantIds)
+      .execute();
+    return new Map(rows.map((r) => [r.variant_id, r.id]));
+  }
+
+  async push(run: SyncRun, productId: string): Promise<PushOutcome> {
+    const c = run.connection.id;
+    const p = await this.db
+      .selectFrom('products')
+      .select(['id', 'code', 'status', 'published_version'])
+      .where('id', '=', productId)
+      .executeTakeFirst();
+    if (!p) return 'skipped';
+    let mapping = await this.mappings.findByInternal(c, 'product', productId);
+    const archived = p.status === 'archived';
+    // Invariant: never-published products never leave the library.
+    if (!p.published_version) return 'skipped';
+    if (archived && !mapping) return 'skipped';
+
+    const { product, versionNo, mediaHash, hasMedia } = await this.desired(run, productId, archived);
+    const state: ProductSyncState = (await this.base.getState(c, 'product', productId)) ?? { fields: {}, pins: {} };
+
+    // Find the platform product: mapped, or an existing one with our SKUs (link instead of duplicating).
+    let remote: RemoteProduct | null = null;
+    let outcome: PushOutcome = 'updated';
+    if (mapping) {
+      remote = await run.client.fetchProduct(mapping.externalId);
+      if (!remote) {
+        await run.ctx.log('warn', `${p.code}: the linked ${mapping.externalId} no longer exists on the channel; creating it again`);
+        await this.unlinkProduct(c, productId);
+        mapping = null;
+        state.fields = {};
+      }
+    }
+    if (!remote) {
+      const found = await run.client.findProductsBySku(product.variants.map((v) => v.sku));
+      if (found.length > 1) {
+        throw new Error(`SKUs are spread over ${found.length} channel products (${found.map((f) => f.externalId).join(', ')}); link manually`);
+      }
+      if (found.length === 1) {
+        remote = found[0]!;
+        await this.link(run, productId, remote, product.variants.map((v) => ({ id: v.internalId!, sku: v.sku })));
+        await run.ctx.log('info', `${p.code}: linked to existing channel product ${remote.externalId}`);
+        outcome = 'linked';
+      } else outcome = 'created';
+    }
+
+    // Field-level merge against what the channel holds now.
+    const nextFields: Record<string, unknown> = {};
+    const converged: string[] = [];
+    // A pin ("keep the channel value") lasts until our own value changes.
+    const pins = { ...state.pins };
+    const pinFor = (key: string, desiredValue: unknown) => {
+      const pin = pins[key];
+      if (pin && !sameValue(key, pin.library, desiredValue)) delete pins[key];
+      return pins[key];
+    };
+    const comparable = new Set(run.client.comparableFields);
+    if (remote) {
+      for (const f of PRODUCT_FIELDS) {
+        if (!comparable.has(f)) {
+          nextFields[f] = product[f as keyof ChannelProduct];
+          continue;
+        }
+        const want = product[f as keyof ChannelProduct];
+        const d = decideField(f, want, remote[f as keyof RemoteProduct], state.fields[f], f in state.fields, pinFor(f, want));
+        (product as any)[f] = d.send;
+        nextFields[f] = d.base;
+        if (d.conflict) await this.openConflict(run, productId, 'product', productId, f, d.conflict);
+        else converged.push(f);
+        if (d.overwroteChannel) await run.ctx.log('warn', `${p.code}: channel change to ${f} overwritten (library is authoritative)`);
+      }
+      const remoteBySku = new Map(remote.variants.map((v) => [v.sku, v]));
+      const variantMaps = await Promise.all(product.variants.map((v) => this.mappings.findByInternal(c, 'variant', v.internalId!)));
+      const remoteById = new Map(remote.variants.map((v) => [v.externalId, v]));
+      for (const [i, v] of product.variants.entries()) {
+        const rv = (variantMaps[i] && remoteById.get(variantMaps[i]!.externalId)) || remoteBySku.get(v.sku);
+        v.externalId = rv?.externalId ?? null;
+        const vConverged: string[] = [];
+        for (const f of VARIANT_FIELDS) {
+          const key = `variant:${v.internalId}:${f}`;
+          if (!rv || !comparable.has(f)) {
+            nextFields[key] = v[f as keyof ChannelVariant];
+            continue;
+          }
+          const want = v[f as keyof ChannelVariant];
+          const d = decideField(key, want, rv[f as keyof typeof rv], state.fields[key], key in state.fields, pinFor(key, want));
+          (v as any)[f] = d.send;
+          nextFields[key] = d.base;
+          if (d.conflict) await this.openConflict(run, productId, 'variant', v.internalId!, f, d.conflict);
+          else vConverged.push(f);
+          if (d.overwroteChannel) await run.ctx.log('warn', `${v.sku}: channel change to ${f} overwritten (library is authoritative)`);
+        }
+        await this.closeConverged(run, v.internalId!, vConverged);
+      }
+      await this.closeConverged(run, productId, converged);
+    } else {
+      for (const f of PRODUCT_FIELDS) nextFields[f] = product[f as keyof ChannelProduct];
+      for (const v of product.variants) for (const f of VARIANT_FIELDS) nextFields[`variant:${v.internalId}:${f}`] = v[f as keyof ChannelVariant];
+    }
+
+    // Images: only resend when the set changed (avoids duplicate uploads).
+    if (product.images && mediaHash === state.mediaHash) product.images = undefined;
+    if (!product.images && hasMedia && run.settings.pushImages && mediaHash === null) {
+      await run.ctx.log('warn', `${p.code}: images not pushed (set PUBLIC_URL so the channel can download them)`);
+    }
+
+    const result = await run.client.upsertProduct(product, remote?.externalId ?? null);
+
+    // Record identities: product, variants and inventory items.
+    await this.mappings.link(c, 'product', productId, result.externalId, { externalVersion: String(versionNo), synced: true });
+    const items = await this.inventoryItems(product.variants.map((v) => v.internalId!));
+    const bySku = new Map(result.variants.map((v) => [v.sku, v]));
+    for (const v of product.variants) {
+      const rv = bySku.get(v.sku);
+      if (!rv) continue;
+      await this.mappings.link(c, 'variant', v.internalId!, rv.externalId, { synced: true });
+      const item = items.get(v.internalId!);
+      if (item && rv.inventoryItemExternalId) await this.mappings.link(c, 'inventory_item', item, rv.inventoryItemExternalId);
+    }
+    // Variants that left the product on our side are gone on the channel too.
+    const allVariants = await this.db.selectFrom('variants').select('id').where('product_id', '=', productId).execute();
+    const keep = new Set(product.variants.map((v) => v.internalId));
+    for (const v of allVariants) {
+      if (keep.has(v.id)) continue;
+      await this.mappings.unlink(c, 'variant', v.id);
+      const item = (await this.inventoryItems([v.id])).get(v.id);
+      if (item) await this.mappings.unlink(c, 'inventory_item', item);
+    }
+
+    await this.base.saveState(
+      c,
+      'product',
+      productId,
+      { fields: nextFields, pins, mediaHash: product.images ? mediaHash : state.mediaHash ?? mediaHash },
+      { pushedVersion: versionNo, pushed: true, error: null },
+    );
+    return outcome === 'linked' ? 'linked' : remote ? outcome : 'created';
+  }
+
+  async unlinkProduct(connectionId: string, productId: string) {
+    await this.mappings.unlink(connectionId, 'product', productId);
+    const variants = await this.db.selectFrom('variants').select('id').where('product_id', '=', productId).execute();
+    const items = await this.inventoryItems(variants.map((v) => v.id));
+    for (const v of variants) {
+      await this.mappings.unlink(connectionId, 'variant', v.id);
+      const item = items.get(v.id);
+      if (item) await this.mappings.unlink(connectionId, 'inventory_item', item);
+    }
+  }
+}

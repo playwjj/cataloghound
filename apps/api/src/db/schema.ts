@@ -305,6 +305,12 @@ export interface ChannelConnectionsTable {
   last_test_ok: number | null;
   last_test_message: string | null;
   archived_at: Date | null;
+  sync_settings: string | null;
+  feed_cursor: number | string;
+  orders_cursor: string | null;
+  last_order_pull_at: Date | null;
+  sync_lock: string | null;
+  sync_lock_at: Date | null;
   created_by: string | null;
   created_at: Date;
   updated_at: Date;
@@ -347,6 +353,93 @@ export interface MetafieldsTable {
   updated_at: Date;
 }
 
+export interface ChangeEventsTable {
+  id: Generated<number>;
+  topic: string;
+  object_type: string;
+  object_id: string;
+  created_at: Date;
+}
+
+export interface ChannelSyncStateTable {
+  connection_id: string;
+  object_type: string;
+  internal_id: string;
+  state: string;
+  pushed_version: number | null;
+  pushed_at: Date | null;
+  last_error: string | null;
+  updated_at: Date;
+}
+
+export interface SyncConflictsTable {
+  id: string;
+  connection_id: string;
+  object_type: string;
+  internal_id: string;
+  product_id: string | null;
+  field: string;
+  base_value: string | null;
+  library_value: string | null;
+  channel_value: string | null;
+  status: string;
+  open_flag: number | null;
+  resolution: string | null;
+  resolved_by_name: string | null;
+  resolved_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface ChannelInventoryStateTable {
+  connection_id: string;
+  inventory_item_id: string;
+  external_location_id: string;
+  quantity: number;
+  pushed_at: Date;
+}
+
+export interface OrdersTable {
+  id: string;
+  connection_id: string;
+  name: string;
+  currency: string;
+  financial_status: string;
+  fulfillment_status: string;
+  cancelled_at: Date | null;
+  subtotal_price: string | number;
+  total_discounts: string | number;
+  total_tax: string | number;
+  total_price: string | number;
+  email: string | null;
+  customer_name: string | null;
+  shipping_address: string | null;
+  location_id: string | null;
+  has_unmatched_lines: number;
+  inventory_error: string | null;
+  placed_at: Date;
+  channel_updated_at: Date;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface OrderLineItemsTable {
+  id: string;
+  order_id: string;
+  external_id: string;
+  variant_id: string | null;
+  sku: string | null;
+  title: string;
+  quantity: number;
+  current_quantity: number;
+  fulfilled_quantity: number;
+  price: string | number;
+  total_discount: string | number;
+  committed_quantity: number;
+  shipped_quantity: number;
+  position: number;
+}
+
 export interface DB {
   users: UsersTable;
   roles: RolesTable;
@@ -378,4 +471,10 @@ export interface DB {
   channel_mappings: ChannelMappingsTable;
   channel_extensions: ChannelExtensionsTable;
   metafields: MetafieldsTable;
+  change_events: ChangeEventsTable;
+  channel_sync_state: ChannelSyncStateTable;
+  sync_conflicts: SyncConflictsTable;
+  channel_inventory_state: ChannelInventoryStateTable;
+  orders: OrdersTable;
+  order_line_items: OrderLineItemsTable;
 }

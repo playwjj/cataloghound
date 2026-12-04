@@ -1,16 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { invalid } from '../common/errors.js';
 import { httpFailure, networkFailure, type ChannelAdapter } from './adapter.js';
+import { ShopifyClient, ShopifyError } from './shopify.js';
+import { WooClient } from './woocommerce.js';
 
-/** Shopify Admin API version used by the adapter. */
-export const SHOPIFY_API_VERSION = '2026-10';
+export { SHOPIFY_API_VERSION } from './shopify.js';
 
 const SHOP_DOMAIN = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
 
 export const shopifyAdapter: ChannelAdapter = {
   platform: 'shopify',
   displayName: 'Shopify',
-  capabilities: ['product.push', 'product.pull', 'inventory.push', 'order.pull', 'fulfillment.push'],
+  capabilities: ['product.push', 'product.pull', 'inventory.push', 'order.pull'],
   settingsFields: [
     {
       key: 'shopDomain',
@@ -23,38 +24,54 @@ export const shopifyAdapter: ChannelAdapter = {
   ],
   credentialFields: [
     {
-      key: 'accessToken',
-      label: 'Admin API access token',
+      key: 'clientId',
+      label: 'Client ID',
       type: 'secret',
-      required: true,
+      required: false,
+      help: 'Dev Dashboard app (recommended). Leave empty when using an admin API access token.',
+    },
+    { key: 'clientSecret', label: 'Client secret', type: 'secret', required: false, help: 'Also used to verify webhooks' },
+    {
+      key: 'accessToken',
+      label: 'Admin API access token (legacy custom app)',
+      type: 'secret',
+      required: false,
       placeholder: 'shpat_…',
+      help: 'Only for custom apps created in the Shopify admin before 2026. Add the app\'s API secret key as client secret to receive webhooks.',
     },
   ],
   setupGuide: [
-    '1. In Shopify admin open **Settings → Apps and sales channels → Develop apps** and create an app.',
-    '2. Grant Admin API scopes: `read_products, write_products, read_inventory, write_inventory, read_locations, read_orders, write_fulfillments`.',
-    '3. Install the app and copy the **Admin API access token** (shown once).',
-    '4. Enter the shop domain (`your-store.myshopify.com`) and the token here, then test the connection.',
+    '1. Open the Shopify **Dev Dashboard** (dev.shopify.com) with the account that owns the store and create an app.',
+    '2. In the app version, select Admin API scopes: `read_products, write_products, read_inventory, write_inventory, read_locations, read_orders`; release the version.',
+    '3. Install the app on your store (the store must belong to the same organization as the app).',
+    '4. Copy the **Client ID** and **Client secret** from the app settings. CatalogHound requests short-lived access tokens with them (client credentials grant).',
+    '5. Already have a legacy custom app from the Shopify admin? Enter its **Admin API access token** (`shpat_…`) instead, plus its API secret key as client secret for webhooks.',
   ].join('\n'),
-  async testConnection({ settings, credentials }, signal) {
-    const domain = (settings.shopDomain ?? '').trim().toLowerCase();
+  validateCredentials(c) {
+    if (c.accessToken) return null;
+    if (c.clientId && c.clientSecret) return null;
+    return 'Enter a client ID and client secret, or an admin API access token';
+  },
+  webhookSecret(config) {
+    return config.credentials.clientSecret || null;
+  },
+  connect(config, env) {
+    return new ShopifyClient(config, env);
+  },
+  async testConnection(config, signal) {
+    const domain = (config.settings.shopDomain ?? '').trim().toLowerCase();
     if (!SHOP_DOMAIN.test(domain)) return { ok: false, message: 'Shop domain must look like your-store.myshopify.com' };
+    const client = new ShopifyClient({ ...config, connectionId: 'test' }, { fetch, log: () => {}, signal });
     try {
-      const res = await fetch(`https://${domain}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-shopify-access-token': credentials.accessToken ?? '' },
-        body: JSON.stringify({ query: '{ shop { name currencyCode } }' }),
-        signal,
-      });
-      if (!res.ok) return { ok: false, message: httpFailure(res.status) };
-      const body = (await res.json()) as { data?: { shop?: { name: string; currencyCode: string } }; errors?: unknown };
-      if (!body.data?.shop) return { ok: false, message: 'The API answered without shop data; check the app scopes' };
+      const d = await client.gql<{ shop: { name: string; currencyCode: string } }>('{ shop { name currencyCode } }');
       return {
         ok: true,
-        message: `Connected to ${body.data.shop.name}`,
-        details: { shopName: body.data.shop.name, currency: body.data.shop.currencyCode },
+        message: `Connected to ${d.shop.name}`,
+        details: { shopName: d.shop.name, currency: d.shop.currencyCode },
       };
     } catch (e) {
+      if (e instanceof ShopifyError && e.status) return { ok: false, message: httpFailure(e.status) };
+      if (e instanceof ShopifyError) return { ok: false, message: e.message };
       return { ok: false, message: networkFailure(e) };
     }
   },
@@ -63,7 +80,7 @@ export const shopifyAdapter: ChannelAdapter = {
 export const wooCommerceAdapter: ChannelAdapter = {
   platform: 'woocommerce',
   displayName: 'WooCommerce',
-  capabilities: ['product.push', 'product.pull', 'inventory.push', 'order.pull', 'fulfillment.push'],
+  capabilities: ['product.push', 'product.pull', 'inventory.push', 'order.pull'],
   settingsFields: [
     {
       key: 'siteUrl',
@@ -72,6 +89,19 @@ export const wooCommerceAdapter: ChannelAdapter = {
       required: true,
       placeholder: 'https://shop.example.com',
       help: 'HTTPS is required: the REST API keys are sent with every request',
+    },
+    {
+      key: 'weightUnit',
+      label: 'Weight unit',
+      type: 'select',
+      required: false,
+      help: 'Must match WooCommerce → Settings → Products → Weight unit (default kg)',
+      options: [
+        { value: 'kg', label: 'kg' },
+        { value: 'g', label: 'g' },
+        { value: 'lbs', label: 'lbs' },
+        { value: 'oz', label: 'oz' },
+      ],
     },
   ],
   credentialFields: [
@@ -84,6 +114,12 @@ export const wooCommerceAdapter: ChannelAdapter = {
     '3. Copy the consumer key and secret (shown once).',
     '4. Enter the site URL (HTTPS) and both keys here, then test the connection.',
   ].join('\n'),
+  webhookSecret(config) {
+    return config.credentials.webhookSecret || null;
+  },
+  connect(config, env) {
+    return new WooClient(config, env);
+  },
   async testConnection({ settings, credentials }, signal) {
     let url: URL;
     try {

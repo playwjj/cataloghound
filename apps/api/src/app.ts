@@ -13,6 +13,8 @@ import { APP_CONFIG, type AppConfig } from './config.js';
 
 export async function createApp(opts: { logger?: boolean } = {}): Promise<INestApplication> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    // Webhook signatures are computed over the exact request bytes.
+    rawBody: true,
     logger: opts.logger === false ? false : ['log', 'warn', 'error'],
   });
   const cfg = app.get<AppConfig>(APP_CONFIG);

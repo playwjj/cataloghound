@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import type { Actor } from '../auth/actor.js';
@@ -35,6 +35,28 @@ export class MediaService {
     @Inject(APP_CONFIG) private readonly cfg: AppConfig,
     private readonly audit: AuditService,
   ) {}
+
+  private signature(id: string, exp: number) {
+    return createHmac('sha256', `cataloghound:media:${this.cfg.secretKey}`).update(`${id}.${exp}`).digest('base64url');
+  }
+
+  /**
+   * Time-limited public URL so a sales channel can download the file (needs
+   * PUBLIC_URL). Returns null when no public URL is configured.
+   */
+  signedUrl(id: string, ttlSeconds = 7 * 86400): string | null {
+    if (!this.cfg.publicUrl) return null;
+    const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+    return `${this.cfg.publicUrl}/v1/media/${id}/public?exp=${exp}&sig=${this.signature(id, exp)}`;
+  }
+
+  verifySignature(id: string, exp: string, sig: string): boolean {
+    const e = Number(exp);
+    if (!Number.isInteger(e) || e < Date.now() / 1000) return false;
+    const expected = Buffer.from(this.signature(id, e));
+    const given = Buffer.from(String(sig));
+    return expected.length === given.length && timingSafeEqual(expected, given);
+  }
 
   async upload(
     actor: Actor,

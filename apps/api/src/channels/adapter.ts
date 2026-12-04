@@ -1,3 +1,5 @@
+import type { ChannelClient, ClientEnv } from './model.js';
+
 /**
  * Channel adapter contract. Core code never talks to a platform directly: it
  * goes through an adapter registered in the AdapterRegistry. M3 defines the
@@ -45,6 +47,12 @@ export interface ChannelAdapter {
   /** Markdown steps shown in the connection wizard. */
   setupGuide: string;
   testConnection(config: ConnectionConfig, signal: AbortSignal): Promise<TestResult>;
+  /** Sync operations (M4). Optional for adapters that only describe themselves. */
+  connect?(config: ConnectionConfig & { connectionId: string }, env: ClientEnv): ChannelClient;
+  /** Credential used to verify incoming webhooks; null when webhooks are not possible. */
+  webhookSecret?(config: ConnectionConfig): string | null;
+  /** Cross-field credential rule (e.g. token OR client id + secret); returns an error message. */
+  validateCredentials?(credentials: Record<string, string>): string | null;
 }
 
 export function describeAdapter(a: ChannelAdapter) {

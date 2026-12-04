@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Actor } from '../auth/actor.js';
 import { AuditService, type Executor } from '../audit/audit.service.js';
 import { DATABASE, type Database } from '../db/database.js';
+import { ChangeFeed, TOPICS } from '../events/change-feed.js';
 import type { PricesTable } from '../db/schema.js';
 import { invalid, notFound } from '../common/errors.js';
 import { newId } from '../common/ids.js';
@@ -57,6 +58,7 @@ export class PricesService {
   constructor(
     @Inject(DATABASE) private readonly db: Database,
     private readonly audit: AuditService,
+    private readonly feed: ChangeFeed,
   ) {}
 
   async forVariants(variantIds: string[], executor: Executor = this.db) {
@@ -105,6 +107,7 @@ export class PricesService {
       await del.execute();
       for (const r of valid) await this.upsert(trx, variantId, r);
       const after = (await this.forVariants([variantId], trx)).get(variantId) ?? [];
+      await this.feed.emit(trx, TOPICS.priceChanged, 'variant', [variantId]);
       await this.audit.record(
         actor,
         {
@@ -165,6 +168,7 @@ export class PricesService {
 
     await this.db.transaction().execute(async (trx) => {
       for (const r of rows) await this.upsert(trx, r!.variantId, r!);
+      await this.feed.emit(trx, TOPICS.priceChanged, 'variant', rows.map((r) => r!.variantId));
       await this.audit.record(
         actor,
         {

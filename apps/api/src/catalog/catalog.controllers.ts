@@ -16,8 +16,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { CurrentActor, type Actor } from '../auth/actor.js';
-import { RequirePermissions } from '../auth/decorators.js';
-import { invalid } from '../common/errors.js';
+import { Public, RequirePermissions } from '../auth/decorators.js';
+import { invalid, notFound } from '../common/errors.js';
 import { AttributesService } from './attributes.service.js';
 import { CategoriesService } from './categories.service.js';
 import {
@@ -316,6 +316,19 @@ export class MediaController {
   @RequirePermissions('catalog.write')
   update(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: UpdateMediaDto) {
     return this.media.update(actor, id, dto);
+  }
+
+  /** Signed, time-limited public download (used by sales channels to fetch images). */
+  @Get(':id/public')
+  @Public()
+  async publicFile(@Param('id') id: string, @Query('exp') exp: string, @Query('sig') sig: string, @Res() res: Response) {
+    if (!this.media.verifySignature(id, exp, sig)) throw notFound('Media');
+    const m = await this.media.row(id);
+    res.setHeader('Content-Type', m.mime_type);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (m.mime_type === 'image/svg+xml') res.setHeader('Content-Security-Policy', "default-src 'none'");
+    res.sendFile(this.media.pathFor(m.storage_key), { dotfiles: 'allow' });
   }
 
   @Get(':id/file')

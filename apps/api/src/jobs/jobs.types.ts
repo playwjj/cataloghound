@@ -26,6 +26,16 @@ export class JobCancelled extends Error {
   }
 }
 
+/** Not a failure: run again later without using up an attempt (e.g. the connection is busy). */
+export class JobDeferred extends Error {
+  constructor(
+    message: string,
+    readonly delayMs = 5000,
+  ) {
+    super(message);
+  }
+}
+
 /** A failure that retrying cannot fix (bad input): the job fails without retries. */
 export class PermanentJobError extends Error {}
 

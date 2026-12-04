@@ -9,6 +9,10 @@ const TYPE_LABELS: Record<string, string> = {
   'export.products': 'Export products',
   'export.inventory': 'Export inventory',
   'export.prices': 'Export prices',
+  'sync.products.push': 'Push products',
+  'sync.inventory.push': 'Push stock',
+  'sync.orders.pull': 'Pull orders',
+  'sync.products.link': 'Link existing products',
 };
 
 export function jobTypeLabel(type: string): string {

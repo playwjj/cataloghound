@@ -1,0 +1,130 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import {
+  Box,
+  Collection,
+  DataBoard,
+  Document,
+  Key,
+  Picture,
+  Setting,
+  Tickets,
+  User,
+  UserFilled,
+} from '@element-plus/icons-vue';
+import { LOCALES, locale, setLocale, t } from '../i18n';
+import { can, logout, session } from '../session';
+import { loadDisplaySettings } from '../format';
+import ChangePassword from './ChangePassword.vue';
+
+const route = useRoute();
+const router = useRouter();
+const pwOpen = ref(false);
+
+const menu = computed(() =>
+  [
+    { path: '/', label: t('Dashboard'), icon: DataBoard },
+    { path: '/products', label: t('Products'), icon: Box, perm: 'catalog.read' },
+    { path: '/categories', label: t('Categories'), icon: Collection, perm: 'catalog.read' },
+    { path: '/attributes', label: t('Attributes'), icon: Tickets, perm: 'catalog.read' },
+    { path: '/media', label: t('Media'), icon: Picture, perm: 'catalog.read' },
+    { path: '/users', label: t('Administrators'), icon: User, perm: 'users.manage' },
+    { path: '/roles', label: t('Roles'), icon: UserFilled, perm: 'users.manage' },
+    { path: '/api-tokens', label: t('API tokens'), icon: Key, perm: 'tokens.manage' },
+    { path: '/audit', label: t('Audit log'), icon: Document, perm: 'audit.read' },
+    { path: '/settings', label: t('Settings'), icon: Setting },
+  ].filter((m) => !m.perm || can(m.perm)),
+);
+
+const active = computed(() => {
+  const hit = menu.value
+    .filter((m) => m.path !== '/' && route.path.startsWith(m.path))
+    .sort((a, b) => b.path.length - a.path.length)[0];
+  return hit?.path ?? '/';
+});
+
+async function onCommand(cmd: string) {
+  if (cmd === 'password') pwOpen.value = true;
+  else if (cmd === 'logout') {
+    await logout();
+    router.push('/login');
+  } else if (cmd.startsWith('locale:')) setLocale(cmd.slice(7));
+}
+
+onMounted(() => {
+  loadDisplaySettings();
+  if (session.me?.mustChangePassword) pwOpen.value = true;
+});
+</script>
+
+<template>
+  <el-container style="height: 100%">
+    <el-aside width="210px" class="aside">
+      <div class="brand">CatalogHound</div>
+      <el-menu :default-active="active" router class="menu">
+        <el-menu-item v-for="m in menu" :key="m.path" :index="m.path">
+          <el-icon><component :is="m.icon" /></el-icon>
+          <span>{{ m.label }}</span>
+        </el-menu-item>
+      </el-menu>
+    </el-aside>
+    <el-container>
+      <el-header class="header">
+        <div />
+        <el-dropdown @command="onCommand">
+          <span class="user">{{ session.me?.displayName }} ({{ session.me?.username }})</span>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="l in LOCALES"
+                :key="l.code"
+                :command="`locale:${l.code}`"
+                :disabled="l.code === locale"
+              >
+                {{ l.label }}
+              </el-dropdown-item>
+              <el-dropdown-item divided command="password">{{ t('Change password') }}</el-dropdown-item>
+              <el-dropdown-item command="logout">{{ t('Sign out') }}</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </el-header>
+      <el-main>
+        <router-view :key="route.fullPath" />
+      </el-main>
+    </el-container>
+    <ChangePassword v-model="pwOpen" :forced="!!session.me?.mustChangePassword" />
+  </el-container>
+</template>
+
+<style scoped>
+.aside {
+  background: #fff;
+  border-right: 1px solid #e4e7ed;
+}
+.brand {
+  height: 56px;
+  display: flex;
+  align-items: center;
+  padding: 0 20px;
+  font-weight: 700;
+  font-size: 17px;
+  letter-spacing: 0.3px;
+}
+.menu {
+  border-right: none;
+}
+.header {
+  background: #fff;
+  border-bottom: 1px solid #e4e7ed;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 56px;
+}
+.user {
+  cursor: pointer;
+  outline: none;
+}
+</style>

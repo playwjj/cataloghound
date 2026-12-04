@@ -16,11 +16,33 @@ CatalogHound 是一个开源、自托管的企业核心产品库（PIM / 产品�
 
 ## 当前状态
 
-立项设计阶段，设计文档：
+**M1 已完成**：平台骨架（登录、管理员、角色权限、API 令牌、审计日志、系统设置）+ 产品库本体（类目树、属性模板、产品/变体、媒体、草稿/发布版本、完整度、全文检索、批量编辑）。后续里程碑见 [实施路线](docs/roadmap.md)。
+
+设计文档：
 
 - [总体提案](docs/proposal.md)
 - [数据模型](docs/data-model.md)
 - [架构与授权设计](docs/architecture-auth.md)
+- [实施路线](docs/roadmap.md)
+
+## 快速开始
+
+```bash
+cp .env.example .env   # 修改其中所有密码与 SECRET_KEY
+docker compose up -d
+```
+
+打开 http://localhost:3000 ，用 `.env` 中的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 登录。API 文档：http://localhost:3000/v1/docs
+
+## 本地开发
+
+```bash
+pnpm install
+# 准备一个 MariaDB/MySQL，并按 .env.example 设置 DB_* 等环境变量
+pnpm dev:api           # API: http://localhost:3000
+pnpm dev:web           # 管理台: http://localhost:5173（/v1 代理到 API）
+TEST_DB_PORT=3306 TEST_DB_PASSWORD=... pnpm test   # 端到端测试，会清空 cataloghound_test 库
+```
 
 ## 技术口径
 

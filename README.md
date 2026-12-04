@@ -16,11 +16,33 @@ Channel sync (Shopify, WooCommerce, …) is an application layer, not the centre
 
 ## Status
 
-Design stage. Design documents (in Chinese):
+**Milestone 1 is done**: platform base (sign-in, administrators, roles and permissions, API tokens, audit log, settings) and the product library core (category tree, attribute templates, products and variants, media, draft/publish versions, completeness, full-text search, batch edit). Next milestones: [roadmap](docs/roadmap.md) (Chinese).
+
+Design docs (Chinese):
 
 - [Proposal](docs/proposal.md)
 - [Data model](docs/data-model.md)
-- [Architecture & authorisation](docs/architecture-auth.md)
+- [Architecture and authorization](docs/architecture-auth.md)
+- [Roadmap](docs/roadmap.md)
+
+## Quick start
+
+```bash
+cp .env.example .env   # change every password and SECRET_KEY
+docker compose up -d
+```
+
+Open http://localhost:3000 and sign in with `ADMIN_USERNAME` / `ADMIN_PASSWORD` from `.env`. API docs: http://localhost:3000/v1/docs
+
+## Development
+
+```bash
+pnpm install
+# Provide a MariaDB/MySQL and set DB_* etc. as in .env.example
+pnpm dev:api           # API on http://localhost:3000
+pnpm dev:web           # console on http://localhost:5173 (proxies /v1 to the API)
+TEST_DB_PORT=3306 TEST_DB_PASSWORD=... pnpm test   # end-to-end tests; wipes the cataloghound_test database
+```
 
 ## Tech stack
 

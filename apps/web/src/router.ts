@@ -1,0 +1,58 @@
+import { createRouter, createWebHistory } from 'vue-router';
+import { can, loadSession, session } from './session';
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    public?: boolean;
+    permission?: string;
+  }
+}
+
+export const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/login', component: () => import('./views/Login.vue'), meta: { public: true } },
+    {
+      path: '/',
+      component: () => import('./components/Layout.vue'),
+      children: [
+        { path: '', component: () => import('./views/Dashboard.vue') },
+        { path: 'products', component: () => import('./views/Products.vue'), meta: { permission: 'catalog.read' } },
+        {
+          path: 'products/:id',
+          component: () => import('./views/ProductEdit.vue'),
+          meta: { permission: 'catalog.read' },
+        },
+        {
+          path: 'categories',
+          component: () => import('./views/Categories.vue'),
+          meta: { permission: 'catalog.read' },
+        },
+        {
+          path: 'attributes',
+          component: () => import('./views/Attributes.vue'),
+          meta: { permission: 'catalog.read' },
+        },
+        { path: 'media', component: () => import('./views/Media.vue'), meta: { permission: 'catalog.read' } },
+        { path: 'users', component: () => import('./views/Users.vue'), meta: { permission: 'users.manage' } },
+        { path: 'roles', component: () => import('./views/Roles.vue'), meta: { permission: 'users.manage' } },
+        {
+          path: 'api-tokens',
+          component: () => import('./views/ApiTokens.vue'),
+          meta: { permission: 'tokens.manage' },
+        },
+        { path: 'audit', component: () => import('./views/Audit.vue'), meta: { permission: 'audit.read' } },
+        { path: 'settings', component: () => import('./views/Settings.vue') },
+      ],
+    },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
+  ],
+});
+
+router.beforeEach(async (to) => {
+  if (!session.loaded) await loadSession();
+  if (to.meta.public) return true;
+  if (!session.me) return { path: '/login', query: { next: to.fullPath } };
+  if (to.meta.permission && !can(to.meta.permission)) return '/';
+  return true;
+});

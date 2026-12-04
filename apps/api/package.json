@@ -1,0 +1,34 @@
+{
+  "name": "@cataloghound/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "tsc -p tsconfig.build.json && node --enable-source-maps dist/main.js",
+    "start": "node --enable-source-maps dist/main.js",
+    "migrate": "tsc -p tsconfig.build.json && node dist/db/migrate-cli.js",
+    "test": "tsc -p tsconfig.json && node --enable-source-maps --test --test-concurrency=1 'dist-test/test/**/*.test.js'"
+  },
+  "dependencies": {
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/platform-express": "^12.6.3",
+    "@nestjs/swagger": "^12.1.3",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "cookie-parser": "^1.4.7",
+    "express": "^5.3.0",
+    "kysely": "^0.29.9",
+    "mysql2": "^3.26.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.7",
+    "typescript": "5.9.3"
+  }
+}

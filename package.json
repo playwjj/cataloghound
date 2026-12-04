@@ -1,0 +1,15 @@
+{
+  "name": "cataloghound",
+  "private": true,
+  "license": "MIT",
+  "packageManager": "pnpm@10.28.1",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "pnpm -r build",
+    "dev:api": "pnpm --filter @cataloghound/api dev",
+    "dev:web": "pnpm --filter @cataloghound/web dev",
+    "migrate": "pnpm --filter @cataloghound/api migrate",
+    "test": "pnpm --filter @cataloghound/api test",
+    "typecheck": "pnpm -r typecheck"
+  }
+}

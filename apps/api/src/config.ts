@@ -1,0 +1,59 @@
+/**
+ * All configuration comes from environment variables (see .env.example).
+ */
+export interface AppConfig {
+  port: number;
+  db: {
+    host: string;
+    port: number;
+    user: string;
+    password: string;
+    database: string;
+  };
+  /** 32+ char secret used to encrypt channel credentials (AES-256-GCM). */
+  secretKey: string;
+  sessionTtlHours: number;
+  /** Set cookie Secure flag (enable behind HTTPS). */
+  cookieSecure: boolean;
+  /** Directory where uploaded media files are stored. */
+  mediaDir: string;
+  /** Directory of the built admin console (served as static files). */
+  webDir: string;
+  /** Initial super admin, created on first start when no user exists. */
+  bootstrapAdmin: { username: string; password: string } | null;
+}
+
+function env(name: string, fallback?: string): string {
+  const v = process.env[name];
+  if (v !== undefined && v !== '') return v;
+  if (fallback !== undefined) return fallback;
+  throw new Error(`Missing required environment variable ${name}`);
+}
+
+export function loadConfig(): AppConfig {
+  const adminUser = process.env.ADMIN_USERNAME;
+  const adminPass = process.env.ADMIN_PASSWORD;
+  const secretKey = env('SECRET_KEY');
+  if (secretKey.length < 32) {
+    throw new Error('SECRET_KEY must be at least 32 characters');
+  }
+  return {
+    port: Number(env('PORT', '3000')),
+    db: {
+      host: env('DB_HOST', '127.0.0.1'),
+      port: Number(env('DB_PORT', '3306')),
+      user: env('DB_USER', 'cataloghound'),
+      password: env('DB_PASSWORD', ''),
+      database: env('DB_NAME', 'cataloghound'),
+    },
+    secretKey,
+    sessionTtlHours: Number(env('SESSION_TTL_HOURS', '12')),
+    cookieSecure: env('COOKIE_SECURE', 'false') === 'true',
+    mediaDir: env('MEDIA_DIR', './data/media'),
+    webDir: env('WEB_DIR', '../web/dist'),
+    bootstrapAdmin:
+      adminUser && adminPass ? { username: adminUser, password: adminPass } : null,
+  };
+}
+
+export const APP_CONFIG = Symbol('APP_CONFIG');

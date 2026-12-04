@@ -1,0 +1,200 @@
+import type { Generated } from 'kysely';
+
+/** Kysely table types. JSON columns are LONGTEXT strings parsed in services. */
+export interface UsersTable {
+  id: string;
+  username: string;
+  display_name: string;
+  email: string | null;
+  password_hash: string;
+  is_active: number;
+  must_change_password: number;
+  last_login_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface RolesTable {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  is_system: number;
+  permissions: string;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface UserRolesTable {
+  user_id: string;
+  role_id: string;
+}
+
+export interface SessionsTable {
+  id: string;
+  user_id: string;
+  ip: string | null;
+  user_agent: string | null;
+  created_at: Date;
+  last_seen_at: Date;
+  expires_at: Date;
+}
+
+export interface ApiTokensTable {
+  id: string;
+  name: string;
+  token_hash: string;
+  token_prefix: string;
+  permissions: string;
+  created_by: string;
+  expires_at: Date | null;
+  revoked_at: Date | null;
+  last_used_at: Date | null;
+  last_used_ip: string | null;
+  created_at: Date;
+}
+
+export interface AuditLogsTable {
+  id: Generated<number>;
+  actor_type: string;
+  actor_id: string | null;
+  actor_name: string | null;
+  action: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  changes: string | null;
+  ip: string | null;
+  created_at: Date;
+}
+
+export interface SettingsTable {
+  key: string;
+  value: string;
+  updated_at: Date;
+}
+
+export interface CategoriesTable {
+  id: string;
+  parent_id: string | null;
+  code: string;
+  name: string;
+  path: string;
+  depth: number;
+  position: number;
+  archived_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface AttributesTable {
+  id: string;
+  code: string;
+  name: string;
+  type: string;
+  unit: string | null;
+  options: string | null;
+  rules: string | null;
+  description: string | null;
+  archived_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface CategoryAttributesTable {
+  category_id: string;
+  attribute_id: string;
+  required: number;
+  weight: number;
+  position: number;
+}
+
+export interface ProductsTable {
+  id: string;
+  code: string;
+  name: string;
+  brand: string | null;
+  category_id: string | null;
+  description: string | null;
+  options: string;
+  status: string;
+  lock_version: number;
+  completeness: number;
+  has_unpublished_changes: number;
+  published_version: number | null;
+  published_at: Date | null;
+  archived_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface ProductAttributeValuesTable {
+  product_id: string;
+  attribute_id: string;
+  value_text: string | null;
+  value_number: string | number | null;
+  value_bool: number | null;
+  value_date: string | Date | null;
+  value_json: string | null;
+}
+
+export interface VariantsTable {
+  id: string;
+  product_id: string;
+  sku: string;
+  title: string;
+  option_values: string;
+  barcode: string | null;
+  weight_grams: number | null;
+  status: string;
+  position: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface ProductVersionsTable {
+  id: string;
+  product_id: string;
+  version_no: number;
+  snapshot: string;
+  published_by: string | null;
+  created_at: Date;
+}
+
+export interface MediaAssetsTable {
+  id: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  storage_key: string;
+  checksum: string;
+  alt: string | null;
+  archived_at: Date | null;
+  created_at: Date;
+}
+
+export interface ProductMediaTable {
+  product_id: string;
+  asset_id: string;
+  variant_id: string | null;
+  position: number;
+  is_primary: number;
+}
+
+export interface DB {
+  users: UsersTable;
+  roles: RolesTable;
+  user_roles: UserRolesTable;
+  sessions: SessionsTable;
+  api_tokens: ApiTokensTable;
+  audit_logs: AuditLogsTable;
+  settings: SettingsTable;
+  categories: CategoriesTable;
+  attributes: AttributesTable;
+  category_attributes: CategoryAttributesTable;
+  products: ProductsTable;
+  product_attribute_values: ProductAttributeValuesTable;
+  variants: VariantsTable;
+  product_versions: ProductVersionsTable;
+  media_assets: MediaAssetsTable;
+  product_media: ProductMediaTable;
+}

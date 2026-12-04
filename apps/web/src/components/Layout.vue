@@ -104,7 +104,7 @@ onMounted(() => {
 <template>
   <el-container style="height: 100%">
     <el-aside width="210px" class="aside">
-      <div class="brand">CatalogHound</div>
+      <div class="brand"><img src="/logo.png" alt="" class="brand-logo" />CatalogHound</div>
       <el-menu :default-active="active" router class="menu">
         <el-menu-item v-for="m in menu" :key="m.path" :index="m.path">
           <el-icon><component :is="m.icon" /></el-icon>
@@ -163,6 +163,12 @@ onMounted(() => {
   font-weight: 700;
   font-size: 17px;
   letter-spacing: 0.3px;
+}
+.brand-logo {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  margin-right: 10px;
 }
 .menu {
   border-right: none;

@@ -22,11 +22,13 @@ const form = reactive({
   trackingUrl: '',
   notifyCustomer: true,
 });
+/** Shipments sent from here whose quantities the order lines do not show yet. */
+const isInFlight = (s: string) => s === 'pending' || s === 'sent';
 /** Units already on their way to the store (pending shipments created here). */
 const inFlight = computed(() => {
   const m: Record<string, number> = {};
   for (const f of o.value?.fulfillments ?? []) {
-    if (f.origin !== 'library' || f.status !== 'pending') continue;
+    if (f.origin !== 'library' || !isInFlight(f.status)) continue;
     for (const l of f.lineItems) m[l.lineItemId] = (m[l.lineItemId] ?? 0) + l.quantity;
   }
   return m;
@@ -65,14 +67,14 @@ async function sendFulfillment() {
   }
 }
 
-const statusTag = (s: string) => (s === 'success' ? 'success' : s === 'pending' ? 'info' : s === 'cancelled' ? 'warning' : 'danger');
+const statusTag = (s: string) => (s === 'success' ? 'success' : isInFlight(s) ? 'info' : s === 'cancelled' ? 'warning' : 'danger');
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 async function load() {
   o.value = await api.get(`/orders/${route.params.id}`);
   // Follow shipments that are still being sent.
   if (timer) clearTimeout(timer);
-  if (o.value.fulfillments.some((f: any) => f.status === 'pending')) timer = setTimeout(load, 2000);
+  if (o.value.fulfillments.some((f: any) => isInFlight(f.status))) timer = setTimeout(load, 2000);
 }
 onBeforeUnmount(() => timer && clearTimeout(timer));
 

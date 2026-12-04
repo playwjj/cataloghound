@@ -31,6 +31,14 @@ const MAX_ATTEMPTS = 5;
  * completed + tracking note). The library books the stock effect only when the
  * channel confirms it, by re-reading the order afterwards.
  */
+/**
+ * Library shipments not yet reflected in the order lines: `pending` (not sent
+ * yet) and `sent` (accepted by the store, order not read back yet). The read-back
+ * replaces `sent` with the store's status in the same transaction that updates
+ * the fulfilled quantities, so units are never free to ship twice in between.
+ */
+const IN_FLIGHT = ['pending', 'sent'];
+
 @Injectable()
 export class FulfillmentsService {
   constructor(
@@ -50,7 +58,7 @@ export class FulfillmentsService {
       .select('line_items')
       .where('order_id', '=', orderId)
       .where('origin', '=', 'library')
-      .where('status', '=', 'pending')
+      .where('status', 'in', IN_FLIGHT)
       .execute();
     const inFlight = new Map<string, number>();
     for (const p of pending) {
@@ -136,11 +144,20 @@ export class FulfillmentsService {
   }
 
   private async fail(id: string, message: string) {
+    const now = new Date();
     await this.db
       .updateTable('order_fulfillments')
-      .set({ status: 'failed', error: message.slice(0, 1024), updated_at: new Date() })
+      .set({ status: 'failed', error: message.slice(0, 1024), updated_at: now })
       .where('id', '=', id)
       .where('status', '=', 'pending')
+      .execute();
+    // The store already accepted a sent shipment; only reading the order back failed.
+    // The next order pull brings the quantities in.
+    await this.db
+      .updateTable('order_fulfillments')
+      .set({ status: 'success', updated_at: now })
+      .where('id', '=', id)
+      .where('status', '=', 'sent')
       .execute();
   }
 
@@ -150,7 +167,7 @@ export class FulfillmentsService {
       return await this.base.run(ctx, async (run) => {
         const f = await this.db.selectFrom('order_fulfillments').selectAll().where('id', '=', id).executeTakeFirst();
         if (!f) throw new PermanentJobError('Fulfillment not found');
-        if (f.status !== 'pending') return { skipped: f.status };
+        if (!IN_FLIGHT.includes(f.status)) return { skipped: f.status };
         const orderExt = await this.db
           .selectFrom('channel_mappings')
           .select('external_id')
@@ -174,18 +191,23 @@ export class FulfillmentsService {
           f.tracking_company || f.tracking_number || f.tracking_url
             ? { company: f.tracking_company, number: f.tracking_number, url: f.tracking_url }
             : null;
-        const result = await run.client.fulfillOrder(orderExt.external_id, {
-          lines: toSend,
-          tracking,
-          notifyCustomer: f.notify_customer === 1,
-          complete,
-        });
-        await this.db
-          .updateTable('order_fulfillments')
-          .set({ status: 'success', external_id: result.externalId, error: null, updated_at: new Date() })
-          .where('id', '=', id)
-          .execute();
-        await ctx.log('info', `Fulfillment sent to ${run.connection.name}${result.externalId ? ` (${result.externalId})` : ''}`);
+        let externalId = f.external_id;
+        // A retry after the store accepted it (status sent) must not send it again.
+        if (f.status === 'pending') {
+          const result = await run.client.fulfillOrder(orderExt.external_id, {
+            lines: toSend,
+            tracking,
+            notifyCustomer: f.notify_customer === 1,
+            complete,
+          });
+          externalId = result.externalId;
+          await this.db
+            .updateTable('order_fulfillments')
+            .set({ status: 'sent', external_id: externalId, error: null, updated_at: new Date() })
+            .where('id', '=', id)
+            .execute();
+          await ctx.log('info', `Fulfillment sent to ${run.connection.name}${externalId ? ` (${externalId})` : ''}`);
+        }
         // Read the order back: its fulfilled quantities drive the stock (ship) booking.
         const fresh = await run.client.fetchOrder(orderExt.external_id);
         if (fresh) {
@@ -195,7 +217,14 @@ export class FulfillmentsService {
           });
           if (r.inventoryError) await ctx.log('warn', r.inventoryError);
         }
-        return { fulfillmentId: id, externalId: result.externalId };
+        // Stores that do not list fulfillments (WooCommerce) leave the row as sent.
+        await this.db
+          .updateTable('order_fulfillments')
+          .set({ status: 'success', updated_at: new Date() })
+          .where('id', '=', id)
+          .where('status', '=', 'sent')
+          .execute();
+        return { fulfillmentId: id, externalId };
       });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);

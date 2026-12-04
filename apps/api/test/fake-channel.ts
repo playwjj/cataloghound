@@ -20,6 +20,8 @@ export class FakeStore {
   fulfillRequests: Array<{ order: string; request: FulfillmentRequest }> = [];
   /** Set to make the next fulfillOrder call fail like a platform validation error. */
   rejectFulfillment: string | null = null;
+  /** Runs once at the start of the next fetchOrder call (to probe what happens meanwhile). */
+  beforeFetchOrder: (() => Promise<void>) | null = null;
   upserts = 0;
   private seq = 100;
   id(prefix: string) {
@@ -106,6 +108,9 @@ export class FakeClient implements ChannelClient {
     return { orders: store.orders.filter((o) => o.updatedAt >= since).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)), next: null };
   }
   async fetchOrder(externalId: string) {
+    const hook = store.beforeFetchOrder;
+    store.beforeFetchOrder = null;
+    if (hook) await hook();
     const o = store.orders.find((x) => x.externalId === externalId);
     return o ? structuredClone(o) : null;
   }

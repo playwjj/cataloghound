@@ -599,6 +599,7 @@ const zhCN: Record<string, string> = {
   "SECRET_KEY is still the example value": "SECRET_KEY 仍是示例值",
   "Anyone can read that value, so stored store credentials are not protected. Set SECRET_KEY in .env to the output of openssl rand -base64 48 and restart, then enter store credentials again.": "示例值是公开的，已保存的店铺凭证等于没有加密。请把 .env 中的 SECRET_KEY 换成 openssl rand -base64 48 的输出并重启，然后重新填写店铺凭证。",
   "shipment.pending": "发送中",
+  "shipment.sent": "已发送",
   "shipment.success": "成功",
   "shipment.failed": "失败",
   "shipment.cancelled": "已取消",

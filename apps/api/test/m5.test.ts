@@ -329,7 +329,15 @@ describe('fulfillment write-back', () => {
     // While it is on its way, the same units cannot be fulfilled twice.
     const dup = await root.post(`/v1/orders/${local.id}/fulfillments`, { lines: [{ lineItemId: line1.id, quantity: 2 }] });
     assert.equal(dup.status, 422);
+    // Nor after the store accepted it but before the order was read back.
+    let between: { status: number; shipment?: string } | null = null;
+    store.beforeFetchOrder = async () => {
+      const d = (await root.get(`/v1/orders/${local.id}`)).body;
+      const r = await root.post(`/v1/orders/${local.id}/fulfillments`, { lines: [{ lineItemId: line1.id, quantity: 2 }] });
+      between = { status: r.status, shipment: d.fulfillments.find((x: any) => x.id === f1.body.id)?.status };
+    };
     assert.equal((await waitJob(root, f1.body.jobId, 30_000)).status, 'succeeded');
+    assert.deepEqual(between, { status: 422, shipment: 'sent' });
 
     const req = store.fulfillRequests.at(-1)!;
     assert.equal(req.order, o.externalId);

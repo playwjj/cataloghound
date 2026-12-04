@@ -43,6 +43,7 @@ const en: Record<string, string> = {
   'fulfillment.partially_fulfilled': 'Partially fulfilled',
   'fulfillment.fulfilled': 'Fulfilled',
   'shipment.pending': 'Sending',
+  'shipment.sent': 'Sent',
   'shipment.success': 'Success',
   'shipment.failed': 'Failed',
   'shipment.cancelled': 'Cancelled',

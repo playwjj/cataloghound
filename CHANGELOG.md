@@ -1,0 +1,38 @@
+# Changelog
+
+Each release's section below becomes its GitHub Release notes. Upgrading: see
+[deployment → upgrade](docs/deployment.md#升级); migrations run on start.
+
+## 1.1.1
+
+- Sign-in rate limit is stored in the database: it holds across several api instances and restarts. New `node dist/cli.js unlock <username>`; resetting a password also unlocks.
+- `Idempotency-Key` on uploads (media, CSV imports) now covers the file itself: retrying the same file replays the first response, a different file with the same key is rejected.
+- Release notes come from this changelog.
+
+## 1.1.0
+
+- Your own domain with automatic HTTPS: `docker-compose.caddy.yml` overlay (set `DOMAIN` in `.env`), nginx example, `TRUST_PROXY` for real client IPs.
+- Two-factor sign-in with an authenticator app (TOTP): Settings → Security → off / optional / required for everyone. No recovery codes: an administrator resets a lost phone on the Users page, or `node dist/cli.js reset-2fa <username>`.
+- Backups: `scripts/backup.sh` / `scripts/restore.sh` (database, media, exports), attached to each release.
+- Admin recovery CLI: `users`, `reset-password <username> [--activate]`, `reset-2fa <username>`.
+- Security headers: CSP, HSTS (over HTTPS only), frame and sniffing protection; uploaded files are served sandboxed.
+- Rich text product descriptions with an HTML mode; descriptions the editor cannot keep open as HTML.
+- Smaller console bundle; releases are smoke-tested against the real image before publishing.
+- Image tags now include the major version (`1`); the default compose file follows every 1.x.
+
+**Upgrading from 1.0.x:** the 1.0.x compose file follows the `1.0` image tag. Download the new `docker-compose.yml` from this release (or set `CATALOGHOUND_VERSION=1` in `.env`), then `docker compose pull && docker compose up -d`.
+
+## 1.0.2
+
+Not published (the release failed in tests); its fixes ship in 1.1.0:
+the first admin is created as `admin` when `ADMIN_USERNAME` is unset, and a shipment write-back race is fixed.
+
+## 1.0.1
+
+- Install from the published image (compose file and env template attached to the release).
+- Warning while `SECRET_KEY` is still the example value; forced password change enforced by the API.
+- Upgrade documentation; shipment race fix.
+
+## 1.0.0
+
+First release: product library, inventory and pricing, Shopify / WooCommerce sync, order aggregation, customers, fulfillment write-back, outbound webhooks, dashboard.

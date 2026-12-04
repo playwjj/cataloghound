@@ -1,4 +1,5 @@
 import {
+  applyDecorators,
   CallHandler,
   ExecutionContext,
   HttpException,
@@ -6,7 +7,11 @@ import {
   Inject,
   Injectable,
   NestInterceptor,
+  SetMetadata,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { createHash } from 'node:crypto';
 import { Reflector } from '@nestjs/core';
 import { catchError, from, mergeMap, Observable, of, throwError } from 'rxjs';
 import type { Response } from 'express';
@@ -18,6 +23,31 @@ import { sha256 } from './ids.js';
 const HTTP_CODE_METADATA = '__httpCode__';
 const RETENTION_MS = 24 * 3600_000;
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const UPLOAD_ROUTE = 'idempotency:upload';
+/** Set on the request by the global instance when it leaves an upload route to the route-level one. */
+const DEFERRED = Symbol('idempotency-deferred');
+
+type UploadedFile = { originalname?: string; mimetype?: string; buffer?: Buffer };
+type FileInterceptorOptions = Parameters<typeof FileInterceptor>[1];
+
+/**
+ * A single-file upload whose Idempotency-Key also covers the file's contents:
+ * the key is checked after the file is parsed, not before like other routes.
+ */
+export function IdempotentUpload(field: string, options?: FileInterceptorOptions) {
+  return applyDecorators(
+    SetMetadata(UPLOAD_ROUTE, true),
+    UseInterceptors(FileInterceptor(field, options), IdempotencyInterceptor),
+  );
+}
+
+function fileDigest(file: UploadedFile | undefined): string | null {
+  if (!file) return null;
+  const h = createHash('sha256');
+  h.update(`${file.originalname ?? ''}\n${file.mimetype ?? ''}\n`);
+  if (file.buffer) h.update(file.buffer);
+  return h.digest('hex');
+}
 
 /**
  * Idempotency-Key support for every authenticated write.
@@ -26,6 +56,7 @@ const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
  * stored for 24h. A retry with the same key and the same body replays that
  * response without running the handler again; the same key with a different
  * body is rejected. Keys are scoped per caller (session user or API token).
+ * On upload routes (see IdempotentUpload) the uploaded file is part of the body.
  */
 @Injectable()
 export class IdempotencyInterceptor implements NestInterceptor {
@@ -41,13 +72,21 @@ export class IdempotencyInterceptor implements NestInterceptor {
     const raw = req.headers['idempotency-key'];
     const key = Array.isArray(raw) ? raw[0] : raw;
     if (!key || !WRITE_METHODS.has(req.method) || !req.actor) return next.handle();
+    const upload = this.reflector.get<boolean>(UPLOAD_ROUTE, ctx.getHandler()) === true;
+    const r = req as AuthedRequest & { [DEFERRED]?: boolean; file?: UploadedFile };
+    if (upload && !r[DEFERRED]) {
+      // The global instance runs before the file is parsed: the route-level one handles it.
+      r[DEFERRED] = true;
+      return next.handle();
+    }
     if (key.length > 128) {
       throw new ApiError(HttpStatus.UNPROCESSABLE_ENTITY, 'validation_failed', 'Idempotency-Key is too long (max 128)');
     }
 
     const actorKey = `${req.actor.kind}:${req.actor.id}`;
     const path = req.originalUrl.split('?')[0]!.slice(0, 512);
-    const hash = sha256(`${req.method} ${path}\n${JSON.stringify(req.body ?? null)}`);
+    const file = upload ? `\n${fileDigest(r.file)}` : '';
+    const hash = sha256(`${req.method} ${path}\n${JSON.stringify(req.body ?? null)}${file}`);
     await this.cleanup();
 
     const inserted = await this.db

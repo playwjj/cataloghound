@@ -31,7 +31,7 @@ const DUMMY_HASH =
 
 @Injectable()
 export class AuthService {
-  private readonly limiter = new LoginRateLimiter();
+  private readonly limiter: LoginRateLimiter;
   private readonly box: SecretBox;
 
   constructor(
@@ -41,6 +41,12 @@ export class AuthService {
     private readonly settings: SettingsService,
   ) {
     this.box = new SecretBox(cfg.secretKey);
+    this.limiter = new LoginRateLimiter(db);
+  }
+
+  /** Clears failed sign-in locks for a username (CLI unlock, password reset). */
+  unlockSignIn(username: string): Promise<number> {
+    return this.limiter.unlock(username);
   }
 
   async permissionsForUser(userId: string): Promise<string[]> {
@@ -56,8 +62,7 @@ export class AuthService {
   }
 
   async login(username: string, password: string, ip: string | null, userAgent: string | null): Promise<LoginResult> {
-    const key = `${ip ?? '-'}|${username.toLowerCase()}`;
-    const wait = this.limiter.blockedFor(key);
+    const wait = await this.limiter.blockedFor(ip, username);
     if (wait > 0) {
       throw new ApiError(
         HttpStatus.TOO_MANY_REQUESTS,
@@ -72,7 +77,7 @@ export class AuthService {
       .executeTakeFirst();
     const ok = await verifyPassword(password, user?.password_hash ?? DUMMY_HASH);
     if (!user || !ok || !toBool(user.is_active)) {
-      this.limiter.fail(key);
+      await this.limiter.fail(ip, username);
       await this.audit.record(
         { kind: 'system', id: 'system', name: username, userId: null, permissions: [], ip },
         { action: 'auth.login_failed', entityType: 'user', entityId: user?.id },
@@ -100,7 +105,7 @@ export class AuthService {
         .execute();
       return { twoFactorRequired: true, challenge, challengeExpiresAt };
     }
-    this.limiter.reset(key);
+    await this.limiter.reset(ip, username);
     return this.startSession(user, ip, userAgent, 'password');
   }
 
@@ -120,15 +125,14 @@ export class AuthService {
     if (!row || row.expires_at <= now) {
       throw new ApiError(HttpStatus.UNAUTHORIZED, 'challenge_expired', 'Sign-in timed out. Enter your password again.');
     }
-    const key = `${ip ?? '-'}|${row.username.toLowerCase()}`;
-    const wait = this.limiter.blockedFor(key);
+    const wait = await this.limiter.blockedFor(ip, row.username);
     if (wait > 0) {
       throw new ApiError(HttpStatus.TOO_MANY_REQUESTS, 'too_many_requests', `Too many failed attempts, retry in ${wait}s`);
     }
     const user = await this.db.selectFrom('users').selectAll().where('username', '=', row.username).executeTakeFirstOrThrow();
     const method = toBool(user.is_active) && user.totp_secret ? await this.checkSecondFactor(user, code) : null;
     if (!method) {
-      this.limiter.fail(key);
+      await this.limiter.fail(ip, row.username);
       const attempts = row.attempts + 1;
       if (attempts >= CHALLENGE_ATTEMPTS) await this.db.deleteFrom('login_challenges').where('id', '=', row.cid).execute();
       else await this.db.updateTable('login_challenges').set({ attempts }).where('id', '=', row.cid).execute();
@@ -143,7 +147,7 @@ export class AuthService {
       );
     }
     await this.db.deleteFrom('login_challenges').where('id', '=', row.cid).execute();
-    this.limiter.reset(key);
+    await this.limiter.reset(ip, row.username);
     return this.startSession(user, ip, userAgent, method);
   }
 

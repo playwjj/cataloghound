@@ -102,9 +102,10 @@ scripts/restore.sh backups/cataloghound-<时间>.tar.gz   # 恢复到当前实�
 docker compose exec api node dist/cli.js users                      # 列出账号
 docker compose exec api node dist/cli.js reset-password admin       # 生成临时密码（只显示一次），下次登录必须修改
 docker compose exec api node dist/cli.js reset-password admin --activate   # 账号被停用时同时启用
+docker compose exec api node dist/cli.js unlock admin                # 登录失败过多被锁（同一 IP + 用户名 15 分钟内 5 次）时解锁
 ```
 
-登录失败次数过多被限流时，重启 api 容器即可清除。
+限流记录存在数据库里，多个 api 实例共用、重启后仍然有效；重置密码也会同时解锁。
 
 ### 两步验证（身份验证器）
 

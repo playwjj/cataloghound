@@ -4,6 +4,7 @@
  *   docker compose exec api node dist/cli.js users
  *   docker compose exec api node dist/cli.js reset-password <username> [--activate]
  *   docker compose exec api node dist/cli.js reset-2fa <username>
+ *   docker compose exec api node dist/cli.js unlock <username>
  *
  * reset-password sets a random temporary password (printed once), signs the
  * user out everywhere and requires a new password at the next sign-in. It is
@@ -16,7 +17,8 @@ process.env.WORKER_ENABLED = 'false';
 const USAGE = `Usage:
   node dist/cli.js users                                  list users and whether they are active
   node dist/cli.js reset-password <username> [--activate] set a temporary password (and re-enable the user)
-  node dist/cli.js reset-2fa <username>                   remove the user's authenticator app (lost phone)`;
+  node dist/cli.js reset-2fa <username>                   remove the user's authenticator app (lost phone)
+  node dist/cli.js unlock <username>                      clear the lock after too many failed sign-ins`;
 
 /** 16 characters from an unambiguous alphabet, always with letters and digits. */
 export function temporaryPassword(): string {
@@ -34,7 +36,7 @@ export function temporaryPassword(): string {
 
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
-  if (command !== 'users' && command !== 'reset-password' && command !== 'reset-2fa') {
+  if (!['users', 'reset-password', 'reset-2fa', 'unlock'].includes(command ?? '')) {
     console.error(USAGE);
     return command === undefined || command === '--help' || command === 'help' ? 0 : 2;
   }
@@ -44,6 +46,7 @@ async function main(argv: string[]): Promise<number> {
   const { UsersService } = await import('./users/users.service.js');
   const { SYSTEM_ACTOR } = await import('./auth/actor.js');
   const { TwoFactorService } = await import('./auth/two-factor.service.js');
+  const { AuthService } = await import('./auth/auth.service.js');
 
   const ctx = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
   try {
@@ -68,6 +71,11 @@ async function main(argv: string[]): Promise<number> {
       return 1;
     }
     const actor = { ...SYSTEM_ACTOR, name: 'cli' };
+    if (command === 'unlock') {
+      const n = await ctx.get(AuthService).unlockSignIn(username);
+      console.log(n ? `Sign-in unlocked for "${username}".` : `"${username}" was not locked.`);
+      return 0;
+    }
     if (command === 'reset-2fa') {
       await ctx.get(TwoFactorService).reset(actor, user.id);
       console.log(`Two-factor sign-in removed for "${username}" and signed out everywhere.`);
@@ -83,7 +91,7 @@ async function main(argv: string[]): Promise<number> {
       console.log(`Note: "${username}" is disabled; add --activate to enable it.`);
     }
     console.log(`Temporary password for "${username}": ${password}`);
-    console.log('It must be changed at the next sign-in. Too many failed sign-ins? Restart the api container to clear the limit.');
+    console.log('It must be changed at the next sign-in. Earlier failed sign-ins no longer block it.');
     return 0;
   } finally {
     await ctx.close();

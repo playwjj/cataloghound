@@ -216,7 +216,7 @@ export class UsersService {
   }
 
   async resetPassword(actor: Actor, id: string, password: string): Promise<void> {
-    await this.get(id);
+    const user = await this.get(id);
     const weak = validatePasswordStrength(password);
     if (weak) throw invalid(weak);
     await this.db
@@ -225,6 +225,8 @@ export class UsersService {
       .where('id', '=', id)
       .execute();
     await this.db.deleteFrom('sessions').where('user_id', '=', id).execute();
+    // A fresh password should not stay locked out by earlier failed attempts.
+    await this.db.deleteFrom('login_failures').where('username', '=', user.username.toLowerCase()).execute();
     await this.audit.record(actor, { action: 'user.password_reset', entityType: 'user', entityId: id });
   }
 }

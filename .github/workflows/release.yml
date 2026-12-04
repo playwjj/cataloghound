@@ -98,7 +98,11 @@ jobs:
         # (GitHub renames assets that start with a dot, so the template ships as env.example.)
         run: |
           cp .env.example env.example
-          gh release create "${{ github.ref_name }}" --generate-notes docker-compose.yml docker-compose.caddy.yml env.example scripts/backup.sh scripts/restore.sh
+          # Notes: this version's section of CHANGELOG.md ("## 1.2.3"), else GitHub's generated notes.
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '$0 == "## " v {on=1; next} /^## / {on=0} on' CHANGELOG.md > release-notes.md
+          if [ -s release-notes.md ]; then notes=(--notes-file release-notes.md); else notes=(--generate-notes); fi
+          gh release create "$GITHUB_REF_NAME" "${notes[@]}" docker-compose.yml docker-compose.caddy.yml env.example scripts/backup.sh scripts/restore.sh
 
       - name: Update Docker Hub overview
         continue-on-error: true

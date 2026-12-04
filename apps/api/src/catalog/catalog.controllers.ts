@@ -10,14 +10,13 @@ import {
   Query,
   Res,
   UploadedFile,
-  UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { CurrentActor, type Actor } from '../auth/actor.js';
 import { Public, RequirePermissions } from '../auth/decorators.js';
 import { invalid, notFound } from '../common/errors.js';
+import { IdempotentUpload } from '../common/idempotency.interceptor.js';
 import { AttributesService } from './attributes.service.js';
 import { CategoriesService } from './categories.service.js';
 import {
@@ -296,7 +295,7 @@ export class MediaController {
       properties: { file: { type: 'string', format: 'binary' }, alt: { type: 'string' } },
     },
   })
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD_BYTES } }))
+  @IdempotentUpload('file', { limits: { fileSize: MAX_UPLOAD_BYTES } })
   upload(
     @CurrentActor() actor: Actor,
     @UploadedFile() file: { originalname: string; mimetype: string; size: number; buffer: Buffer } | undefined,

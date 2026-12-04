@@ -57,6 +57,15 @@ export interface LoginChallengesTable {
   expires_at: Date;
 }
 
+/** Failed sign-ins in the current window, per sha256(ip|username). */
+export interface LoginFailuresTable {
+  id: string;
+  username: string;
+  ip: string | null;
+  failures: number;
+  reset_at: Date;
+}
+
 export interface ApiTokensTable {
   id: string;
   name: string;
@@ -545,6 +554,7 @@ export interface DB {
   user_roles: UserRolesTable;
   sessions: SessionsTable;
   login_challenges: LoginChallengesTable;
+  login_failures: LoginFailuresTable;
   api_tokens: ApiTokensTable;
   audit_logs: AuditLogsTable;
   settings: SettingsTable;

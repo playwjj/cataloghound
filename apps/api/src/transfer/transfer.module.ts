@@ -1,11 +1,11 @@
-import { Body, Controller, Module, OnModuleInit, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { Body, Controller, Module, OnModuleInit, Post, UploadedFile } from '@nestjs/common';
 import { ApiBody, ApiConsumes, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsIn, IsObject, IsOptional } from 'class-validator';
 import { can, CurrentActor, type Actor } from '../auth/actor.js';
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { ApiError, invalid } from '../common/errors.js';
+import { IdempotentUpload } from '../common/idempotency.interceptor.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
 import { JobsService } from '../jobs/jobs.service.js';
 import { PricingModule } from '../pricing/pricing.module.js';
@@ -84,7 +84,7 @@ export class TransferController {
       },
     },
   })
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_FILE_BYTES } }))
+  @IdempotentUpload('file', { limits: { fileSize: MAX_FILE_BYTES } })
   async import(
     @CurrentActor() actor: Actor,
     @UploadedFile() file: { originalname: string; size: number; buffer: Buffer } | undefined,

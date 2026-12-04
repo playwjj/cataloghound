@@ -3,6 +3,7 @@
  *
  *   docker compose exec api node dist/cli.js users
  *   docker compose exec api node dist/cli.js reset-password <username> [--activate]
+ *   docker compose exec api node dist/cli.js reset-2fa <username>
  *
  * reset-password sets a random temporary password (printed once), signs the
  * user out everywhere and requires a new password at the next sign-in. It is
@@ -14,7 +15,8 @@ process.env.WORKER_ENABLED = 'false';
 
 const USAGE = `Usage:
   node dist/cli.js users                                  list users and whether they are active
-  node dist/cli.js reset-password <username> [--activate] set a temporary password (and re-enable the user)`;
+  node dist/cli.js reset-password <username> [--activate] set a temporary password (and re-enable the user)
+  node dist/cli.js reset-2fa <username>                   remove the user's authenticator app (lost phone)`;
 
 /** 16 characters from an unambiguous alphabet, always with letters and digits. */
 export function temporaryPassword(): string {
@@ -32,7 +34,7 @@ export function temporaryPassword(): string {
 
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
-  if (command !== 'users' && command !== 'reset-password') {
+  if (command !== 'users' && command !== 'reset-password' && command !== 'reset-2fa') {
     console.error(USAGE);
     return command === undefined || command === '--help' || command === 'help' ? 0 : 2;
   }
@@ -41,14 +43,17 @@ async function main(argv: string[]): Promise<number> {
   const { DATABASE } = await import('./db/database.js');
   const { UsersService } = await import('./users/users.service.js');
   const { SYSTEM_ACTOR } = await import('./auth/actor.js');
+  const { TwoFactorService } = await import('./auth/two-factor.service.js');
 
   const ctx = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
   try {
     const db = ctx.get(DATABASE);
     if (command === 'users') {
-      const rows = await db.selectFrom('users').select(['username', 'display_name', 'is_active']).orderBy('username').execute();
+      const rows = await db.selectFrom('users').select(['username', 'display_name', 'is_active', 'totp_secret']).orderBy('username').execute();
       if (!rows.length) console.log('No users yet. Set ADMIN_PASSWORD and restart to create the first super admin.');
-      for (const r of rows) console.log(`${r.username}\t${r.is_active ? 'active' : 'disabled'}\t${r.display_name}`);
+      for (const r of rows) {
+        console.log(`${r.username}\t${r.is_active ? 'active' : 'disabled'}\t${r.totp_secret ? '2fa' : '-'}\t${r.display_name}`);
+      }
       return 0;
     }
 
@@ -63,6 +68,12 @@ async function main(argv: string[]): Promise<number> {
       return 1;
     }
     const actor = { ...SYSTEM_ACTOR, name: 'cli' };
+    if (command === 'reset-2fa') {
+      await ctx.get(TwoFactorService).reset(actor, user.id);
+      console.log(`Two-factor sign-in removed for "${username}" and signed out everywhere.`);
+      console.log('They sign in with their password; if the settings require two-factor sign-in, they set it up again then.');
+      return 0;
+    }
     const password = temporaryPassword();
     await ctx.get(UsersService).resetPassword(actor, user.id, password);
     if (rest.includes('--activate') && !user.is_active) {

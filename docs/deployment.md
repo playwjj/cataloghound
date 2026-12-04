@@ -106,6 +106,22 @@ docker compose exec api node dist/cli.js reset-password admin --activate   # 账
 
 登录失败次数过多被限流时，重启 api 容器即可清除。
 
+### 两步验证（身份验证器）
+
+在「系统设置 → 安全」里选择：
+
+- **关闭**（默认）：只用密码登录。已设置过的身份验证器会保留，重新开启后继续生效。
+- **可选**：每个用户在右上角用户菜单 →「两步验证」里自行开启（扫码，用 Google Authenticator、Microsoft Authenticator、1Password 等基于时间的 6 位验证码）。
+- **强制所有人**：没有设置的用户登录后必须先完成设置，之前不能做任何其他操作。
+
+不提供恢复码。手机丢失时由管理员在「用户」页面点「重置两步验证」，或在服务器上：
+
+```bash
+docker compose exec api node dist/cli.js reset-2fa <用户名>   # 移除该用户的身份验证器并让其退出登录
+```
+
+API 令牌不受两步验证影响。错误验证码与错误密码共用登录限流（同一 IP + 用户名 15 分钟内 5 次）。
+
 ### 形态二：外部 MySQL / MariaDB（真·一个容器）
 
 企业已有 MySQL / MariaDB 时，只运行应用一个容器，把 `DB_HOST`、`DB_PORT`、`DB_USER`、`DB_PASSWORD`、`DB_NAME` 指向现有实例即可，不起 compose 里的 db 服务。选型坚持 MySQL 系标准数据库的意义正在于此：工具服从企业已有基础设施，而不是反过来要求企业迁就工具。

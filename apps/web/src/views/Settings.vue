@@ -1,18 +1,36 @@
 <script setup lang="ts">
 import { onMounted, reactive } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText } from '../api';
 import { display } from '../format';
 import { t } from '../i18n';
-import { can } from '../session';
+import { can, loadSession, session } from '../session';
 
-const form = reactive({ timezone: 'UTC', defaultCurrency: 'USD', completenessThreshold: 80 });
+const form = reactive({
+  timezone: 'UTC',
+  defaultCurrency: 'USD',
+  completenessThreshold: 80,
+  twoFactor: 'off' as 'off' | 'optional' | 'required',
+});
 const zones = (Intl as any).supportedValuesOf?.('timeZone') ?? ['UTC'];
 
 async function save() {
+  if (form.twoFactor === 'required' && session.me?.twoFactor?.policy !== 'required' && !session.me?.twoFactor?.enabled) {
+    try {
+      await ElMessageBox.confirm(
+        t('Everyone, including you, must set up an authenticator app at their next request. You will be asked to do it right after saving. Continue?'),
+        t('Require two-factor sign-in'),
+        { type: 'warning' },
+      );
+    } catch {
+      return;
+    }
+  }
   try {
     Object.assign(form, await api.put('/settings', form));
     display.timezone = form.timezone;
+    // The policy changes what the console asks of this user (setup dialog, menu item).
+    await loadSession();
     ElMessage.success(t('Saved'));
   } catch (e) {
     ElMessage.error(errorText(e));
@@ -37,8 +55,32 @@ onMounted(async () => Object.assign(form, await api.get('/settings')));
         <el-form-item :label="t('Completeness threshold')">
           <el-input-number v-model="form.completenessThreshold" :min="0" :max="100" /> <span class="muted">&nbsp;%</span>
         </el-form-item>
+        <el-divider content-position="left">{{ t('Security') }}</el-divider>
+        <el-form-item :label="t('Two-factor sign-in')">
+          <div>
+            <el-radio-group v-model="form.twoFactor">
+              <el-radio-button value="off">{{ t('Off') }}</el-radio-button>
+              <el-radio-button value="optional">{{ t('Optional') }}</el-radio-button>
+              <el-radio-button value="required">{{ t('Required for everyone') }}</el-radio-button>
+            </el-radio-group>
+            <div class="muted help">
+              <template v-if="form.twoFactor === 'off'">{{ t('Sign-in uses passwords only. Authenticators users already set up are kept for when it is turned on again.') }}</template>
+              <template v-else-if="form.twoFactor === 'optional'">{{ t('Each user can turn on a code from an authenticator app (user menu, top right).') }}</template>
+              <template v-else>{{ t('Every user must set up an authenticator app; until then they can do nothing else. API tokens are not affected.') }}</template>
+            </div>
+          </div>
+        </el-form-item>
         <el-form-item v-if="can('settings.manage')"><el-button type="primary" @click="save">{{ t('Save') }}</el-button></el-form-item>
       </el-form>
     </el-card>
   </div>
 </template>
+
+<style scoped>
+.help {
+  font-size: 12px;
+  line-height: 1.5;
+  margin-top: 4px;
+  max-width: 520px;
+}
+</style>

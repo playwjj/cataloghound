@@ -16,6 +16,7 @@ export interface UserView {
   email: string | null;
   isActive: boolean;
   mustChangePassword: boolean;
+  twoFactorEnabled: boolean;
   lastLoginAt: Date | null;
   roles: Array<{ id: string; code: string; name: string }>;
   createdAt: Date;
@@ -66,6 +67,7 @@ export class UsersService {
       email: u.email,
       isActive: toBool(u.is_active),
       mustChangePassword: toBool(u.must_change_password),
+      twoFactorEnabled: !!u.totp_secret,
       lastLoginAt: u.last_login_at,
       roles,
       createdAt: u.created_at,

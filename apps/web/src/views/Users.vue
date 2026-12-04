@@ -75,6 +75,25 @@ async function resetPassword(u: any) {
   }
 }
 
+async function resetTwoFactor(u: any) {
+  try {
+    await ElMessageBox.confirm(
+      t('Remove the authenticator app of {name} (for example after a lost phone) and sign them out? If two-factor sign-in is required, they set it up again at next sign-in.', { name: u.username }),
+      t('Reset two-factor sign-in'),
+      { type: 'warning' },
+    );
+  } catch {
+    return;
+  }
+  try {
+    await api.del(`/users/${u.id}/two-factor`);
+    ElMessage.success(t('Two-factor sign-in reset'));
+    load();
+  } catch (e) {
+    ElMessage.error(errorText(e));
+  }
+}
+
 onMounted(async () => {
   roles.value = await api.get('/roles');
   load();
@@ -101,11 +120,18 @@ onMounted(async () => {
         <el-table-column :label="t('Status')" width="100">
           <template #default="{ row }"><el-tag size="small" :type="row.isActive ? 'success' : 'info'">{{ row.isActive ? t('Active') : t('Disabled') }}</el-tag></template>
         </el-table-column>
+        <el-table-column :label="t('Two-factor')" width="100">
+          <template #default="{ row }">
+            <el-tag v-if="row.twoFactorEnabled" size="small" type="success">{{ t('On') }}</el-tag>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
         <el-table-column :label="t('Last sign-in')" width="160"><template #default="{ row }">{{ fmtDate(row.lastLoginAt) }}</template></el-table-column>
-        <el-table-column width="230">
+        <el-table-column width="320">
           <template #default="{ row }">
             <el-button link @click="openForm(row)">{{ t('Edit') }}</el-button>
             <el-button link @click="resetPassword(row)">{{ t('Reset password') }}</el-button>
+            <el-button v-if="row.twoFactorEnabled" link @click="resetTwoFactor(row)">{{ t('Reset two-factor') }}</el-button>
             <el-button link :type="row.isActive ? 'danger' : 'primary'" @click="toggleActive(row)">{{ row.isActive ? t('Disable') : t('Enable') }}</el-button>
           </template>
         </el-table-column>

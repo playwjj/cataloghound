@@ -28,10 +28,12 @@ import { LOCALES, locale, setLocale, t } from '../i18n';
 import { can, logout, session } from '../session';
 import { loadDisplaySettings } from '../format';
 import ChangePassword from './ChangePassword.vue';
+import TwoFactorDialog from './TwoFactorDialog.vue';
 
 const route = useRoute();
 const router = useRouter();
 const pwOpen = ref(false);
+const tfOpen = ref(false);
 const conflicts = ref(0);
 
 async function loadSummary() {
@@ -88,23 +90,30 @@ const active = computed(() => {
 
 async function onCommand(cmd: string) {
   if (cmd === 'password') pwOpen.value = true;
+  else if (cmd === 'twofactor') tfOpen.value = true;
   else if (cmd === 'logout') {
     await logout();
     router.push('/login');
   } else if (cmd.startsWith('locale:')) setLocale(cmd.slice(7));
 }
 
-// Until a required password change is done the API refuses everything else,
-// so nothing behind the dialog is loaded.
-const locked = computed(() => !!session.me?.mustChangePassword);
+// Until a required password change (and then a required two-factor setup) is
+// done the API refuses everything else, so nothing behind the dialogs is loaded.
+const mustSetUpTwoFactor = computed(() => !session.me?.mustChangePassword && !!session.me?.twoFactor?.setupRequired);
+const locked = computed(() => !!session.me?.mustChangePassword || !!session.me?.twoFactor?.setupRequired);
+// Password first, then the authenticator (each step unlocks the next).
+watch(mustSetUpTwoFactor, (v) => {
+  if (v) tfOpen.value = true;
+}, { immediate: true });
+const showTwoFactorItem = computed(() => session.me?.twoFactor && (session.me.twoFactor.policy !== 'off' || session.me.twoFactor.enabled));
 function loadShell() {
   loadDisplaySettings();
   loadSummary();
 }
 
 onMounted(() => {
-  if (locked.value) pwOpen.value = true;
-  else loadShell();
+  if (session.me?.mustChangePassword) pwOpen.value = true;
+  if (!locked.value) loadShell();
 });
 watch(locked, (now, before) => {
   if (before && !now) loadShell();
@@ -139,6 +148,7 @@ watch(locked, (now, before) => {
                 {{ l.label }}
               </el-dropdown-item>
               <el-dropdown-item divided command="password">{{ t('Change password') }}</el-dropdown-item>
+              <el-dropdown-item v-if="showTwoFactorItem" command="twofactor">{{ t('Two-factor sign-in') }}</el-dropdown-item>
               <el-dropdown-item command="logout">{{ t('Sign out') }}</el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -149,6 +159,7 @@ watch(locked, (now, before) => {
       </el-main>
     </el-container>
     <ChangePassword v-model="pwOpen" :forced="!!session.me?.mustChangePassword" />
+    <TwoFactorDialog v-model="tfOpen" :forced="mustSetUpTwoFactor" />
   </el-container>
 </template>
 

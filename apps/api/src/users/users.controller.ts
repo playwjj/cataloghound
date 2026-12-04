@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import {
   IsArray,
@@ -13,6 +13,7 @@ import {
 import { CurrentActor, type Actor } from '../auth/actor.js';
 import { RequirePermissions } from '../auth/decorators.js';
 import { PageQuery } from '../common/pagination.js';
+import { TwoFactorService } from '../auth/two-factor.service.js';
 import { UsersService } from './users.service.js';
 
 class UserListQuery extends PageQuery {
@@ -49,7 +50,10 @@ class ResetPasswordDto {
 @Controller('users')
 @RequirePermissions('users.manage')
 export class UsersController {
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly twoFactor: TwoFactorService,
+  ) {}
 
   @Get()
   list(@Query() q: UserListQuery) {
@@ -75,5 +79,12 @@ export class UsersController {
   @HttpCode(204)
   resetPassword(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: ResetPasswordDto) {
     return this.users.resetPassword(actor, id, dto.password);
+  }
+
+  /** Remove the user's authenticator app (lost phone) and sign them out; if required, they set it up again at next sign-in. */
+  @Delete(':id/two-factor')
+  @HttpCode(204)
+  async resetTwoFactor(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    await this.twoFactor.reset(actor, id);
   }
 }

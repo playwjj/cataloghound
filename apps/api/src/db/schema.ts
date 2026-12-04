@@ -9,6 +9,13 @@ export interface UsersTable {
   password_hash: string;
   is_active: number;
   must_change_password: number;
+  /** Authenticator secret (base32), encrypted with SECRET_KEY; set once enabled. */
+  totp_secret: string | null;
+  /** Secret shown during setup, until the first code confirms it. */
+  totp_pending_secret: string | null;
+  totp_enabled_at: Date | null;
+  /** Last accepted 30-second step: a code is accepted once. */
+  totp_last_step: number | null;
   last_login_at: Date | null;
   created_at: Date;
   updated_at: Date;
@@ -37,6 +44,16 @@ export interface SessionsTable {
   user_agent: string | null;
   created_at: Date;
   last_seen_at: Date;
+  expires_at: Date;
+}
+
+export interface LoginChallengesTable {
+  id: string;
+  user_id: string;
+  ip: string | null;
+  user_agent: string | null;
+  attempts: number;
+  created_at: Date;
   expires_at: Date;
 }
 
@@ -527,6 +544,7 @@ export interface DB {
   roles: RolesTable;
   user_roles: UserRolesTable;
   sessions: SessionsTable;
+  login_challenges: LoginChallengesTable;
   api_tokens: ApiTokensTable;
   audit_logs: AuditLogsTable;
   settings: SettingsTable;

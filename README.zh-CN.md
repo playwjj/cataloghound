@@ -44,7 +44,7 @@ docker compose up -d
 
 打开 http://localhost:3000 ，用 `.env` 中的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 登录。API 文档：http://localhost:3000/v1/docs
 
-绑定自己的域名并自动 HTTPS（Caddy）、nginx 反代、备份恢复、找回管理员密码：见 [部署与发布](docs/deployment.md)。
+绑定自己的域名并自动 HTTPS（Caddy）、nginx 反代、备份恢复、找回管理员密码、两步验证：见 [部署与发布](docs/deployment.md)。
 
 升级：`docker compose pull && docker compose up -d`，启动时自动执行数据库迁移；升级前先备份（见 [部署与发布](docs/deployment.md)）。在源码目录里想自己构建镜像：`docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`。
 

@@ -26,7 +26,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    if (res.status === 401 && path !== '/auth/login') onUnauthorized();
+    if (res.status === 401 && !path.startsWith('/auth/login')) onUnauthorized();
     const err = data?.error ?? {};
     throw new ApiError(res.status, err.code ?? 'error', err.message ?? res.statusText, err.details);
   }
@@ -47,7 +47,7 @@ export const api = {
   post: <T = any>(path: string, body: unknown = {}) => request<T>('POST', path, body),
   patch: <T = any>(path: string, body: unknown) => request<T>('PATCH', path, body),
   put: <T = any>(path: string, body: unknown) => request<T>('PUT', path, body),
-  del: <T = any>(path: string) => request<T>('DELETE', path),
+  del: <T = any>(path: string, body?: unknown) => request<T>('DELETE', path, body),
 };
 
 export interface Page<T> {

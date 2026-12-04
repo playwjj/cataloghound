@@ -6,6 +6,7 @@ export interface Me {
   username: string;
   displayName: string;
   mustChangePassword: boolean;
+  twoFactor: { policy: 'off' | 'optional' | 'required'; enabled: boolean; setupRequired: boolean };
   permissions: string[];
 }
 

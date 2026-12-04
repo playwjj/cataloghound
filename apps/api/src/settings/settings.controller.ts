@@ -1,14 +1,18 @@
 import { Body, Controller, Get, Put } from '@nestjs/common';
 import { ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
-import { IsInt, IsOptional, IsString, Length, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Length, Max, Min } from 'class-validator';
 import { CurrentActor, type Actor } from '../auth/actor.js';
 import { RequirePermissions } from '../auth/decorators.js';
-import { SettingsService } from './settings.service.js';
+import { SettingsService, TWO_FACTOR_POLICIES, type TwoFactorPolicy } from './settings.service.js';
 
 class UpdateSettingsDto {
   @ApiPropertyOptional() @IsOptional() @IsString() timezone?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @Length(3, 3) defaultCurrency?: string;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(100) completenessThreshold?: number;
+  @ApiPropertyOptional({ enum: TWO_FACTOR_POLICIES, description: 'Two-factor sign-in: off, optional or required' })
+  @IsOptional()
+  @IsIn(TWO_FACTOR_POLICIES)
+  twoFactor?: TwoFactorPolicy;
 }
 
 @ApiTags('settings')

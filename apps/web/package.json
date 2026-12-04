@@ -1,6 +1,6 @@
 {
   "name": "@cataloghound/web",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -15,11 +15,13 @@
     "@tiptap/starter-kit": "^3.35.1",
     "@tiptap/vue-3": "^3.35.1",
     "element-plus": "^2.14.9",
+    "qrcode": "^1.5.4",
     "vue": "^3.5.47",
     "vue-router": "^5.6.1"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
+    "@types/qrcode": "^1.5.6",
     "@vitejs/plugin-vue": "^6.1.1",
     "typescript": "5.9.3",
     "unplugin-vue-components": "^32.1.0",

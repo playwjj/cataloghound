@@ -7,13 +7,14 @@ export const PERMISSIONS_KEY = 'ch:permissions';
 /** Skip authentication for this route. */
 export const Public = () => SetMetadata(PUBLIC_KEY, true);
 
-export const PASSWORD_CHANGE_KEY = 'ch:allow-pending-password-change';
+export const ACCOUNT_SETUP_KEY = 'ch:allow-pending-account-setup';
 
 /**
- * Reachable while the signed-in user still has to change their password
- * (every other route answers 403 password_change_required).
+ * Reachable while the signed-in user still has to change their password or
+ * set up two-factor sign-in (every other route answers 403
+ * password_change_required / two_factor_setup_required).
  */
-export const AllowPendingPasswordChange = () => SetMetadata(PASSWORD_CHANGE_KEY, true);
+export const AllowPendingAccountSetup = () => SetMetadata(ACCOUNT_SETUP_KEY, true);
 
 /** Require all listed permissions. */
 export const RequirePermissions = (...permissions: Permission[]) =>

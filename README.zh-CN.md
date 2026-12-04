@@ -23,6 +23,7 @@ CatalogHound 是一个开源、自托管的企业核心产品库（PIM / 产品�
 - [总体提案](docs/proposal.md)
 - [数据模型](docs/data-model.md)
 - [架构与授权设计](docs/architecture-auth.md)
+- [部署与发布](docs/deployment.md)
 - [实施路线](docs/roadmap.md)
 
 ## 快速开始

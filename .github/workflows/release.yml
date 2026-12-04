@@ -80,7 +80,12 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" --generate-notes
+        # The compose file and env template are attached so a server needs no checkout:
+        # https://github.com/<repo>/releases/latest/download/docker-compose.yml
+        # (GitHub renames assets that start with a dot, so the template ships as env.example.)
+        run: |
+          cp .env.example env.example
+          gh release create "${{ github.ref_name }}" --generate-notes docker-compose.yml env.example
 
       - name: Update Docker Hub overview
         uses: peter-evans/dockerhub-description@v4

@@ -1,4 +1,9 @@
-# One command: cp .env.example .env && edit secrets && docker compose up -d
+# Install from the published image (no source code needed):
+#   put this file and .env.example in an empty folder, cp .env.example .env,
+#   change every secret, then: docker compose up -d
+# Upgrade: set CATALOGHOUND_VERSION in .env (or keep the default to follow 1.0.x),
+#   docker compose pull && docker compose up -d   (database migrations run on start)
+# Build from source instead: docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 services:
   db:
     image: mariadb:11.4
@@ -18,7 +23,7 @@ services:
       retries: 20
 
   api:
-    build: .
+    image: passport888/cataloghound:${CATALOGHOUND_VERSION:-1.0}
     restart: unless-stopped
     depends_on:
       db:

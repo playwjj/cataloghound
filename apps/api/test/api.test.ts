@@ -329,18 +329,18 @@ describe('rbac, tokens and audit', () => {
     assert.equal(created.body.mustChangePassword, true);
 
     const alice = new Client(base);
-    assert.equal((await alice.login('alice', 'Alice12345')).status, 200);
-    assert.equal((await alice.get('/v1/products')).status, 200);
-    const denied = await alice.get('/v1/users');
-    assert.equal(denied.status, 403);
-    assert.deepEqual(denied.body.error.details.missing, ['users.manage']);
-    assert.equal((await alice.post('/v1/attributes', { code: 'x', name: 'x', type: 'text' })).status, 403);
-
+    assert.equal((await alice.login('alice', 'Alice12345', { raw: true })).status, 200);
+    assert.equal((await alice.get('/v1/products')).body.error.code, 'password_change_required');
     assert.equal(
       (await alice.put('/v1/auth/password', { currentPassword: 'Alice12345', newPassword: 'Alice67890' })).status,
       204,
     );
     assert.equal((await alice.get('/v1/auth/me')).body.mustChangePassword, false);
+    assert.equal((await alice.get('/v1/products')).status, 200);
+    const denied = await alice.get('/v1/users');
+    assert.equal(denied.status, 403);
+    assert.deepEqual(denied.body.error.details.missing, ['users.manage']);
+    assert.equal((await alice.post('/v1/attributes', { code: 'x', name: 'x', type: 'text' })).status, 403);
 
     // Disabling the user kills the session immediately.
     await root.patch(`/v1/users/${created.body.id}`, { isActive: false });

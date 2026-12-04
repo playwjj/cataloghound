@@ -5,7 +5,7 @@ import type { Request, Response } from 'express';
 import { APP_CONFIG, type AppConfig } from '../config.js';
 import { clientIp, CurrentActor, type Actor } from './actor.js';
 import { AuthService, SESSION_COOKIE } from './auth.service.js';
-import { Public } from './decorators.js';
+import { AllowPendingPasswordChange, Public } from './decorators.js';
 
 class LoginDto {
   @ApiProperty() @IsString() @MinLength(1) @MaxLength(64) username: string;
@@ -29,7 +29,7 @@ export class AuthController {
   @Post('login')
   @HttpCode(200)
   async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const { token, expiresAt } = await this.auth.login(
+    const { token, expiresAt, mustChangePassword } = await this.auth.login(
       dto.username,
       dto.password,
       clientIp(req),
@@ -42,9 +42,10 @@ export class AuthController {
       path: '/',
       maxAge: this.cfg.sessionTtlHours * 3600_000,
     });
-    return { expiresAt };
+    return { expiresAt, mustChangePassword };
   }
 
+  @AllowPendingPasswordChange()
   @Post('logout')
   @HttpCode(204)
   async logout(@CurrentActor() actor: Actor, @Res({ passthrough: true }) res: Response) {
@@ -52,11 +53,13 @@ export class AuthController {
     res.clearCookie(SESSION_COOKIE, { path: '/' });
   }
 
+  @AllowPendingPasswordChange()
   @Get('me')
   me(@CurrentActor() actor: Actor) {
     return this.auth.me(actor);
   }
 
+  @AllowPendingPasswordChange()
   @Put('password')
   @HttpCode(204)
   async changePassword(@CurrentActor() actor: Actor, @Body() dto: ChangePasswordDto) {

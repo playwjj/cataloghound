@@ -32,12 +32,19 @@ CatalogHound 是一个开源、自托管的企业核心产品库（PIM / 产品�
 
 ## 快速开始
 
+直接运行已发布的镜像（`passport888/cataloghound`）+ MariaDB，不需要源码：
+
 ```bash
-cp .env.example .env   # 修改其中所有密码与 SECRET_KEY
+mkdir cataloghound && cd cataloghound
+curl -fsSLo docker-compose.yml https://github.com/playwjj/cataloghound/releases/latest/download/docker-compose.yml
+curl -fsSLo .env https://github.com/playwjj/cataloghound/releases/latest/download/env.example
+# 编辑 .env：改掉所有密码，SECRET_KEY 换成 openssl rand -base64 48 的输出
 docker compose up -d
 ```
 
 打开 http://localhost:3000 ，用 `.env` 中的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 登录。API 文档：http://localhost:3000/v1/docs
+
+升级：`docker compose pull && docker compose up -d`，启动时自动执行数据库迁移；升级前先备份（见 [部署与发布](docs/deployment.md)）。在源码目录里想自己构建镜像：`docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`。
 
 ## 本地开发
 

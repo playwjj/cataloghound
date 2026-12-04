@@ -85,7 +85,7 @@ export class AuthService {
       { kind: 'user', id: user.id, name: user.username, userId: user.id, permissions: [], ip },
       { action: 'auth.login', entityType: 'user', entityId: user.id },
     );
-    return { token, expiresAt: this.sessionExpiry(now) };
+    return { token, expiresAt: this.sessionExpiry(now), mustChangePassword: toBool(user.must_change_password) };
   }
 
   private sessionExpiry(from: Date): Date {
@@ -108,6 +108,7 @@ export class AuthService {
         'users.id as uid',
         'users.username',
         'users.is_active',
+        'users.must_change_password',
       ])
       .where('sessions.id', '=', id)
       .executeTakeFirst();
@@ -128,6 +129,7 @@ export class AuthService {
       userId: row.uid,
       permissions: await this.permissionsForUser(row.uid),
       sessionId: row.sid,
+      mustChangePassword: toBool(row.must_change_password),
       ip,
     };
   }

@@ -8,12 +8,19 @@
 
 ### 形态一：docker compose 一条命令（标准交付）
 
+服务器上只需要两个文件，不需要源码（每个 GitHub Release 都附带）：
+
 ```bash
-cp .env.example .env   # 改掉其中所有密码与 SECRET_KEY
+mkdir cataloghound && cd cataloghound
+curl -fsSLo docker-compose.yml https://github.com/playwjj/cataloghound/releases/latest/download/docker-compose.yml
+curl -fsSLo .env https://github.com/playwjj/cataloghound/releases/latest/download/env.example
+# 编辑 .env：改掉所有密码，SECRET_KEY 换成 openssl rand -base64 48 的输出
 docker compose up -d
 ```
 
-compose 起两个服务：api + MariaDB（官方镜像），api 等数据库健康检查通过后启动。适合没有现成数据库的商家，这是默认推荐路径。
+compose 起两个服务：api（`passport888/cataloghound`，默认 tag `1.0`，即 1.0.x 最新版；在 `.env` 设 `CATALOGHOUND_VERSION` 可锁定到具体版本）+ MariaDB（官方镜像），api 等数据库健康检查通过后启动。适合没有现成数据库的商家，这是默认推荐路径。首次启动自动建表并创建 `.env` 里的管理员。
+
+在源码目录里想用本地代码构建镜像：`docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`。
 
 ### 形态二：外部 MySQL / MariaDB（真·一个容器）
 
@@ -22,6 +29,21 @@ compose 起两个服务：api + MariaDB（官方镜像），api 等数据库健�
 ### 形态三：本地开发
 
 `pnpm install` 后 `pnpm dev:api` / `pnpm dev:web`，数据库用本机 MariaDB 或单独起一个 db 容器，环境变量见 `.env.example` 注释。
+
+### 升级
+
+升级 = 换镜像 tag 重启，数据库迁移在启动时自动执行，不需要手工步骤：
+
+```bash
+docker compose exec -T db sh -c 'mariadb-dump -uroot -p"$MARIADB_ROOT_PASSWORD" cataloghound' > backup-$(date +%F).sql   # 先备份
+# 如在 .env 锁定了 CATALOGHOUND_VERSION，改成新版本号；用默认 1.0 则跟随 1.0.x
+docker compose pull && docker compose up -d
+docker compose logs api | grep -i migration   # 可看到本次执行了哪些迁移
+```
+
+- 迁移只向前执行，每条只跑一次；已有数据（产品、库存、渠道连接与凭证）保持不变
+- 回退旧版本前请先恢复升级前的备份：旧版本不认识新版本建的表与字段
+- 跨大版本（如 1.x → 2.x）以发布说明为准
 
 ### 为什么不把数据库打进应用镜像
 
@@ -32,7 +54,8 @@ compose 起两个服务：api + MariaDB（官方镜像），api 等数据库健�
 ## 配置与数据
 
 - 配置全部走环境变量，清单以仓库根目录 `.env.example` 为准；所有密码类变量在首次启动前必须改掉。
-- `SECRET_KEY` 用于加密渠道凭证，一旦投入使用不得更换——更换后已存的渠道凭证将无法解密。
+- `SECRET_KEY` 用于加密渠道凭证，一旦投入使用不得更换——更换后已存的渠道凭证将无法解密。**不要沿用 `.env.example` 里的示例值**（它是公开的）：仍是示例值或明显不随机时，启动日志会给出 WARN，仪表盘也会对有 `settings.manage` 权限的管理员显示提醒。为不让已经在用的实例启动失败，这里只警告不拒绝；请在连接店铺前换掉。
+- 首个管理员由 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 创建（仅在库中还没有任何用户时）。密码不满足强度规则（≥10 位、含字母和数字）时照常启动、日志给出 WARN，并要求首次登录后改密。管理员新建或重置密码的账号同样要先改密。**改密前该账号的会话只能调用 `GET /v1/auth/me`、`PUT /v1/auth/password`、`POST /v1/auth/logout`**，其他接口返回 403 `password_change_required`（管理台与脚本一视同仁）；API 令牌是独立凭证，不受影响。
 - 需要备份的数据：数据库（compose 卷 `db-data` 或外部实例）、媒体卷（`media`，应用内路径 `/data/media`）、导入导出文件卷（`files`，`/data/files`，可选）、`.env` 文件本身。`SECRET_KEY` 丢失或更换后，已保存的渠道凭证无法解密，需要重新填写。
 - `PUBLIC_URL`：本服务对外可访问的 HTTPS 地址（如 `https://pim.example.com`）。渠道同步用它生成带签名的图片 URL（店铺从这里下载图片）和 Webhook 回调地址；不设置也能同步，但不推图片、不收 Webhook（订单按间隔轮询）。
 - Shopify 凭证：2026 年起新建的 Shopify 应用在 Dev Dashboard 创建，连接时填 Client ID 与 Client secret（服务端自动换取 access token）；旧的自定义应用仍可直接填 Admin API access token。Webhook 签名使用 Client secret 校验。

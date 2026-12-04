@@ -541,6 +541,8 @@ describe('dashboard', () => {
     assert.ok(all.customers.total >= 2);
     assert.equal(all.channels[0].name, 'Fake store');
     assert.equal(typeof all.webhooks.failedDeliveries7d, 'number');
+    // The test SECRET_KEY looks like a placeholder; admins are told on the dashboard.
+    assert.deepEqual(all.system.warnings, ['secret_key_placeholder']);
     const wh = new Client(base);
     await wh.login('warehouse1', 'Password123');
     const limited = (await wh.get('/v1/dashboard')).body;

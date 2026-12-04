@@ -116,8 +116,18 @@ export class Client {
   put = <T = any>(p: string, b: unknown) => this.req<T>('PUT', p, b);
   del = <T = any>(p: string) => this.req<T>('DELETE', p);
 
-  async login(username: string, password: string) {
-    return this.post('/v1/auth/login', { username, password });
+  /**
+   * Sign in. Users made by an admin must set a new password before the API
+   * serves them; unless `raw`, that step is done here (keeping the same
+   * password) so tests can use the account straight away.
+   */
+  async login(username: string, password: string, opts: { raw?: boolean } = {}) {
+    const res = await this.post('/v1/auth/login', { username, password });
+    if (!opts.raw && res.status === 200 && res.body?.mustChangePassword) {
+      const changed = await this.put('/v1/auth/password', { currentPassword: password, newPassword: password });
+      if (changed.status !== 204) throw new Error(`Could not complete the password change for ${username}: ${changed.status}`);
+    }
+    return res;
   }
 }
 

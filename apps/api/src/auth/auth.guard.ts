@@ -3,7 +3,7 @@ import { Reflector } from '@nestjs/core';
 import { ApiError } from '../common/errors.js';
 import { can, clientIp, type AuthedRequest } from './actor.js';
 import { AuthService, SESSION_COOKIE } from './auth.service.js';
-import { PERMISSIONS_KEY, PUBLIC_KEY } from './decorators.js';
+import { PASSWORD_CHANGE_KEY, PERMISSIONS_KEY, PUBLIC_KEY } from './decorators.js';
 
 /** Global guard: every route needs a session or API token unless marked @Public(). */
 @Injectable()
@@ -31,6 +31,17 @@ export class AuthGuard implements CanActivate {
       throw new ApiError(HttpStatus.UNAUTHORIZED, 'unauthorized', 'Authentication required');
     }
     req.actor = actor;
+
+    // A forced password change is enforced here, not only in the console, so a
+    // weak or reset password cannot be used for scripted access. API tokens are
+    // separate credentials and are not affected.
+    if (actor.mustChangePassword && !this.reflector.getAllAndOverride<boolean>(PASSWORD_CHANGE_KEY, targets)) {
+      throw new ApiError(
+        HttpStatus.FORBIDDEN,
+        'password_change_required',
+        'Set a new password first (PUT /v1/auth/password)',
+      );
+    }
 
     const required = this.reflector.getAllAndOverride<string[]>(PERMISSIONS_KEY, targets) ?? [];
     const missing = required.filter((p) => !can(actor, p));

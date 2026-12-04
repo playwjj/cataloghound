@@ -4,6 +4,7 @@ import { sql } from 'kysely';
 import { can, CurrentActor, type Actor } from '../auth/actor.js';
 import { ChannelsModule } from '../channels/channels.module.js';
 import { ConnectionsService } from '../channels/connections.service.js';
+import { APP_CONFIG, secretKeyWarning, type AppConfig } from '../config.js';
 import { DATABASE, type Database } from '../db/database.js';
 import { formatMoney } from '../pricing/money.js';
 import { SettingsService } from '../settings/settings.service.js';
@@ -38,6 +39,7 @@ export class DashboardController {
     private readonly settings: SettingsService,
     private readonly connections: ConnectionsService,
     private readonly webhooks: WebhooksService,
+    @Inject(APP_CONFIG) private readonly cfg: AppConfig,
   ) {}
 
   @Get()
@@ -48,6 +50,11 @@ export class DashboardController {
     if (can(actor, 'customers.read')) out.customers = await this.customers();
     if (can(actor, 'sync.operate') || can(actor, 'channels.manage')) out.channels = await this.channels(actor);
     if (can(actor, 'webhooks.manage')) out.webhooks = await this.webhooks.health();
+    if (can(actor, 'settings.manage')) {
+      const warnings: string[] = [];
+      if (secretKeyWarning(this.cfg.secretKey)) warnings.push('secret_key_placeholder');
+      out.system = { warnings };
+    }
     return out;
   }
 

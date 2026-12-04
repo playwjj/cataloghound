@@ -32,12 +32,19 @@ Design docs (Chinese):
 
 ## Quick start
 
+Runs the published image (`passport888/cataloghound`) with MariaDB; no source checkout needed:
+
 ```bash
-cp .env.example .env   # change every password and SECRET_KEY
+mkdir cataloghound && cd cataloghound
+curl -fsSLo docker-compose.yml https://github.com/playwjj/cataloghound/releases/latest/download/docker-compose.yml
+curl -fsSLo .env https://github.com/playwjj/cataloghound/releases/latest/download/env.example
+# edit .env: change every password, and set SECRET_KEY to the output of: openssl rand -base64 48
 docker compose up -d
 ```
 
 Open http://localhost:3000 and sign in with `ADMIN_USERNAME` / `ADMIN_PASSWORD` from `.env`. API docs: http://localhost:3000/v1/docs
+
+Upgrade: `docker compose pull && docker compose up -d`. Database migrations run on start; back up first (see [deployment](docs/deployment.md)). From a source checkout, build the image yourself with `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 
 ## Development
 

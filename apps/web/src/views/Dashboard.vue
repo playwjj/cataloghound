@@ -45,6 +45,16 @@ const shortDate = (iso: string) => iso.slice(5).replace('-', '/');
   <div>
     <div class="page-header"><h2>{{ t('Dashboard') }}</h2></div>
 
+    <el-alert
+      v-if="d?.system?.warnings.includes('secret_key_placeholder')"
+      type="error"
+      show-icon
+      :closable="false"
+      class="block"
+      :title="t('SECRET_KEY is still the example value')"
+      :description="t('Anyone can read that value, so stored store credentials are not protected. Set SECRET_KEY in .env to the output of openssl rand -base64 48 and restart, then enter store credentials again.')"
+    />
+
     <el-row v-if="stats" :gutter="16">
       <el-col v-for="tile in tiles" :key="tile.key" :xs="12" :sm="8" :lg="4">
         <router-link :to="tile.to" class="tile-link">

@@ -30,9 +30,11 @@ async function submit() {
 <template>
   <div class="wrap">
     <el-card class="card" shadow="never">
-      <img src="/logo.png" alt="CatalogHound" class="logo" />
-      <h1>CatalogHound</h1>
-      <p class="muted">{{ t('One standard product library for the whole company') }}</p>
+      <div class="brand">
+        <img src="/logo.png" alt="CatalogHound" class="logo" />
+        <h1>CatalogHound</h1>
+        <p class="muted">{{ t('One standard product library for the whole company') }}</p>
+      </div>
       <el-form label-position="top" @submit.prevent="submit">
         <el-form-item :label="t('Username')">
           <el-input v-model="form.username" autocomplete="username" autofocus />
@@ -59,11 +61,16 @@ async function submit() {
 .card {
   width: 360px;
 }
+.brand {
+  text-align: center;
+  margin-bottom: 8px;
+}
 .logo {
+  display: block;
+  margin: 0 auto 14px;
   width: 56px;
   height: 56px;
   border-radius: 12px;
-  margin-bottom: 14px;
 }
 h1 {
   margin: 0 0 4px;

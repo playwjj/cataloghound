@@ -5,7 +5,7 @@ import { AuditModule } from './audit/audit.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { Public, RequirePermissions } from './auth/decorators.js';
 import { CatalogModule } from './catalog/catalog.module.js';
-import { APP_CONFIG, type AppConfig } from './config.js';
+import { APP_CONFIG, secretKeyWarning, type AppConfig } from './config.js';
 import { CoreModule } from './core.module.js';
 import { DATABASE, type Database } from './db/database.js';
 import { migrateToLatest } from './db/migrate.js';
@@ -55,6 +55,14 @@ export class Bootstrap implements OnApplicationBootstrap {
   async onApplicationBootstrap() {
     const applied = await migrateToLatest(this.db);
     if (applied.length) this.logger.log(`Applied migrations: ${applied.join(', ')}`);
+    const keyWarning = secretKeyWarning(this.cfg.secretKey);
+    if (keyWarning) {
+      this.logger.warn(
+        `${keyWarning}. Anyone who knows it can decrypt stored channel credentials. ` +
+          'Set a random value (openssl rand -base64 48) before connecting stores; ' +
+          'credentials saved under the old key must then be entered again.',
+      );
+    }
     await this.roles.ensurePresets();
     await this.ensureAdmin();
     // Orders pulled before customers existed (upgrade from v1.0.0-beta) get their customers.

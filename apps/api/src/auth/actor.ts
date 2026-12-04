@@ -12,6 +12,8 @@ export interface Actor {
   userId: string | null;
   permissions: string[];
   sessionId?: string;
+  /** Signed-in user who must set a new password before using anything else. */
+  mustChangePassword?: boolean;
   ip: string | null;
 }
 

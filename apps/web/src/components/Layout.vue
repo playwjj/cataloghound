@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   Box,
@@ -94,10 +94,20 @@ async function onCommand(cmd: string) {
   } else if (cmd.startsWith('locale:')) setLocale(cmd.slice(7));
 }
 
-onMounted(() => {
+// Until a required password change is done the API refuses everything else,
+// so nothing behind the dialog is loaded.
+const locked = computed(() => !!session.me?.mustChangePassword);
+function loadShell() {
   loadDisplaySettings();
   loadSummary();
-  if (session.me?.mustChangePassword) pwOpen.value = true;
+}
+
+onMounted(() => {
+  if (locked.value) pwOpen.value = true;
+  else loadShell();
+});
+watch(locked, (now, before) => {
+  if (before && !now) loadShell();
 });
 </script>
 
@@ -135,7 +145,7 @@ onMounted(() => {
         </el-dropdown>
       </el-header>
       <el-main>
-        <router-view :key="route.fullPath" />
+        <router-view v-if="!locked" :key="route.fullPath" />
       </el-main>
     </el-container>
     <ChangePassword v-model="pwOpen" :forced="!!session.me?.mustChangePassword" />

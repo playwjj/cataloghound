@@ -60,7 +60,7 @@ Open http://localhost:3000 and sign in as `admin` with the `ADMIN_PASSWORD` you 
 
 > Change every secret before the first start. `SECRET_KEY` encrypts the channel credentials stored in the database — use a long random value (for example `openssl rand -base64 48`) and do not change it afterwards, or stored credentials can no longer be decrypted.
 
-Building from source instead? The repository's own `docker-compose.yml` does that with one command; see the deployment guide linked below.
+Prefer a ready-made file? Every GitHub release attaches `docker-compose.yml` and `env.example` (copy it to `.env`); they run this image. To build from a source checkout instead: `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`. See the deployment guide linked below.
 
 ## What you get
 

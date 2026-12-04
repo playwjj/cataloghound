@@ -40,6 +40,19 @@ function env(name: string, fallback?: string): string {
   throw new Error(`Missing required environment variable ${name}`);
 }
 
+/**
+ * Why SECRET_KEY looks unsafe, or null. Only a warning: refusing to start
+ * would strand installs whose channel credentials are already encrypted with
+ * it, and changing the key makes those credentials unreadable.
+ */
+export function secretKeyWarning(key: string): string | null {
+  if (/change[-_ ]?me|example|placeholder|secret[-_]?key/i.test(key)) {
+    return 'SECRET_KEY is still the example value from .env.example';
+  }
+  if (new Set(key).size < 10) return 'SECRET_KEY has very few distinct characters';
+  return null;
+}
+
 export function loadConfig(): AppConfig {
   const adminUser = process.env.ADMIN_USERNAME;
   const adminPass = process.env.ADMIN_PASSWORD;

@@ -1,0 +1,25 @@
+# Sync the Docker Hub overview from docs/dockerhub.md without cutting a release:
+# runs when that file changes on main, or by hand (Actions → Docker Hub overview → Run workflow).
+# The release workflow also syncs it on every tag.
+name: Docker Hub overview
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - docs/dockerhub.md
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update Docker Hub overview
+        uses: peter-evans/dockerhub-description@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: passport888/cataloghound
+          short-description: One standard product library for the whole company — open-source and self-hosted.
+          readme-filepath: ./docs/dockerhub.md

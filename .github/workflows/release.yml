@@ -1,0 +1,82 @@
+# CatalogHound 发布 — 按 docs/deployment.md 约定；2026-12-04 已对齐 main@dd411989 的实际代码
+# （MariaDB 11.4、Node 22、TEST_DB_* 口径、Dockerfile 在仓库根目录）。
+# 镜像 tag 规则：v1.2.3 → 1.2.3 与浮动 1.2；latest 只指稳定版；预发布（tag 含 -，如
+# v1.0.0-beta.1）只打完整版本 tag，不打浮动 tag 与 latest。
+#
+# 前置条件（用户本人做，token 值只有他有）：
+#   仓库 Settings → Secrets and variables → Actions 里加两个 secrets：
+#     DOCKERHUB_USERNAME = passport888
+#     DOCKERHUB_TOKEN    = cataloghound-git-action 这个 PAT 的值（Docker 只在创建时显示一次）
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: cataloghound_test
+          MARIADB_DATABASE: cataloghound_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      TEST_DB_HOST: 127.0.0.1
+      TEST_DB_PORT: 3306
+      TEST_DB_USER: root
+      TEST_DB_PASSWORD: cataloghound_test
+      TEST_DB_NAME: cataloghound_test
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: passport888/cataloghound
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" --generate-notes

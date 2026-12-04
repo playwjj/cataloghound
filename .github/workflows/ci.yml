@@ -1,0 +1,46 @@
+# CatalogHound CI — 按 docs/deployment.md 约定；2026-12-04 已对齐 main@dd411989 的实际代码：
+#   MariaDB 11.4（与 docker-compose.yml 一致）；Node 22（package.json engines >=22、Dockerfile node:22-alpine）；
+#   测试环境变量按 apps/api/test/helpers.ts 的 TEST_DB_* 口径；根目录脚本 typecheck / build / test。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: cataloghound_test
+          MARIADB_DATABASE: cataloghound_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      TEST_DB_HOST: 127.0.0.1
+      TEST_DB_PORT: 3306
+      TEST_DB_USER: root
+      TEST_DB_PASSWORD: cataloghound_test
+      TEST_DB_NAME: cataloghound_test
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test

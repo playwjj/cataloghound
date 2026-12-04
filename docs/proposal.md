@@ -1,8 +1,8 @@
-# 企业核心产品库（拟名 CatalogHound）总体提案
+# 企业核心产品库 CatalogHound 总体提案
 
-> 状态：讨论稿，待用户确认。拟名 CatalogHound 未定版（见文末决策点）。
+> 状态：已立项，开发中。名称已定版：**CatalogHound**（2026-12-04 用户拍板；GitHub `playwjj/cataloghound`、Docker Hub `passport888/cataloghound` 均已建）。
 > 日期：2026-12-04
-> 配套文档：[数据模型](data-model.md)、[架构与授权设计](architecture-auth.md)
+> 配套文档：[数据模型](data-model.md)、[架构与授权设计](architecture-auth.md)、[部署与发布](deployment.md)、[实施路线](roadmap.md)
 
 ## 一句话定位
 
@@ -99,7 +99,7 @@
 
 ## 决策点（待用户拍）
 
-1. **名称**：拟名 CatalogHound（Hound 家族：FlareHound / ReadHound / ThemeHound；初查无同名软件）。备选 ProductHound（与 Product Hunt  association 太重，搜索可发现性差）、SkuHound（有近邻 SKUhunt 电商分析工具，不干净）。域名与 GitHub 可用性在建库时终查。
+1. **名称**：已定 **CatalogHound**（2026-12-04 用户拍板）。备选 ProductHound、SkuHound 已弃（前者与 Product Hunt 联想太重、搜索可发现性差，后者有近邻 SKUhunt 电商分析工具，不干净）。
 2. **开源协议**：已定 **MIT**（2026-12-04 用户拍板）。
 3. **订单履约深度**：v1 只聚合已定；v2 是否上审单策略引擎，是立项后第一个大决策。
 4. **CLA / DCO**：等有外部贡献再定，不阻塞立项。

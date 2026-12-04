@@ -23,6 +23,7 @@ Design docs (Chinese):
 - [Proposal](docs/proposal.md)
 - [Data model](docs/data-model.md)
 - [Architecture and authorization](docs/architecture-auth.md)
+- [Deployment & releasing](docs/deployment.md)
 - [Roadmap](docs/roadmap.md)
 
 ## Quick start

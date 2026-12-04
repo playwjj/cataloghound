@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="logo.png" alt="CatalogHound logo" width="160">
+</p>
+
 [English](README.md) | 简体中文
 
 # CatalogHound

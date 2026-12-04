@@ -15,7 +15,7 @@ export function testEnv() {
   process.env.DB_NAME = process.env.TEST_DB_NAME ?? 'cataloghound_test';
   process.env.SECRET_KEY ??= 'test-secret-key-test-secret-key-0123456789';
   process.env.ADMIN_USERNAME = 'admin';
-  process.env.ADMIN_PASSWORD = 'Admin12345';
+  process.env.ADMIN_PASSWORD = 'Kestrel7413';
   process.env.MEDIA_DIR ??= `${process.env.TMPDIR ?? '/tmp'}/cataloghound-test-media`;
   process.env.FILES_DIR ??= `${process.env.TMPDIR ?? '/tmp'}/cataloghound-test-files`;
   process.env.WEB_DIR = '/nonexistent';

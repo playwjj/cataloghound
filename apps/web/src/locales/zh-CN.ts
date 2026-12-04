@@ -144,7 +144,7 @@ const zhCN: Record<string, string> = {
   Archive: '归档',
   'Archive this product? It can be restored later.': '确定归档该产品？之后可以恢复。',
   Archived: '已归档',
-  'At least 10 characters, letters and digits.': '至少 10 位，需包含字母和数字。',
+  'At least 10 characters with letters and digits; not your username or a common word such as "password".': '至少 10 位，需包含字母和数字；不能包含用户名或 password 之类的常见词。',
   Attribute: '属性',
   'Attribute template': '属性模板',
   Attributes: '属性',

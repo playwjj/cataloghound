@@ -21,12 +21,12 @@ docker tag "$IMAGE" passport888/cataloghound:smoke
 cp "$ROOT/docker-compose.yml" "$WORK/docker-compose.yml"
 
 # .env as a user would write it from env.example: secrets changed, ADMIN_USERNAME
-# left out (it defaults to admin) and a weak ADMIN_PASSWORD (must still sign in).
+# left out (it defaults to admin) and ADMIN_PASSWORD left at the public example
+# value (must still sign in, then be changed).
 sed -e 's/^DB_PASSWORD=.*/DB_PASSWORD=smoke-db-pass-1/' \
     -e 's/^DB_ROOT_PASSWORD=.*/DB_ROOT_PASSWORD=smoke-root-pass-1/' \
     -e "s/^SECRET_KEY=.*/SECRET_KEY=$(openssl rand -hex 24)/" \
     -e '/^ADMIN_USERNAME=/d' \
-    -e 's/^ADMIN_PASSWORD=.*/ADMIN_PASSWORD=weakpass/' \
     -e "s/^PORT=.*/PORT=$PORT/" \
     "$ROOT/.env.example" > "$WORK/.env"
 echo "CATALOGHOUND_VERSION=smoke" >> "$WORK/.env"
@@ -63,10 +63,10 @@ grep -q 'Created super admin "admin", but ADMIN_PASSWORD is weak' <<<"$logs" || 
 
 echo "== sign-in and forced password change"
 JAR="$WORK/cookies"
-login=$(curl -fsS -c "$JAR" -H 'content-type: application/json' -d '{"username":"admin","password":"weakpass"}' "$BASE/v1/auth/login")
+login=$(curl -fsS -c "$JAR" -H 'content-type: application/json' -d '{"username":"admin","password":"ChangeMe12345"}' "$BASE/v1/auth/login")
 grep -q '"mustChangePassword":true' <<<"$login" || fail "login did not report the required password change: $login"
 [ "$(code -b "$JAR" "$BASE/v1/products")" = 403 ] || fail "API served data before the password change"
-[ "$(code -b "$JAR" -X PUT -H 'content-type: application/json' -d '{"currentPassword":"weakpass","newPassword":"SmokeTest12345"}' "$BASE/v1/auth/password")" = 204 ] || fail "password change failed"
+[ "$(code -b "$JAR" -X PUT -H 'content-type: application/json' -d '{"currentPassword":"ChangeMe12345","newPassword":"SmokeTest12345"}' "$BASE/v1/auth/password")" = 204 ] || fail "password change failed"
 [ "$(code -b "$JAR" "$BASE/v1/products")" = 200 ] || fail "products not readable after the password change"
 
 echo "== console and headers"

@@ -98,6 +98,20 @@ describe('security headers', () => {
   });
 });
 
+describe('password strength', () => {
+  it('refuses short, letter-only and easy-to-guess passwords', () => {
+    assert.match(validatePasswordStrength('weakpass')!, /10 characters/);
+    assert.match(validatePasswordStrength('abcdefghijk')!, /letters and digits/);
+    // The value from .env.example passes the length rule, but is public.
+    assert.match(validatePasswordStrength('ChangeMe12345')!, /example value/);
+    assert.match(validatePasswordStrength('Admin12345', 'admin')!, /username/);
+    assert.match(validatePasswordStrength('MyPassword1')!, /easy to guess/);
+    assert.match(validatePasswordStrength('aaaa111aaa1')!, /few different/);
+    assert.equal(validatePasswordStrength('Admin12345'), null, 'the username is only checked when known');
+    assert.equal(validatePasswordStrength('Kestrel7413', 'admin'), null);
+  });
+});
+
 describe('cli', () => {
   it('makes temporary passwords that pass the strength rule', () => {
     for (let i = 0; i < 50; i++) assert.equal(validatePasswordStrength(temporaryPassword()), null);

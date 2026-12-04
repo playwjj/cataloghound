@@ -318,13 +318,13 @@ export class AuthService {
     }
     const user = await this.db
       .selectFrom('users')
-      .select(['password_hash'])
+      .select(['password_hash', 'username'])
       .where('id', '=', actor.id)
       .executeTakeFirstOrThrow();
     if (!(await verifyPassword(current, user.password_hash))) {
       throw new ApiError(HttpStatus.UNPROCESSABLE_ENTITY, 'validation_failed', 'Current password is incorrect');
     }
-    const weak = validatePasswordStrength(next);
+    const weak = validatePasswordStrength(next, user.username);
     if (weak) throw new ApiError(HttpStatus.UNPROCESSABLE_ENTITY, 'validation_failed', weak);
     await this.db
       .updateTable('users')

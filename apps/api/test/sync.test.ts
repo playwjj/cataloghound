@@ -96,7 +96,7 @@ before(async () => {
   // Tests drive the dispatcher by hand.
   app.get(SyncDispatcher).onApplicationShutdown();
   root = new Client(base);
-  await root.login('admin', 'Admin12345');
+  await root.login('admin', 'Kestrel7413');
 
   ids.loc = (await root.post('/v1/locations', { code: 'SZ', name: 'Shenzhen', priority: 10 })).body.id;
   const p = await root.post('/v1/products', {
@@ -482,12 +482,12 @@ describe('linking an existing store', () => {
     const roles = (await root.get('/v1/roles')).body;
     const editor = roles.find((r: any) => r.code === 'editor');
     const syncer = roles.find((r: any) => r.code === 'sync_operator');
-    await root.post('/v1/users', { username: 'editor1', displayName: 'Ed', password: 'Password123', roleIds: [editor.id] });
-    await root.post('/v1/users', { username: 'syncer1', displayName: 'Sy', password: 'Password123', roleIds: [syncer.id] });
+    await root.post('/v1/users', { username: 'editor1', displayName: 'Ed', password: 'Tulip48213', roleIds: [editor.id] });
+    await root.post('/v1/users', { username: 'syncer1', displayName: 'Sy', password: 'Tulip48213', roleIds: [syncer.id] });
     const ed = new Client(base);
-    await ed.login('editor1', 'Password123');
+    await ed.login('editor1', 'Tulip48213');
     const sy = new Client(base);
-    await sy.login('syncer1', 'Password123');
+    await sy.login('syncer1', 'Tulip48213');
     assert.equal((await ed.post(`/v1/channels/connections/${ids.conn}/sync/orders`)).status, 403);
     assert.equal((await ed.get('/v1/orders')).status, 403);
     assert.equal((await sy.get('/v1/orders')).status, 200);

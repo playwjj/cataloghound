@@ -5,6 +5,7 @@ Each release's section below becomes its GitHub Release notes. Upgrading: see
 
 ## 1.1.1
 
+- Weak first-admin passwords are caught: the example value `ChangeMe12345`, passwords containing the username, common words such as "password", or too few different characters. The admin is still created, the log warns, and the first sign-in must set a new password. The same rule now applies to every new password (existing passwords keep working).
 - Sign-in rate limit is stored in the database: it holds across several api instances and restarts. New `node dist/cli.js unlock <username>`; resetting a password also unlocks.
 - `Idempotency-Key` on uploads (media, CSV imports) now covers the file itself: retrying the same file replays the first response, a different file with the same key is rejected.
 - Release notes come from this changelog.

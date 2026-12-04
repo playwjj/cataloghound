@@ -49,7 +49,7 @@ async function submit() {
       </el-form-item>
       <el-form-item :label="t('New password')">
         <el-input v-model="form.newPassword" type="password" show-password />
-        <div class="muted">{{ t('At least 10 characters, letters and digits.') }}</div>
+        <div class="muted">{{ t('At least 10 characters with letters and digits; not your username or a common word such as "password".') }}</div>
       </el-form-item>
       <el-form-item :label="t('Confirm new password')">
         <el-input v-model="form.confirm" type="password" show-password />

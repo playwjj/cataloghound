@@ -15,7 +15,7 @@ before(async () => {
   await resetDatabase();
   ({ app, base } = await startApp());
   root = new Client(base);
-  await root.login('admin', 'Admin12345');
+  await root.login('admin', 'Kestrel7413');
 });
 
 after(async () => {
@@ -27,7 +27,7 @@ const policy = (twoFactor: string) => root.req('PUT', '/v1/settings', { twoFacto
 async function newUser(username: string, roleCode = 'editor') {
   const roles = (await root.get('/v1/roles')).body;
   const role = roles.find((r: any) => r.code === roleCode);
-  const u = await root.post('/v1/users', { username, displayName: username, password: 'Password123', roleIds: [role.id] });
+  const u = await root.post('/v1/users', { username, displayName: username, password: 'Tulip48213', roleIds: [role.id] });
   assert.equal(u.status, 201, JSON.stringify(u.body));
   return u.body.id as string;
 }
@@ -79,12 +79,12 @@ describe('two-factor sign-in', () => {
     assert.equal((await policy('optional')).status, 200);
     await newUser('tf_alice');
     const alice = new Client(base);
-    await alice.login('tf_alice', 'Password123');
+    await alice.login('tf_alice', 'Tulip48213');
     const { secret } = await enroll(alice);
 
     // Password alone no longer signs in.
     const c = new Client(base);
-    const step1 = await c.login('tf_alice', 'Password123', { raw: true });
+    const step1 = await c.login('tf_alice', 'Tulip48213', { raw: true });
     assert.equal(step1.status, 200);
     assert.equal(step1.body.twoFactorRequired, true);
     assert.equal(step1.headers['set-cookie'], undefined, 'no session before the code');
@@ -110,10 +110,10 @@ describe('two-factor sign-in', () => {
     // Its own user: wrong codes also count toward the sign-in rate limit.
     await newUser('tf_dan');
     const dan = new Client(base);
-    await dan.login('tf_dan', 'Password123');
+    await dan.login('tf_dan', 'Tulip48213');
     await enroll(dan);
     const c = new Client(base);
-    const s = await c.login('tf_dan', 'Password123', { raw: true });
+    const s = await c.login('tf_dan', 'Tulip48213', { raw: true });
     for (let i = 0; i < 4; i++) {
       assert.equal((await c.post('/v1/auth/login/second-factor', { challenge: s.body.challenge, code: '000001' })).body.error.code, 'invalid_code');
     }
@@ -125,7 +125,7 @@ describe('two-factor sign-in', () => {
     await newUser('tf_carol');
     await newUser('tf_bob');
     const bob = new Client(base);
-    await bob.login('tf_bob', 'Password123');
+    await bob.login('tf_bob', 'Tulip48213');
     await enroll(bob);
     assert.equal((await policy('required')).status, 200);
     // The admin has no authenticator yet either: only account setup is reachable.
@@ -135,14 +135,14 @@ describe('two-factor sign-in', () => {
     assert.equal((await root.get('/v1/products')).status, 200);
 
     const carol = new Client(base);
-    const login = await carol.login('tf_carol', 'Password123');
+    const login = await carol.login('tf_carol', 'Tulip48213');
     assert.equal(login.body.twoFactorRequired, undefined, 'no code yet: nothing to check');
     assert.equal((await carol.get('/v1/auth/me')).body.twoFactor.setupRequired, true);
     assert.equal((await carol.get('/v1/products')).status, 403);
     await enroll(carol);
     assert.equal((await carol.get('/v1/products')).status, 200);
     // Cannot turn it off while required.
-    assert.equal((await carol.req('DELETE', '/v1/auth/two-factor', { password: 'Password123' })).status, 422);
+    assert.equal((await carol.req('DELETE', '/v1/auth/two-factor', { password: 'Tulip48213' })).status, 422);
   });
 
   it('lets an administrator or the CLI reset a lost authenticator', async () => {
@@ -151,7 +151,7 @@ describe('two-factor sign-in', () => {
     assert.equal(carol.twoFactorEnabled, true);
     assert.equal((await root.del(`/v1/users/${carol.id}/two-factor`)).status, 204);
     const c = new Client(base);
-    const login = await c.login('tf_carol', 'Password123', { raw: true });
+    const login = await c.login('tf_carol', 'Tulip48213', { raw: true });
     assert.equal(login.body.twoFactorRequired, undefined);
     assert.equal((await c.get('/v1/auth/me')).body.twoFactor.setupRequired, true, 'required again at next sign-in');
 
@@ -164,17 +164,17 @@ describe('two-factor sign-in', () => {
     }
     const a = new Client(base);
     // Required policy: Alice signs in with the password, then must set it up again.
-    assert.equal((await a.login('tf_alice', 'Password123', { raw: true })).body.twoFactorRequired, undefined);
+    assert.equal((await a.login('tf_alice', 'Tulip48213', { raw: true })).body.twoFactorRequired, undefined);
   });
 
   it('turning the setting off signs in with the password alone, and keeps setups', async () => {
     assert.equal((await policy('off')).status, 200);
     const b = new Client(base);
-    const login = await b.login('tf_bob', 'Password123', { raw: true });
+    const login = await b.login('tf_bob', 'Tulip48213', { raw: true });
     assert.equal(login.body.twoFactorRequired, undefined);
     assert.equal((await b.get('/v1/auth/two-factor')).body.enabled, true, 'still set up for when it is turned on again');
     assert.equal((await policy('optional')).status, 200);
-    assert.equal((await new Client(base).login('tf_bob', 'Password123', { raw: true })).body.twoFactorRequired, true);
+    assert.equal((await new Client(base).login('tf_bob', 'Tulip48213', { raw: true })).body.twoFactorRequired, true);
   });
 
   it('lets users turn it off themselves when optional, with their password', async () => {
@@ -183,10 +183,10 @@ describe('two-factor sign-in', () => {
     const bob = users.find((u: any) => u.username === 'tf_bob');
     // Bob's authenticator: reset by admin, then sign in and test self-service off with a fresh setup.
     await root.del(`/v1/users/${bob.id}/two-factor`);
-    await b.login('tf_bob', 'Password123');
+    await b.login('tf_bob', 'Tulip48213');
     await enroll(b);
     assert.equal((await b.req('DELETE', '/v1/auth/two-factor', { password: 'wrong-password' })).status, 422);
-    assert.equal((await b.req('DELETE', '/v1/auth/two-factor', { password: 'Password123' })).status, 204);
+    assert.equal((await b.req('DELETE', '/v1/auth/two-factor', { password: 'Tulip48213' })).status, 204);
     assert.equal((await b.get('/v1/auth/two-factor')).body.enabled, false);
   });
 });

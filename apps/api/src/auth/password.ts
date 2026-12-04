@@ -34,10 +34,28 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-export function validatePasswordStrength(password: string): string | null {
+/** Words that make a password easy to guess, wherever they appear in it. */
+const GUESSABLE = ['password', 'passw0rd', 'changeme', 'change-me', 'qwerty', 'letmein', 'welcome', 'cataloghound'];
+/** Example values shipped in .env.example and the docs. */
+const EXAMPLES = ['changeme12345'];
+
+/**
+ * Null when the password is acceptable, else why not: at least 10 characters
+ * with letters and digits, and not easy to guess (the example value, the
+ * username, common words, or only a few different characters).
+ */
+export function validatePasswordStrength(password: string, username?: string): string | null {
   if (password.length < 10) return 'Password must be at least 10 characters';
   if (!/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
     return 'Password must contain letters and digits';
   }
+  const lower = password.toLowerCase();
+  if (EXAMPLES.includes(lower)) return 'Password is the example value from the documentation';
+  if (username && username.length >= 3 && lower.includes(username.toLowerCase())) {
+    return 'Password must not contain the username';
+  }
+  const word = GUESSABLE.find((w) => lower.includes(w));
+  if (word) return `Password is easy to guess (contains "${word}")`;
+  if (new Set(lower).size < 5) return 'Password uses too few different characters';
   return null;
 }

@@ -98,7 +98,7 @@ export class UsersService {
     dto: { username: string; displayName: string; email?: string; password: string; roleIds: string[] },
     opts: { mustChangePassword?: boolean; allowWeakPassword?: boolean } = {},
   ): Promise<UserView> {
-    const weak = validatePasswordStrength(dto.password);
+    const weak = validatePasswordStrength(dto.password, dto.username);
     if (weak && !opts.allowWeakPassword) throw invalid(weak);
     await this.assertRoles(dto.roleIds);
     await this.assertCanAssign(actor, dto.roleIds);
@@ -217,7 +217,7 @@ export class UsersService {
 
   async resetPassword(actor: Actor, id: string, password: string): Promise<void> {
     const user = await this.get(id);
-    const weak = validatePasswordStrength(password);
+    const weak = validatePasswordStrength(password, user.username);
     if (weak) throw invalid(weak);
     await this.db
       .updateTable('users')

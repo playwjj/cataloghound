@@ -100,7 +100,7 @@ export class Bootstrap implements OnApplicationBootstrap {
       .executeTakeFirstOrThrow();
     // A weak ADMIN_PASSWORD must not stop the server from starting (a crash loop only
     // shows up in the logs). Create the admin anyway and make the first sign-in change it.
-    const weak = validatePasswordStrength(password);
+    const weak = validatePasswordStrength(password, username);
     try {
       await this.users.create(
         SYSTEM_ACTOR,

@@ -43,7 +43,7 @@ before(async () => {
   ({ app, base } = await startApp());
   app.get(AdapterRegistry).register(fakeAdapter);
   root = new Client(base);
-  await root.login('admin', 'Admin12345');
+  await root.login('admin', 'Kestrel7413');
   const roles = (await root.get('/v1/roles')).body;
   const roleId = (code: string) => roles.find((r: any) => r.code === code).id;
   for (const [username, role] of [
@@ -51,7 +51,7 @@ before(async () => {
     ['syncer2', 'sync_operator'],
     ['editor1', 'editor'],
   ]) {
-    const u = await root.post('/v1/users', { username, displayName: username, password: 'Password123', roleIds: [roleId(role!)] });
+    const u = await root.post('/v1/users', { username, displayName: username, password: 'Tulip48213', roleIds: [roleId(role!)] });
     ids[username!] = u.body.id;
   }
 });
@@ -62,7 +62,7 @@ after(async () => {
 
 async function as(username: string) {
   const c = new Client(base);
-  await c.login(username, 'Password123');
+  await c.login(username, 'Tulip48213');
   return c;
 }
 

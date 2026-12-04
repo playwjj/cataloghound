@@ -69,7 +69,7 @@ volumes:
 
 Open http://localhost:3000 and sign in as `admin` (or your `ADMIN_USERNAME`) with the `ADMIN_PASSWORD` from `.env`.
 
-> `ADMIN_USERNAME` / `ADMIN_PASSWORD` only create the first super admin, on an empty database. Changing them later, or starting again on an existing database volume, does not change any password (the log says so). A password weaker than 10 characters with letters and digits still works for the first sign-in, and must then be changed.
+> `ADMIN_USERNAME` / `ADMIN_PASSWORD` only create the first super admin, on an empty database. Changing them later, or starting again on an existing database volume, does not change any password (the log says so). A weak password (under 10 characters, no digits, the username, a common word, or the example `ChangeMe12345`) still works for the first sign-in, and must then be changed.
 
 > Change every secret before the first start. `SECRET_KEY` encrypts the channel credentials stored in the database — use a long random value (for example `openssl rand -base64 48`) and do not change it afterwards, or stored credentials can no longer be decrypted.
 

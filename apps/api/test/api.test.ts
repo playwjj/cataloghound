@@ -14,7 +14,7 @@ before(async () => {
   await resetDatabase();
   ({ app, base } = await startApp());
   root = admin();
-  const res = await root.login('admin', 'Admin12345');
+  const res = await root.login('admin', 'Kestrel7413');
   assert.equal(res.status, 200);
 });
 
@@ -322,17 +322,17 @@ describe('rbac, tokens and audit', () => {
     const created = await root.post('/v1/users', {
       username: 'alice',
       displayName: 'Alice',
-      password: 'Alice12345',
+      password: 'Ibis24680x',
       roleIds: [editor.id],
     });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     assert.equal(created.body.mustChangePassword, true);
 
     const alice = new Client(base);
-    assert.equal((await alice.login('alice', 'Alice12345', { raw: true })).status, 200);
+    assert.equal((await alice.login('alice', 'Ibis24680x', { raw: true })).status, 200);
     assert.equal((await alice.get('/v1/products')).body.error.code, 'password_change_required');
     assert.equal(
-      (await alice.put('/v1/auth/password', { currentPassword: 'Alice12345', newPassword: 'Alice67890' })).status,
+      (await alice.put('/v1/auth/password', { currentPassword: 'Ibis24680x', newPassword: 'Heron13579' })).status,
       204,
     );
     assert.equal((await alice.get('/v1/auth/me')).body.mustChangePassword, false);

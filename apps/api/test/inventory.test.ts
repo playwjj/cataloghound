@@ -25,7 +25,7 @@ before(async () => {
   await resetDatabase();
   ({ app, base } = await startApp());
   root = new Client(base);
-  await root.login('admin', 'Admin12345');
+  await root.login('admin', 'Kestrel7413');
   const p = await root.post('/v1/products', {
     code: 'TEE',
     name: 'Tee',

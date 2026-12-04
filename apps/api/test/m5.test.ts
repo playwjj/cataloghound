@@ -121,7 +121,7 @@ before(async () => {
   app.get(SyncDispatcher).onApplicationShutdown();
   app.get(WebhooksService).onApplicationShutdown();
   root = new Client(base);
-  await root.login('admin', 'Admin12345');
+  await root.login('admin', 'Kestrel7413');
 
   ids.loc = (await root.post('/v1/locations', { code: 'WH', name: 'Warehouse', priority: 10 })).body.id;
   const p = await root.post('/v1/products', { code: 'CUP', name: 'Cup', options: [{ name: 'Size', values: ['1', '2'] }] });
@@ -285,12 +285,12 @@ describe('customers', () => {
   it('keeps customer contact data behind customers.read', async () => {
     const roles = (await root.get('/v1/roles')).body;
     const role = (code: string) => roles.find((r: any) => r.code === code).id;
-    await root.post('/v1/users', { username: 'warehouse1', displayName: 'W', password: 'Password123', roleIds: [role('warehouse')] });
-    await root.post('/v1/users', { username: 'syncop1', displayName: 'S', password: 'Password123', roleIds: [role('sync_operator')] });
+    await root.post('/v1/users', { username: 'warehouse1', displayName: 'W', password: 'Tulip48213', roleIds: [role('warehouse')] });
+    await root.post('/v1/users', { username: 'syncop1', displayName: 'S', password: 'Tulip48213', roleIds: [role('sync_operator')] });
     const wh = new Client(base);
-    await wh.login('warehouse1', 'Password123');
+    await wh.login('warehouse1', 'Tulip48213');
     const so = new Client(base);
-    await so.login('syncop1', 'Password123');
+    await so.login('syncop1', 'Tulip48213');
     assert.equal((await wh.get('/v1/customers')).status, 403);
     assert.equal((await so.get('/v1/customers')).status, 200);
     assert.equal((await so.patch(`/v1/customers/${ids.ann}`, { note: 'x' })).status, 403);
@@ -396,9 +396,9 @@ describe('fulfillment write-back', () => {
     const local = (await root.get('/v1/orders?q=' + encodeURIComponent(o.name))).body.data[0];
     assert.equal((await root.post(`/v1/orders/${local.id}/fulfillments`, {})).status, 422);
     const roles = (await root.get('/v1/roles')).body;
-    await root.post('/v1/users', { username: 'readonly1', displayName: 'R', password: 'Password123', roleIds: [roles.find((r: any) => r.code === 'readonly').id] });
+    await root.post('/v1/users', { username: 'readonly1', displayName: 'R', password: 'Tulip48213', roleIds: [roles.find((r: any) => r.code === 'readonly').id] });
     const ro = new Client(base);
-    await ro.login('readonly1', 'Password123');
+    await ro.login('readonly1', 'Tulip48213');
     assert.equal((await ro.post(`/v1/orders/${ids.ship}/fulfillments`, {})).status, 403);
     assert.equal((await ro.get(`/v1/orders/${ids.ship}`)).body.canFulfill, false);
   });
@@ -530,7 +530,7 @@ describe('outbound webhooks', () => {
     await root.post(`/v1/webhook-subscriptions/${ids.hook}/test`);
     assert.ok(verify(received.at(-1)!, r.body.secret));
     const so = new Client(base);
-    await so.login('syncop1', 'Password123');
+    await so.login('syncop1', 'Tulip48213');
     assert.equal((await so.get('/v1/webhook-subscriptions')).status, 403);
     assert.equal((await root.del(`/v1/webhook-subscriptions/${ids.hook}`)).status, 204);
     assert.equal((await root.get(`/v1/webhook-subscriptions/${ids.hook}`)).status, 404);
@@ -553,7 +553,7 @@ describe('dashboard', () => {
     // The test SECRET_KEY looks like a placeholder; admins are told on the dashboard.
     assert.deepEqual(all.system.warnings, ['secret_key_placeholder']);
     const wh = new Client(base);
-    await wh.login('warehouse1', 'Password123');
+    await wh.login('warehouse1', 'Tulip48213');
     const limited = (await wh.get('/v1/dashboard')).body;
     assert.deepEqual(Object.keys(limited).sort(), ['inventory', 'orders']);
   });

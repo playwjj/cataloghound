@@ -41,7 +41,7 @@ services:
       retries: 20
 
   api:
-    image: passport888/cataloghound:${CATALOGHOUND_VERSION:-1.0}
+    image: passport888/cataloghound:${CATALOGHOUND_VERSION:-1}
     restart: unless-stopped
     depends_on:
       db:
@@ -73,6 +73,8 @@ Open http://localhost:3000 and sign in as `admin` (or your `ADMIN_USERNAME`) wit
 
 > Change every secret before the first start. `SECRET_KEY` encrypts the channel credentials stored in the database — use a long random value (for example `openssl rand -base64 48`) and do not change it afterwards, or stored credentials can no longer be decrypted.
 
+Own domain with automatic HTTPS: also download `docker-compose.caddy.yml` from the release, set `DOMAIN=` in `.env`, and run `docker compose -f docker-compose.yml -f docker-compose.caddy.yml up -d`. Behind nginx: set `PUBLIC_URL`, `COOKIE_SECURE=true` and `TRUST_PROXY` (see the deployment guide).
+
 Upgrade: `docker compose pull && docker compose up -d`; database migrations run on start (back up first). To build from a source checkout instead: `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`. See the deployment guide linked below.
 
 ## What you get
@@ -87,6 +89,7 @@ Upgrade: `docker compose pull && docker compose up -d`; database migrations run 
 ## Tags
 
 - `latest` — the latest stable release
+- `1` — the latest stable 1.x release (what the release compose file uses)
 - `1.0` — the latest stable 1.0.x release
 - `1.0.0` — one specific release
 

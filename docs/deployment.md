@@ -18,9 +18,93 @@ curl -fsSLo .env https://github.com/playwjj/cataloghound/releases/latest/downloa
 docker compose up -d
 ```
 
-compose 起两个服务：api（`passport888/cataloghound`，默认 tag `1.0`，即 1.0.x 最新版；在 `.env` 设 `CATALOGHOUND_VERSION` 可锁定到具体版本）+ MariaDB（官方镜像），api 等数据库健康检查通过后启动。适合没有现成数据库的商家，这是默认推荐路径。首次启动自动建表并创建 `.env` 里的管理员。
+compose 起两个服务：api（`passport888/cataloghound`，默认 tag `1`，即 1.x 最新版；在 `.env` 设 `CATALOGHOUND_VERSION` 可锁定到具体版本）+ MariaDB（官方镜像），api 等数据库健康检查通过后启动。适合没有现成数据库的商家，这是默认推荐路径。首次启动自动建表并创建 `.env` 里的管理员。
 
 在源码目录里想用本地代码构建镜像：`docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`。
+
+### 域名与 HTTPS
+
+正式使用请走 HTTPS 域名：店铺要从 `PUBLIC_URL` 拉商品图片、往它发订单 Webhook，登录 Cookie 也应只走 HTTPS。
+
+**方式一：Caddy 自动 HTTPS（推荐，零配置证书）**
+
+1. 域名的 DNS A/AAAA 记录指向服务器，放行 80、443 端口；
+2. 多下载一个文件，并在 `.env` 里加一行 `DOMAIN=pim.example.com`：
+
+```bash
+curl -fsSLo docker-compose.caddy.yml https://github.com/playwjj/cataloghound/releases/latest/download/docker-compose.caddy.yml
+docker compose -f docker-compose.yml -f docker-compose.caddy.yml up -d
+```
+
+Caddy 自动申请、续期 Let's Encrypt 证书，HTTP 自动跳转 HTTPS；`PUBLIC_URL`、`COOKIE_SECURE`、`TRUST_PROXY` 已在该文件里设好，api 不再对外暴露 3000 端口。之后的 `pull`、`up -d`、`logs` 等命令都带上这两个 `-f`。
+
+**方式二：已有 nginx / 负载均衡**
+
+应用只有一个端口（3000），管理台、API、媒体文件都从它出，整站反代即可：
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name pim.example.com;
+    ssl_certificate     /etc/ssl/pim.example.com/fullchain.pem;
+    ssl_certificate_key /etc/ssl/pim.example.com/privkey.pem;
+
+    # 图片上传与 CSV 导入单个文件上限 20 MB；nginx 默认只允许 1 MB
+    client_max_body_size 25m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+    }
+}
+
+server {
+    listen 80;
+    server_name pim.example.com;
+    return 301 https://$host$request_uri;
+}
+```
+
+`.env` 同时设置：
+
+```bash
+PUBLIC_URL=https://pim.example.com
+COOKIE_SECURE=true
+# nginx 在本机、反代 127.0.0.1:3000 时保持默认 loopback 即可；
+# nginx 在另一台机器或另一个容器里时，写它的地址或网段，例如 TRUST_PROXY=10.0.0.5 或 uniquelocal
+TRUST_PROXY=loopback
+```
+
+- `TRUST_PROXY` 决定信任谁报告的客户端 IP 与 HTTPS（`X-Forwarded-For` / `X-Forwarded-Proto`）。设错的后果：所有人看起来来自代理的同一个 IP，**登录失败限流会把所有人一起锁住**，审计日志也记不到真实 IP。不支持 `true`（任何人都能伪造 IP）。
+- nginx 只在本机监听时，可把 compose 的端口映射改为只绑本机：`.env` 里 `PORT=127.0.0.1:3000`。
+- 应用自带安全响应头（CSP、HSTS 仅在 HTTPS 下发送、`X-Frame-Options` 等），nginx 不必重复添加。
+
+### 备份、恢复与找回管理员
+
+```bash
+# 首次：把两个脚本下载到 compose 目录（源码目录里已有）
+mkdir -p scripts && for f in backup.sh restore.sh; do
+  curl -fsSLo scripts/$f https://github.com/playwjj/cataloghound/releases/latest/download/$f; done
+chmod +x scripts/*.sh
+
+scripts/backup.sh                     # 在 compose 目录运行：数据库 + 媒体 + 导出文件，打包成 backups/cataloghound-<时间>.tar.gz
+scripts/restore.sh backups/cataloghound-<时间>.tar.gz   # 恢复到当前实例（会覆盖现有数据，先确认）
+```
+
+`.env`（尤其 `SECRET_KEY`）请另行妥善保存：没有它，备份里的渠道凭证无法解密。建议用 cron 每天跑一次 `backup.sh` 并把文件同步到另一台机器。
+
+管理员忘记密码或被锁在外面：
+
+```bash
+docker compose exec api node dist/cli.js users                      # 列出账号
+docker compose exec api node dist/cli.js reset-password admin       # 生成临时密码（只显示一次），下次登录必须修改
+docker compose exec api node dist/cli.js reset-password admin --activate   # 账号被停用时同时启用
+```
+
+登录失败次数过多被限流时，重启 api 容器即可清除。
 
 ### 形态二：外部 MySQL / MariaDB（真·一个容器）
 
@@ -35,15 +119,16 @@ compose 起两个服务：api（`passport888/cataloghound`，默认 tag `1.0`，
 升级 = 换镜像 tag 重启，数据库迁移在启动时自动执行，不需要手工步骤：
 
 ```bash
-docker compose exec -T db sh -c 'mariadb-dump -uroot -p"$MARIADB_ROOT_PASSWORD" cataloghound' > backup-$(date +%F).sql   # 先备份
-# 如在 .env 锁定了 CATALOGHOUND_VERSION，改成新版本号；用默认 1.0 则跟随 1.0.x
+scripts/backup.sh                             # 先备份（见下文「备份、恢复与找回管理员」）
+# 如在 .env 锁定了 CATALOGHOUND_VERSION，改成新版本号；用默认 1 则跟随 1.x
 docker compose pull && docker compose up -d
 docker compose logs api | grep -i migration   # 可看到本次执行了哪些迁移
 ```
 
 - 迁移只向前执行，每条只跑一次；已有数据（产品、库存、渠道连接与凭证）保持不变
-- 回退旧版本前请先恢复升级前的备份：旧版本不认识新版本建的表与字段
+- 回退旧版本：换回旧 tag 后用 `scripts/restore.sh` 恢复升级前的备份；旧版本不认识新版本建的表与字段
 - 跨大版本（如 1.x → 2.x）以发布说明为准
+- 用了 Caddy 的，命令都带上 `-f docker-compose.yml -f docker-compose.caddy.yml`；1.0.x 用默认 tag 的，升级到 1.1 需先重新下载 `docker-compose.yml`（默认 tag 从 `1.0` 改为了 `1`），或在 `.env` 设 `CATALOGHOUND_VERSION=1`
 
 ### 为什么不把数据库打进应用镜像
 
@@ -68,14 +153,14 @@ docker compose logs api | grep -i migration   # 可看到本次执行了哪些�
 ### CI（`ci.yml`）
 
 - 触发：push 到 `main`、所有 Pull Request；
-- 步骤：`pnpm install --frozen-lockfile` → `pnpm typecheck` → `pnpm build` → `pnpm test`；
+- 步骤：`pnpm install --frozen-lockfile` → `pnpm typecheck` → `pnpm build` → `pnpm test`；另有冒烟任务：构建镜像，用 `scripts/smoke-test.sh` 按用户的方式（发布用 compose + `env.example`）在空库上安装，检查首次启动、登录、强制改密、管理台页面与安全响应头、重启；
 - 端到端测试需要真实 MariaDB，用 Actions 的 service container 起与生产同版本系的 MariaDB；
 - 红灯不合并：`main` 保持随时可构建、可发布。
 
 ### 发布（`release.yml`）
 
 - 触发：推送版本 tag（`v*`）；
-- 步骤：先跑一遍与 CI 同等的检查 → 构建镜像 → 推送 Docker Hub `passport888/cataloghound`（tag 规则见下）→ 以该 tag 创建 GitHub Release，发布说明由提交记录生成后人工修订；tag 含 `-` 的标记为预发布（pre-release）。
+- 步骤：先跑一遍与 CI 同等的检查 → 构建镜像 → 冒烟测试（同上，不通过则不推送）→ 推送 Docker Hub `passport888/cataloghound`（tag 规则见下）→ 以该 tag 创建 GitHub Release，发布说明由提交记录生成后人工修订；tag 含 `-` 的标记为预发布（pre-release）。
 - 前置：仓库 Actions secrets 里配置 `DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`。
 
 ## Tag 与版本规范
@@ -83,5 +168,5 @@ docker compose logs api | grep -i migration   # 可看到本次执行了哪些�
 - 版本号用语义化版本（SemVer）：`vMAJOR.MINOR.PATCH`，如 `v1.2.3`；tag 只打在 `main` 上、指向已通过 CI 的提交。
 - 里程碑（M1–M5，见 [实施路线](roadmap.md)）是开发拆分，不等于版本号；`v1.0.0` 对应 v1 范围（M1–M5）全部完成。
 - 预发布用后缀，如 `v1.0.0-beta.1`；预发布不更新 `latest`。
-- Docker 镜像 tag 与 git tag 对应：`v1.2.3` → 镜像 `1.2.3` 与浮动 tag `1.2`；`latest` 只指向最新稳定版；预发布镜像只打完整版本 tag，不打浮动 tag 与 `latest`。
+- Docker 镜像 tag 与 git tag 对应：`v1.2.3` → 镜像 `1.2.3` 与浮动 tag `1.2`、`1`；`latest` 只指向最新稳定版；预发布镜像只打完整版本 tag，不打浮动 tag 与 `latest`。
 - 升级：先备份（数据库 + 媒体卷 + `.env`），再拉新镜像重启。API 启动时自动执行尚未执行的数据库迁移，无需手动操作；源码部署也可用 `pnpm migrate` 单独执行迁移。跨大版本（MAJOR）升级前先看该版本的 Release 说明。

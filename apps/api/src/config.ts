@@ -27,6 +27,13 @@ export interface AppConfig {
    * channel webhooks and for platforms to fetch product images.
    */
   publicUrl: string | null;
+  /**
+   * Which proxies may set X-Forwarded-For / -Proto (Express "trust proxy"):
+   * false, a hop count, or a comma list of addresses, CIDRs and the names
+   * loopback / linklocal / uniquelocal. Decides the client IP used for login
+   * rate limits and the audit log.
+   */
+  trustProxy: boolean | number | string[];
   /** Directory of the built admin console (served as static files). */
   webDir: string;
   /** Initial super admin, created on first start when no user exists. */
@@ -51,6 +58,21 @@ export function secretKeyWarning(key: string): string | null {
   }
   if (new Set(key).size < 10) return 'SECRET_KEY has very few distinct characters';
   return null;
+}
+
+/** Parse TRUST_PROXY. `true` (trust anyone) is refused: clients could fake their IP. */
+export function parseTrustProxy(raw: string): boolean | number | string[] {
+  const v = raw.trim();
+  if (v === '' || v === 'loopback') return ['loopback'];
+  if (v === 'false' || v === 'off' || v === 'none') return false;
+  if (v === 'true' || v === '*') {
+    throw new Error(
+      'TRUST_PROXY=true would let any client fake its IP address. Name the proxy instead: a hop count (1), ' +
+        'addresses or CIDRs, or loopback / linklocal / uniquelocal (e.g. loopback,uniquelocal for a proxy container).',
+    );
+  }
+  if (/^\d+$/.test(v)) return Number(v);
+  return v.split(',').map((s) => s.trim()).filter(Boolean);
 }
 
 export function loadConfig(): AppConfig {
@@ -78,6 +100,7 @@ export function loadConfig(): AppConfig {
     workerEnabled: env('WORKER_ENABLED', 'true') !== 'false',
     workerConcurrency: Math.max(1, Number(env('WORKER_CONCURRENCY', '2'))),
     webDir: env('WEB_DIR', '../web/dist'),
+    trustProxy: parseTrustProxy(process.env.TRUST_PROXY ?? 'loopback'),
     publicUrl: process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\/+$/, '') : null,
     bootstrapAdmin:
       adminUser && adminPass ? { username: adminUser, password: adminPass } : null,

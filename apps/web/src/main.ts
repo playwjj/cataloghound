@@ -1,6 +1,9 @@
 import { createApp } from 'vue';
-import ElementPlus from 'element-plus';
-import 'element-plus/dist/index.css';
+// Components and their styles are imported on demand (see vite.config.ts). These
+// are used as functions, not tags, so their styles are loaded here.
+import 'element-plus/theme-chalk/base.css';
+import 'element-plus/theme-chalk/el-message.css';
+import 'element-plus/theme-chalk/el-message-box.css';
 import App from './App.vue';
 import { setUnauthorizedHandler } from './api';
 import { router } from './router';
@@ -13,4 +16,4 @@ setUnauthorizedHandler(() => {
   }
 });
 
-createApp(App).use(ElementPlus).use(router).mount('#app');
+createApp(App).use(router).mount('#app');

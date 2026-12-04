@@ -8,6 +8,7 @@ import { display, fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
 import Metafields from '../components/Metafields.vue';
+import RichTextEditor from '../components/RichTextEditor.vue';
 import ProductChannels from '../components/ProductChannels.vue';
 
 interface Attr {
@@ -371,7 +372,7 @@ onMounted(async () => {
               />
             </el-form-item>
             <el-form-item :label="t('Description')">
-              <el-input v-model="form.description" type="textarea" :rows="6" :placeholder="t('HTML allowed')" />
+              <RichTextEditor v-model="form.description" :disabled="!editable" />
             </el-form-item>
             <el-form-item :label="t('Options')">
               <div style="width: 100%">

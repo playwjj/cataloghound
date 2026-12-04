@@ -1,0 +1,36 @@
+# Serve CatalogHound on your own domain with automatic HTTPS (Let's Encrypt), using Caddy.
+#
+# 1. Point the domain's DNS A/AAAA record at this server; open ports 80 and 443.
+# 2. In .env set DOMAIN=pim.example.com
+# 3. docker compose -f docker-compose.yml -f docker-compose.caddy.yml up -d
+#
+# Caddy gets and renews the certificate and forwards to the api container, which
+# then is no longer published on port 3000. PUBLIC_URL, COOKIE_SECURE and
+# TRUST_PROXY are set for you. Behind your own nginx or load balancer instead:
+# see docs/deployment.md.
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - api
+    command: caddy reverse-proxy --from ${DOMAIN:?set DOMAIN in .env} --to api:3000
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+
+  api:
+    ports: !reset []
+    environment:
+      PUBLIC_URL: https://${DOMAIN:?set DOMAIN in .env}
+      COOKIE_SECURE: "true"
+      # Requests arrive from the caddy container on the private compose network.
+      TRUST_PROXY: loopback,uniquelocal
+
+volumes:
+  caddy-data:
+  caddy-config:

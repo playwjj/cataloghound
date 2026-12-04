@@ -1,7 +1,8 @@
 # Install from the published image (no source code needed):
 #   put this file and .env.example in an empty folder, cp .env.example .env,
 #   change every secret, then: docker compose up -d
-# Upgrade: set CATALOGHOUND_VERSION in .env (or keep the default to follow 1.0.x),
+# Your own domain with automatic HTTPS: see docker-compose.caddy.yml.
+# Upgrade: set CATALOGHOUND_VERSION in .env (or keep the default to follow 1.x),
 #   docker compose pull && docker compose up -d   (database migrations run on start)
 # Build from source instead: docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 services:
@@ -23,7 +24,7 @@ services:
       retries: 20
 
   api:
-    image: passport888/cataloghound:${CATALOGHOUND_VERSION:-1.0}
+    image: passport888/cataloghound:${CATALOGHOUND_VERSION:-1}
     restart: unless-stopped
     depends_on:
       db:
@@ -39,6 +40,7 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       PUBLIC_URL: ${PUBLIC_URL:-}
+      TRUST_PROXY: ${TRUST_PROXY:-loopback}
       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
       WORKER_ENABLED: ${WORKER_ENABLED:-true}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}

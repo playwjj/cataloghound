@@ -10,6 +10,7 @@ import { resolve } from 'node:path';
 import { AppModule } from './app.module.js';
 import { ErrorFilter } from './common/errors.js';
 import { APP_CONFIG, type AppConfig } from './config.js';
+import { securityHeaders } from './common/security-headers.js';
 
 export async function createApp(opts: { logger?: boolean } = {}): Promise<INestApplication> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -19,8 +20,9 @@ export async function createApp(opts: { logger?: boolean } = {}): Promise<INestA
   });
   const cfg = app.get<AppConfig>(APP_CONFIG);
 
-  app.set('trust proxy', 'loopback');
+  app.set('trust proxy', cfg.trustProxy);
   app.disable('x-powered-by');
+  app.use(securityHeaders);
   app.use(cookieParser());
   app.setGlobalPrefix('v1', { exclude: [{ path: '/', method: RequestMethod.GET }] });
   app.useGlobalPipes(

@@ -1,6 +1,6 @@
 # CatalogHound 发布 — 按 docs/deployment.md 约定；2026-12-04 已对齐 main@dd411989 的实际代码
 # （MariaDB 11.4、Node 22、TEST_DB_* 口径、Dockerfile 在仓库根目录）。
-# 镜像 tag 规则：v1.2.3 → 1.2.3 与浮动 1.2；latest 只指稳定版；预发布（tag 含 -，如
+# 镜像 tag 规则：v1.2.3 → 1.2.3 与浮动 1.2、1；latest 只指稳定版；预发布（tag 含 -，如
 # v1.0.0-beta.1）只打完整版本 tag，不打浮动 tag 与 latest。
 #
 # 前置条件（用户本人做，token 值只有他有）：
@@ -62,7 +62,20 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
+            type=semver,pattern={{major}},enable=${{ !contains(github.ref_name, '-') }}
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+
+      # Install the image the way users do (release compose + env.example) and
+      # check first start, sign-in and restart before anything is pushed.
+      - name: Build image for the smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          load: true
+          tags: cataloghound:smoke-candidate
+      - name: Smoke test
+        run: scripts/smoke-test.sh cataloghound:smoke-candidate
 
       - uses: docker/login-action@v3
         with:
@@ -85,7 +98,7 @@ jobs:
         # (GitHub renames assets that start with a dot, so the template ships as env.example.)
         run: |
           cp .env.example env.example
-          gh release create "${{ github.ref_name }}" --generate-notes docker-compose.yml env.example
+          gh release create "${{ github.ref_name }}" --generate-notes docker-compose.yml docker-compose.caddy.yml env.example scripts/backup.sh scripts/restore.sh
 
       - name: Update Docker Hub overview
         continue-on-error: true

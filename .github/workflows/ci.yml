@@ -44,3 +44,17 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm test
+
+  # The built image, installed from docker-compose.yml + env.example like a user would.
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t cataloghound:ci .
+      - name: Smoke test
+        run: scripts/smoke-test.sh cataloghound:ci
+      - name: Check the Caddy overlay
+        run: |
+          printf 'DB_PASSWORD=x\nDB_ROOT_PASSWORD=x\nSECRET_KEY=x\nADMIN_PASSWORD=x\nDOMAIN=pim.example.com\n' > .env
+          docker compose -f docker-compose.yml -f docker-compose.caddy.yml config -q

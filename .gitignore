@@ -1,0 +1,19 @@
+# Go build artifacts
+/api/bin/
+*.exe
+*.test
+*.out
+
+# Node / frontend build
+node_modules/
+dist/
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store

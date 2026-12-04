@@ -34,4 +34,4 @@ CatalogHound 是一个开源、自托管的企业核心产品库（PIM / 产品�
 
 ## License
 
-待定（MIT / AGPL 决策中）。
+[MIT](LICENSE) © 2026 playwjj

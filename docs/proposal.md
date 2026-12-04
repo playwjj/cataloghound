@@ -2,6 +2,7 @@
 
 > 状态：讨论稿，待用户确认。拟名 CatalogHound 未定版（见文末决策点）。
 > 日期：2026-12-04
+> 配套文档：[数据模型](data-model.md)、[架构与授权设计](architecture-auth.md)
 
 ## 一句话定位
 
@@ -99,6 +100,6 @@
 ## 决策点（待用户拍）
 
 1. **名称**：拟名 CatalogHound（Hound 家族：FlareHound / ReadHound / ThemeHound；初查无同名软件）。备选 ProductHound（与 Product Hunt  association 太重，搜索可发现性差）、SkuHound（有近邻 SKUhunt 电商分析工具，不干净）。域名与 GitHub 可用性在建库时终查。
-2. **开源协议**：MIT（你的惯例）还是 AGPL（防闭源转售，预订项目曾选此）？本工具面向商家自托管，若将来考虑商业化，AGPL 更稳。
+2. **开源协议**：已定 **MIT**（2026-12-04 用户拍板）。
 3. **订单履约深度**：v1 只聚合已定；v2 是否上审单策略引擎，是立项后第一个大决策。
 4. **CLA / DCO**：等有外部贡献再定，不阻塞立项。

@@ -1,6 +1,6 @@
 # 企业核心产品库：架构与授权设计
 
-> 配套《总体提案》《数据模型》。技术口径：Go API + MySQL/MariaDB + Vue 3 SPA，API 优先。
+> 配套文档：[总体提案](proposal.md)、[数据模型](data-model.md)。技术口径：Go API + MySQL/MariaDB + Vue 3 SPA，API 优先。
 > 日期：2026-12-04
 
 ## 总体架构

@@ -1,13 +1,13 @@
 # 企业核心产品库：架构与授权设计
 
-> 配套文档：[总体提案](proposal.md)、[数据模型](data-model.md)。技术口径：Go API + MySQL/MariaDB + Vue 3 SPA，API 优先。
+> 配套文档：[总体提案](proposal.md)、[数据模型](data-model.md)。技术口径：Node.js + TypeScript API + MySQL/MariaDB + Vue 3 SPA，API 优先。
 > 日期：2026-12-04
 
 ## 总体架构
 
 ```
 [Vue 3 SPA 管理台] ──┐
-                     ├── HTTPS ──> [Go API 服务] ──> [MySQL / MariaDB]
+                     ├── HTTPS ──> [Node.js API 服务] ──> [MySQL / MariaDB]
 [外部系统 API 客户端] ─┘                │
                                    [同步 Worker]（任务队列，与 API 同进程或独立进程）
                                         │

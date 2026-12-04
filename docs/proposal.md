@@ -91,7 +91,7 @@
 
 ## 技术口径（已定）
 
-- 后端：Go，API 优先（REST + OpenAPI，路径带 /v1），出站 Webhook
+- 后端：Node.js + TypeScript（NestJS），API 优先（REST + OpenAPI，路径带 /v1），出站 Webhook
 - 数据库：MySQL / MariaDB（标准化与扩展性优先；标准 SQL + 正规迁移）
 - 前端：Node.js + Vue 3 + TypeScript SPA（管理台；Node 只作构建工具，生产为静态文件）
 - 部署：docker-compose 一把（API + MariaDB，前端静态文件由 API 托管）

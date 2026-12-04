@@ -22,7 +22,7 @@ CatalogHound 是一个开源、自托管的企业核心产品库（PIM / 产品�
 
 ## 技术口径
 
-- 后端：Go（API 优先，REST + OpenAPI，路径带 /v1）
+- 后端：Node.js + TypeScript（NestJS；API 优先，REST + OpenAPI，路径带 /v1）
 - 数据库：MySQL / MariaDB
 - 前端：Vue 3 + TypeScript SPA 管理台（登录、管理员管理、角色权限、审计日志）
 - 部署：docker-compose（API + MariaDB）

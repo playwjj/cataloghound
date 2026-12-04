@@ -1,12 +1,9 @@
-# Go build artifacts
-/api/bin/
-*.exe
-*.test
-*.out
-
-# Node / frontend build
-node_modules/
+# Build artifacts
 dist/
+*.tsbuildinfo
+
+# Node
+node_modules/
 
 # Env & secrets
 .env

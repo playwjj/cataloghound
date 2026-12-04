@@ -97,3 +97,40 @@ describe('sign-in rate limit', () => {
     assert.equal((await new Client(base).login('rl_erin', 'Fresh12345', { raw: true })).status, 200);
   });
 });
+
+describe('signed-in sessions', () => {
+  it('lists your sessions and signs out the others, one or all', async () => {
+    const roles = (await root.get('/v1/roles')).body;
+    const role = roles.find((r: any) => r.code === 'editor');
+    await root.post('/v1/users', { username: 'ss_fay', displayName: 'Fay', password: 'Tulip48213', roleIds: [role.id] });
+    const [laptop, phone, tablet] = [new Client(base), new Client(base), new Client(base)];
+    // Accounts made by an administrator set their own password first.
+    await laptop.login('ss_fay', 'Tulip48213');
+    assert.equal((await laptop.put('/v1/auth/password', { currentPassword: 'Tulip48213', newPassword: 'Marigold5174' })).status, 204);
+    for (const c of [phone, tablet]) assert.equal((await c.login('ss_fay', 'Marigold5174', { raw: true })).status, 200);
+
+    const res = await laptop.get('/v1/auth/sessions');
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const list = res.body;
+    assert.equal(list.length, 3);
+    assert.equal(list.filter((s: any) => s.current).length, 1);
+    assert.equal(list[0].userAgent !== undefined, true);
+    const others = list.filter((s: any) => !s.current);
+
+    const current = list.find((s: any) => s.current);
+    assert.equal((await laptop.del(`/v1/auth/sessions/${current.id}`)).status, 422, 'not the current one');
+    assert.equal((await laptop.del(`/v1/auth/sessions/${others[0].id}`)).status, 204);
+    assert.equal((await laptop.del(`/v1/auth/sessions/${others[0].id}`)).status, 404);
+    // Someone else's session id is not found either.
+    const rootSession = (await root.get('/v1/auth/sessions')).body.find((s: any) => s.current);
+    assert.equal((await laptop.del(`/v1/auth/sessions/${rootSession.id}`)).status, 404);
+
+    const all = await laptop.del('/v1/auth/sessions');
+    assert.equal(all.status, 200);
+    assert.equal(all.body.signedOut, 1);
+    assert.equal((await phone.get('/v1/auth/me')).status, 401);
+    assert.equal((await tablet.get('/v1/auth/me')).status, 401);
+    assert.equal((await laptop.get('/v1/auth/me')).status, 200);
+    assert.equal((await laptop.get('/v1/auth/sessions')).body.length, 1);
+  });
+});

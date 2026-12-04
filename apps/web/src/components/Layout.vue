@@ -29,11 +29,13 @@ import { can, logout, session } from '../session';
 import { loadDisplaySettings } from '../format';
 import ChangePassword from './ChangePassword.vue';
 import TwoFactorDialog from './TwoFactorDialog.vue';
+import SessionsDialog from './SessionsDialog.vue';
 
 const route = useRoute();
 const router = useRouter();
 const pwOpen = ref(false);
 const tfOpen = ref(false);
+const sessionsOpen = ref(false);
 const conflicts = ref(0);
 
 async function loadSummary() {
@@ -91,6 +93,7 @@ const active = computed(() => {
 async function onCommand(cmd: string) {
   if (cmd === 'password') pwOpen.value = true;
   else if (cmd === 'twofactor') tfOpen.value = true;
+  else if (cmd === 'sessions') sessionsOpen.value = true;
   else if (cmd === 'logout') {
     await logout();
     router.push('/login');
@@ -149,6 +152,7 @@ watch(locked, (now, before) => {
               </el-dropdown-item>
               <el-dropdown-item divided command="password">{{ t('Change password') }}</el-dropdown-item>
               <el-dropdown-item v-if="showTwoFactorItem" command="twofactor">{{ t('Two-factor sign-in') }}</el-dropdown-item>
+              <el-dropdown-item command="sessions">{{ t('Signed-in devices') }}</el-dropdown-item>
               <el-dropdown-item command="logout">{{ t('Sign out') }}</el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -160,6 +164,7 @@ watch(locked, (now, before) => {
     </el-container>
     <ChangePassword v-model="pwOpen" :forced="!!session.me?.mustChangePassword" />
     <TwoFactorDialog v-model="tfOpen" :forced="mustSetUpTwoFactor" />
+    <SessionsDialog v-if="!locked" v-model="sessionsOpen" />
   </el-container>
 </template>
 

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Post, Put, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Req, Res } from '@nestjs/common';
 import { ApiProperty, ApiTags } from '@nestjs/swagger';
 import { IsString, MaxLength, MinLength } from 'class-validator';
 import type { Request, Response } from 'express';
@@ -99,6 +99,25 @@ export class AuthController {
   @HttpCode(204)
   async twoFactorDisable(@CurrentActor() actor: Actor, @Body() dto: PasswordDto) {
     await this.twoFactor.disable(actor, dto.password);
+  }
+
+  /** Your signed-in sessions (browsers / devices); `current` marks this one. */
+  @Get('sessions')
+  sessions(@CurrentActor() actor: Actor) {
+    return this.auth.sessions(actor);
+  }
+
+  /** Sign out every other session of yours. */
+  @Delete('sessions')
+  async revokeOtherSessions(@CurrentActor() actor: Actor) {
+    return { signedOut: await this.auth.revokeSessions(actor) };
+  }
+
+  /** Sign out one other session of yours. */
+  @Delete('sessions/:id')
+  @HttpCode(204)
+  async revokeSession(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    await this.auth.revokeSessions(actor, id);
   }
 
   @AllowPendingAccountSetup()

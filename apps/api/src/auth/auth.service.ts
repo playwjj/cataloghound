@@ -1,7 +1,7 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { APP_CONFIG, type AppConfig } from '../config.js';
 import { DATABASE, type Database } from '../db/database.js';
-import { ApiError } from '../common/errors.js';
+import { ApiError, invalid, notFound } from '../common/errors.js';
 import { randomToken, sha256 } from '../common/ids.js';
 import { parseJson } from '../common/json.js';
 import { toBool } from '../common/pagination.js';
@@ -198,6 +198,40 @@ export class AuthService {
 
   private sessionExpiry(from: Date): Date {
     return new Date(from.getTime() + this.cfg.sessionTtlHours * 3600_000);
+  }
+
+  /** The signed-in user's sessions (devices), most recently used first. */
+  async sessions(actor: Actor) {
+    if (actor.kind !== 'user') throw new ApiError(HttpStatus.FORBIDDEN, 'forbidden', 'Only signed-in users have sessions');
+    const rows = await this.db
+      .selectFrom('sessions')
+      .select(['id', 'ip', 'user_agent', 'created_at', 'last_seen_at'])
+      .where('user_id', '=', actor.id)
+      .where('expires_at', '>', new Date())
+      .orderBy('last_seen_at', 'desc')
+      .execute();
+    return rows.map((r) => ({
+      id: r.id,
+      ip: r.ip,
+      userAgent: r.user_agent,
+      createdAt: r.created_at,
+      lastSeenAt: r.last_seen_at,
+      current: r.id === actor.sessionId,
+    }));
+  }
+
+  /** Signs out one of the user's other sessions, or all of them (id omitted). Returns how many. */
+  async revokeSessions(actor: Actor, id?: string): Promise<number> {
+    if (actor.kind !== 'user') throw new ApiError(HttpStatus.FORBIDDEN, 'forbidden', 'Only signed-in users have sessions');
+    if (id && id === actor.sessionId) throw invalid('This is the current session; sign out instead');
+    let q = this.db.deleteFrom('sessions').where('user_id', '=', actor.id).where('id', '!=', actor.sessionId ?? '');
+    if (id) q = q.where('id', '=', id);
+    const n = Number((await q.executeTakeFirst()).numDeletedRows);
+    if (id && n === 0) throw notFound('Session');
+    if (n > 0) {
+      await this.audit.record(actor, { action: 'user.sessions_revoked', entityType: 'user', entityId: actor.id, changes: { count: n } });
+    }
+    return n;
   }
 
   async logout(sessionId: string): Promise<void> {

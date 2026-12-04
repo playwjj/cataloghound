@@ -677,6 +677,21 @@ const zhCN: Record<string, string> = {
   "topic.order.updated": "订单更新",
   "topic.customer.created": "新客户",
   "topic.customer.updated": "客户更新",
+  "Signed-in devices": "登录设备",
+  "Where your account is signed in. Sign out anything you do not recognise, then change your password.": "你的账号当前在这些地方登录。发现不认识的请退出它，并修改密码。",
+  "Device": "设备",
+  "This device": "当前设备",
+  "IP address": "IP 地址",
+  "Last active": "最近活动",
+  "Signed in": "登录时间",
+  "Sign out other sessions": "退出其他设备",
+  "Sign out every other browser and device? You stay signed in here.": "退出所有其他浏览器和设备？当前设备保持登录。",
+  "Signed out": "已退出",
+  "Close": "关闭",
+  "Unknown device": "未知设备",
+  "Script": "脚本",
+  "Browser": "浏览器",
+  "{browser} on {os}": "{os} 上的 {browser}",
 };
 
 export default zhCN;

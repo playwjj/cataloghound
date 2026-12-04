@@ -3,6 +3,10 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 1.2.0
+
+- Signed-in devices: the user menu lists where your account is signed in (browser, system, IP, last active) and signs out one or all other sessions. API: `GET /v1/auth/sessions`, `DELETE /v1/auth/sessions[/:id]`; audited as `user.sessions_revoked`.
+
 ## 1.1.1
 
 - Weak first-admin passwords are caught: the example value `ChangeMe12345`, passwords containing the username, common words such as "password", or too few different characters. The admin is still created, the log warns, and the first sign-in must set a new password. The same rule now applies to every new password (existing passwords keep working).

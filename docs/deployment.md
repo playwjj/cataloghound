@@ -121,6 +121,8 @@ docker compose exec api node dist/cli.js unlock admin                # 登录失
 docker compose exec api node dist/cli.js reset-2fa <用户名>   # 移除该用户的身份验证器并让其退出登录
 ```
 
+每个用户可在右上角用户菜单 →「登录设备」查看账号在哪些浏览器 / 设备登录，并退出其他设备。
+
 API 令牌不受两步验证影响。错误验证码与错误密码共用登录限流（同一 IP + 用户名 15 分钟内 5 次）。
 
 ### 形态二：外部 MySQL / MariaDB（真·一个容器）

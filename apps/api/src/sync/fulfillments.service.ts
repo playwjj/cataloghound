@@ -1,0 +1,211 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { SYSTEM_ACTOR, type Actor } from '../auth/actor.js';
+import { AuditService } from '../audit/audit.service.js';
+import { AdapterRegistry } from '../channels/adapters.js';
+import { ShopifyError } from '../channels/shopify.js';
+import { WooError } from '../channels/woocommerce.js';
+import { invalid, notFound } from '../common/errors.js';
+import { newId } from '../common/ids.js';
+import { parseJson } from '../common/json.js';
+import { DATABASE, type Database } from '../db/database.js';
+import { JobsService } from '../jobs/jobs.service.js';
+import { JobDeferred, PermanentJobError, type JobContext, type JobHandler } from '../jobs/jobs.types.js';
+import { fulfillmentView, OrdersService } from '../orders/orders.service.js';
+import { SyncBase } from './sync-base.js';
+import { SYNC_JOB } from './sync-jobs.js';
+
+export interface FulfillmentInput {
+  /** Order line ids and quantities; omitted = everything still to ship. */
+  lines?: Array<{ lineItemId: string; quantity: number }>;
+  trackingCompany?: string | null;
+  trackingNumber?: string | null;
+  trackingUrl?: string | null;
+  notifyCustomer?: boolean;
+}
+
+const MAX_ATTEMPTS = 5;
+
+/**
+ * Status write-back: a shipment recorded here is sent to the channel the
+ * order came from (Shopify fulfillment with tracking; WooCommerce: order
+ * completed + tracking note). The library books the stock effect only when the
+ * channel confirms it, by re-reading the order afterwards.
+ */
+@Injectable()
+export class FulfillmentsService {
+  constructor(
+    @Inject(DATABASE) private readonly db: Database,
+    private readonly base: SyncBase,
+    private readonly orders: OrdersService,
+    private readonly jobs: JobsService,
+    private readonly audit: AuditService,
+    private readonly registry: AdapterRegistry,
+  ) {}
+
+  /** Quantity per line still to ship: current - fulfilled - shipments already on their way to the channel. */
+  private async remaining(orderId: string) {
+    const lines = await this.db.selectFrom('order_line_items').selectAll().where('order_id', '=', orderId).execute();
+    const pending = await this.db
+      .selectFrom('order_fulfillments')
+      .select('line_items')
+      .where('order_id', '=', orderId)
+      .where('origin', '=', 'library')
+      .where('status', '=', 'pending')
+      .execute();
+    const inFlight = new Map<string, number>();
+    for (const p of pending) {
+      for (const l of parseJson<Array<{ lineItemId: string; quantity: number }>>(p.line_items, [])) {
+        inFlight.set(l.lineItemId, (inFlight.get(l.lineItemId) ?? 0) + l.quantity);
+      }
+    }
+    return lines.map((l) => ({
+      line: l,
+      remaining: Math.max(0, l.current_quantity - l.fulfilled_quantity - (inFlight.get(l.id) ?? 0)),
+    }));
+  }
+
+  async create(actor: Actor, orderId: string, input: FulfillmentInput) {
+    const order = await this.db.selectFrom('orders').selectAll().where('id', '=', orderId).executeTakeFirst();
+    if (!order) throw notFound('Order');
+    if (order.cancelled_at) throw invalid('The order is cancelled');
+    const conn = await this.db.selectFrom('channel_connections').selectAll().where('id', '=', order.connection_id).executeTakeFirstOrThrow();
+    if (!(await this.base.connections.canSee(actor, conn.id))) throw notFound('Order');
+    if (conn.archived_at || conn.status !== 'active') throw invalid('The store connection is not active');
+    if (!this.registry.has(conn.platform) || !this.registry.get(conn.platform).capabilities.includes('fulfillment.push')) {
+      throw invalid('This store does not accept fulfillments from CatalogHound');
+    }
+    const rem = await this.remaining(orderId);
+    let lines: Array<{ lineItemId: string; quantity: number }>;
+    if (input.lines?.length) {
+      const seen = new Set<string>();
+      lines = [];
+      for (const l of input.lines) {
+        const r = rem.find((x) => x.line.id === l.lineItemId);
+        if (!r) throw invalid(`Line ${l.lineItemId} is not on this order`);
+        if (seen.has(l.lineItemId)) throw invalid(`Line ${l.lineItemId} is listed twice`);
+        seen.add(l.lineItemId);
+        if (!Number.isInteger(l.quantity) || l.quantity < 1) throw invalid('Quantities must be positive whole numbers');
+        if (l.quantity > r.remaining) {
+          throw invalid(`${r.line.sku ?? r.line.title}: only ${r.remaining} left to fulfill`);
+        }
+        lines.push(l);
+      }
+    } else {
+      lines = rem.filter((r) => r.remaining > 0).map((r) => ({ lineItemId: r.line.id, quantity: r.remaining }));
+    }
+    if (!lines.length) throw invalid('Nothing left to fulfill on this order');
+
+    const id = newId();
+    const now = new Date();
+    const clean = (v: string | null | undefined, max: number) => (v ?? '').trim().slice(0, max) || null;
+    const trackingUrl = clean(input.trackingUrl, 1024);
+    if (trackingUrl && !/^https?:\/\//i.test(trackingUrl)) throw invalid('The tracking URL must start with http:// or https://');
+    await this.db
+      .insertInto('order_fulfillments')
+      .values({
+        id,
+        order_id: orderId,
+        external_id: null,
+        origin: 'library',
+        status: 'pending',
+        line_items: JSON.stringify(lines),
+        tracking_company: clean(input.trackingCompany, 128),
+        tracking_number: clean(input.trackingNumber, 128),
+        tracking_url: trackingUrl,
+        notify_customer: input.notifyCustomer ? 1 : 0,
+        job_id: null,
+        error: null,
+        created_by_name: actor.name,
+        created_at: now,
+        updated_at: now,
+      })
+      .execute();
+    const job = await this.jobs.enqueue(actor, SYNC_JOB.fulfillOrder, { fulfillmentId: id }, { connectionId: conn.id });
+    await this.db.updateTable('order_fulfillments').set({ job_id: job.id }).where('id', '=', id).execute();
+    await this.audit.record(actor, {
+      action: 'order.fulfillment_requested',
+      entityType: 'order',
+      entityId: orderId,
+      changes: { fulfillmentId: id, lines, trackingNumber: clean(input.trackingNumber, 128) },
+    });
+    return fulfillmentView((await this.db.selectFrom('order_fulfillments').selectAll().where('id', '=', id).executeTakeFirstOrThrow()));
+  }
+
+  handler(): JobHandler<{ fulfillmentId: string }> {
+    return { type: SYNC_JOB.fulfillOrder, maxAttempts: MAX_ATTEMPTS, run: (ctx) => this.run(ctx) };
+  }
+
+  private async fail(id: string, message: string) {
+    await this.db
+      .updateTable('order_fulfillments')
+      .set({ status: 'failed', error: message.slice(0, 1024), updated_at: new Date() })
+      .where('id', '=', id)
+      .where('status', '=', 'pending')
+      .execute();
+  }
+
+  private async run(ctx: JobContext<{ fulfillmentId: string }>) {
+    const id = ctx.job.payload.fulfillmentId;
+    try {
+      return await this.base.run(ctx, async (run) => {
+        const f = await this.db.selectFrom('order_fulfillments').selectAll().where('id', '=', id).executeTakeFirst();
+        if (!f) throw new PermanentJobError('Fulfillment not found');
+        if (f.status !== 'pending') return { skipped: f.status };
+        const orderExt = await this.db
+          .selectFrom('channel_mappings')
+          .select('external_id')
+          .where('connection_id', '=', run.connection.id)
+          .where('object_type', '=', 'order')
+          .where('internal_id', '=', f.order_id)
+          .executeTakeFirst();
+        if (!orderExt) throw new PermanentJobError('The order is not linked to this store');
+        const requested = parseJson<Array<{ lineItemId: string; quantity: number }>>(f.line_items, []);
+        const lines = await this.db.selectFrom('order_line_items').selectAll().where('order_id', '=', f.order_id).execute();
+        const toSend = requested.map((r) => {
+          const line = lines.find((l) => l.id === r.lineItemId);
+          if (!line) throw new PermanentJobError(`Order line ${r.lineItemId} no longer exists`);
+          return { lineExternalId: line.external_id, quantity: r.quantity };
+        });
+        const complete = lines.every((l) => {
+          const want = requested.find((r) => r.lineItemId === l.id)?.quantity ?? 0;
+          return want >= Math.max(0, l.current_quantity - l.fulfilled_quantity);
+        });
+        const tracking =
+          f.tracking_company || f.tracking_number || f.tracking_url
+            ? { company: f.tracking_company, number: f.tracking_number, url: f.tracking_url }
+            : null;
+        const result = await run.client.fulfillOrder(orderExt.external_id, {
+          lines: toSend,
+          tracking,
+          notifyCustomer: f.notify_customer === 1,
+          complete,
+        });
+        await this.db
+          .updateTable('order_fulfillments')
+          .set({ status: 'success', external_id: result.externalId, error: null, updated_at: new Date() })
+          .where('id', '=', id)
+          .execute();
+        await ctx.log('info', `Fulfillment sent to ${run.connection.name}${result.externalId ? ` (${result.externalId})` : ''}`);
+        // Read the order back: its fulfilled quantities drive the stock (ship) booking.
+        const fresh = await run.client.fetchOrder(orderExt.external_id);
+        if (fresh) {
+          const r = await this.orders.importOrder(run.connection.id, fresh, {
+            orderLocationId: run.settings.orderLocationId,
+            actor: { ...SYSTEM_ACTOR, name: `sync: ${run.connection.name}` },
+          });
+          if (r.inventoryError) await ctx.log('warn', r.inventoryError);
+        }
+        return { fulfillmentId: id, externalId: result.externalId };
+      });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      const rejected = (e instanceof ShopifyError || e instanceof WooError) && e.status === 422;
+      if (e instanceof PermanentJobError || rejected) {
+        await this.fail(id, message);
+        throw e instanceof PermanentJobError ? e : new PermanentJobError(message);
+      }
+      if (ctx.job.attempt >= MAX_ATTEMPTS && !(e instanceof JobDeferred)) await this.fail(id, message);
+      throw e;
+    }
+  }
+}

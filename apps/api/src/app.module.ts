@@ -30,6 +30,11 @@ import { MetafieldsModule } from './metafields/metafields.module.js';
 import { ChangeFeedModule } from './events/change-feed.js';
 import { SyncModule } from './sync/sync.module.js';
 import { SyncDispatcher } from './sync/dispatcher.js';
+import { OrdersModule } from './orders/orders.module.js';
+import { CustomersService } from './orders/customers.service.js';
+import { WebhooksModule } from './webhooks/webhooks.module.js';
+import { WebhooksService } from './webhooks/webhooks.service.js';
+import { DashboardModule } from './dashboard/dashboard.module.js';
 
 /** On start: run migrations, seed preset roles, create the first super admin. */
 @Injectable()
@@ -43,6 +48,8 @@ export class Bootstrap implements OnApplicationBootstrap {
     private readonly users: UsersService,
     private readonly worker: JobWorker,
     private readonly dispatcher: SyncDispatcher,
+    private readonly webhooks: WebhooksService,
+    private readonly customers: CustomersService,
   ) {}
 
   async onApplicationBootstrap() {
@@ -50,9 +57,13 @@ export class Bootstrap implements OnApplicationBootstrap {
     if (applied.length) this.logger.log(`Applied migrations: ${applied.join(', ')}`);
     await this.roles.ensurePresets();
     await this.ensureAdmin();
+    // Orders pulled before customers existed (upgrade from v1.0.0-beta) get their customers.
+    const linked = await this.customers.backfillFromOrders();
+    if (linked) this.logger.log(`Linked ${linked} existing orders to customers`);
     if (this.cfg.workerEnabled) {
       this.worker.start();
       this.dispatcher.start();
+      this.webhooks.start();
     }
   }
 
@@ -186,6 +197,9 @@ export class SystemController {
     ChannelsModule,
     MetafieldsModule,
     SyncModule,
+    OrdersModule,
+    WebhooksModule,
+    DashboardModule,
   ],
   controllers: [SystemController],
   providers: [Bootstrap, { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor }],

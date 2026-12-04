@@ -69,6 +69,13 @@ export const router = createRouter({
         },
         { path: 'orders', component: () => import('./views/Orders.vue'), meta: { permission: 'orders.read' } },
         { path: 'orders/:id', component: () => import('./views/OrderDetail.vue'), meta: { permission: 'orders.read' } },
+        { path: 'customers', component: () => import('./views/Customers.vue'), meta: { permission: 'customers.read' } },
+        {
+          path: 'customers/:id',
+          component: () => import('./views/CustomerDetail.vue'),
+          meta: { permission: 'customers.read' },
+        },
+        { path: 'webhooks', component: () => import('./views/Webhooks.vue'), meta: { permission: 'webhooks.manage' } },
         { path: 'users', component: () => import('./views/Users.vue'), meta: { permission: 'users.manage' } },
         { path: 'roles', component: () => import('./views/Roles.vue'), meta: { permission: 'users.manage' } },
         {

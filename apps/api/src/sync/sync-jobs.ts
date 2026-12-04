@@ -15,6 +15,7 @@ export const SYNC_JOB = {
   pushInventory: 'sync.inventory.push',
   pullOrders: 'sync.orders.pull',
   linkProducts: 'sync.products.link',
+  fulfillOrder: 'sync.orders.fulfill',
 } as const;
 
 export interface PushProductsPayload {

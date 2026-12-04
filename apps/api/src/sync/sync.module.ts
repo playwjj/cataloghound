@@ -14,8 +14,8 @@ import {
   Req,
 } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
-import { IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Max, Min } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import type { Request } from 'express';
 import { can, CurrentActor, type Actor } from '../auth/actor.js';
 import { Public, RequirePermissions } from '../auth/decorators.js';
@@ -33,7 +33,8 @@ import { PageQuery } from '../common/pagination.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
 import { JobsService } from '../jobs/jobs.service.js';
 import { MetafieldsModule } from '../metafields/metafields.module.js';
-import { OrdersService } from '../orders/orders.service.js';
+import { OrdersModule } from '../orders/orders.module.js';
+import { FulfillmentsService } from './fulfillments.service.js';
 import { PricingModule } from '../pricing/pricing.module.js';
 import { ConflictsService, RESOLUTIONS, type Resolution } from './conflicts.service.js';
 import { SyncDispatcher } from './dispatcher.js';
@@ -91,16 +92,22 @@ class ResolveDto {
   resolution!: Resolution;
 }
 
-class OrderQuery extends PageQuery {
-  @ApiPropertyOptional({ description: 'Order name, email, customer or SKU' }) @IsOptional() @IsString() q?: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() connectionId?: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() financialStatus?: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() fulfillmentStatus?: string;
-  @ApiPropertyOptional({ description: 'Only orders with unmatched lines or stock problems' })
+class FulfillmentLineDto {
+  @ApiProperty() @IsString() lineItemId: string;
+  @ApiProperty() @IsInt() @Min(1) quantity: number;
+}
+
+class CreateFulfillmentDto {
+  @ApiPropertyOptional({ type: [FulfillmentLineDto], description: 'Omit to fulfill everything still to ship' })
   @IsOptional()
-  @Transform(toBoolean)
-  @IsBoolean()
-  problems?: boolean;
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => FulfillmentLineDto)
+  lines?: FulfillmentLineDto[];
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(128) trackingCompany?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(128) trackingNumber?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(1024) trackingUrl?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() notifyCustomer?: boolean;
 }
 
 @ApiTags('sync')
@@ -343,37 +350,34 @@ export class WebhooksController {
   }
 }
 
+/** Status write-back: shipments recorded here are sent to the order's store. */
 @ApiTags('orders')
 @Controller('orders')
-export class OrdersController {
-  constructor(private readonly orders: OrdersService) {}
+export class FulfillmentsController {
+  constructor(private readonly fulfillments: FulfillmentsService) {}
 
-  @Get()
-  @RequirePermissions('orders.read')
-  list(@Query() q: OrderQuery) {
-    return this.orders.list(q);
-  }
-
-  @Get(':id')
-  @RequirePermissions('orders.read')
-  get(@Param('id') id: string) {
-    return this.orders.get(id);
+  @Post(':id/fulfillments')
+  @RequirePermissions('orders.fulfill')
+  create(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: CreateFulfillmentDto) {
+    return this.fulfillments.create(actor, id, dto);
   }
 }
 
 @Module({
-  imports: [CatalogModule, ChannelsModule, InventoryModule, PricingModule, MetafieldsModule],
-  controllers: [SyncController, WebhooksController, OrdersController],
-  providers: [SyncBase, ProductSync, SyncJobs, ConflictsService, SyncDispatcher, OrdersService],
-  exports: [SyncDispatcher, OrdersService, SyncBase],
+  imports: [CatalogModule, ChannelsModule, InventoryModule, PricingModule, MetafieldsModule, OrdersModule],
+  controllers: [SyncController, WebhooksController, FulfillmentsController],
+  providers: [SyncBase, ProductSync, SyncJobs, ConflictsService, SyncDispatcher, FulfillmentsService],
+  exports: [SyncDispatcher, SyncBase],
 })
 export class SyncModule implements OnModuleInit {
   constructor(
     private readonly jobs: JobsService,
     private readonly syncJobs: SyncJobs,
+    private readonly fulfillments: FulfillmentsService,
   ) {}
 
   onModuleInit() {
     for (const h of this.syncJobs.handlers()) this.jobs.register(h);
+    this.jobs.register(this.fulfillments.handler());
   }
 }

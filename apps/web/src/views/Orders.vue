@@ -1,10 +1,20 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { api, type Page } from '../api';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 
-const q = reactive({ q: '', connectionId: '', fulfillmentStatus: '', problems: false, page: 1, pageSize: 30 });
+const route = useRoute();
+const q = reactive({
+  q: '',
+  connectionId: '',
+  customerId: (route.query.customerId as string) ?? '',
+  fulfillmentStatus: (route.query.fulfillmentStatus as string) ?? '',
+  problems: route.query.problems === 'true',
+  page: 1,
+  pageSize: 30,
+});
 const page = ref<Page<any>>({ data: [], page: 1, pageSize: 30, total: 0 });
 const connections = ref<any[]>([]);
 const FULFILLMENT = ['unfulfilled', 'partially_fulfilled', 'fulfilled'];
@@ -40,6 +50,7 @@ onMounted(async () => {
           <el-option v-for="s in FULFILLMENT" :key="s" :label="t(`fulfillment.${s}`)" :value="s" />
         </el-select>
         <el-checkbox v-model="q.problems" @change="search">{{ t('Needs attention') }}</el-checkbox>
+        <el-tag v-if="q.customerId" closable @close="(q.customerId = ''), search()">{{ t('One customer') }}</el-tag>
       </div>
     </div>
     <el-card shadow="never">

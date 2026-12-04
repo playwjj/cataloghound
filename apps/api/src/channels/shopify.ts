@@ -4,6 +4,7 @@ import type {
   ChannelClient,
   ChannelOrder,
   ChannelProduct,
+  FulfillmentRequest,
   ClientEnv,
   InventorySet,
   InventorySetResult,
@@ -36,13 +37,19 @@ const PRODUCT_FIELDS = `id title descriptionHtml vendor productType status
   options { name optionValues { name } }
   variants(first: 250) { nodes { ${VARIANT_FIELDS} } }`;
 
+const ADDRESS_FIELDS = 'name firstName lastName company address1 address2 city province provinceCode zip countryCodeV2 phone';
+
 const ORDER_FIELDS = (pii: boolean) => `id name createdAt updatedAt cancelledAt currencyCode
   displayFinancialStatus displayFulfillmentStatus
   subtotalPriceSet { shopMoney { amount } }
   totalDiscountsSet { shopMoney { amount } }
   totalTaxSet { shopMoney { amount } }
   totalPriceSet { shopMoney { amount } }
-  ${pii ? 'email customer { displayName } shippingAddress { name address1 address2 city province zip countryCodeV2 phone }' : ''}
+  fulfillments(first: 20) { id status createdAt trackingInfo(first: 1) { company number url } }
+  ${pii ? `email phone
+    customer { id displayName firstName lastName email phone tags emailMarketingConsent { marketingState } }
+    shippingAddress { ${ADDRESS_FIELDS} }
+    billingAddress { ${ADDRESS_FIELDS} }` : ''}
   lineItems(first: 250) { nodes {
     id sku title quantity currentQuantity unfulfilledQuantity
     variant { id }
@@ -89,10 +96,30 @@ function toRemoteProduct(p: any): RemoteProduct {
   };
 }
 
+function toAddress(a: any): Record<string, string | null> | null {
+  if (!a) return null;
+  return {
+    name: a.name ?? null,
+    firstName: a.firstName ?? null,
+    lastName: a.lastName ?? null,
+    company: a.company ?? null,
+    address1: a.address1 ?? null,
+    address2: a.address2 ?? null,
+    city: a.city ?? null,
+    province: a.province ?? null,
+    provinceCode: a.provinceCode ?? null,
+    zip: a.zip ?? null,
+    countryCode: a.countryCodeV2 ?? null,
+    phone: a.phone ?? null,
+  };
+}
+
 export function toChannelOrder(o: any): ChannelOrder {
   const fin = String(o.displayFinancialStatus ?? 'PENDING').toLowerCase();
   const ful = String(o.displayFulfillmentStatus ?? 'UNFULFILLED').toLowerCase();
   const addr = o.shippingAddress;
+  const c = o.customer;
+  const consent = c?.emailMarketingConsent?.marketingState;
   return {
     externalId: o.id,
     name: o.name,
@@ -107,20 +134,31 @@ export function toChannelOrder(o: any): ChannelOrder {
     totalDiscounts: money(o.totalDiscountsSet),
     totalTax: money(o.totalTaxSet),
     totalPrice: money(o.totalPriceSet),
-    email: o.email ?? null,
-    customerName: o.customer?.displayName ?? addr?.name ?? null,
-    shippingAddress: addr
-      ? {
-          name: addr.name ?? null,
-          address1: addr.address1 ?? null,
-          address2: addr.address2 ?? null,
-          city: addr.city ?? null,
-          province: addr.province ?? null,
-          zip: addr.zip ?? null,
-          countryCode: addr.countryCodeV2 ?? null,
-          phone: addr.phone ?? null,
-        }
-      : null,
+    email: o.email ?? c?.email ?? null,
+    phone: o.phone ?? c?.phone ?? null,
+    customerName: c?.displayName ?? addr?.name ?? null,
+    shippingAddress: toAddress(addr),
+    billingAddress: toAddress(o.billingAddress),
+    customer:
+      c || o.email || o.phone
+        ? {
+            externalId: c?.id ?? null,
+            email: c?.email ?? o.email ?? null,
+            phone: c?.phone ?? o.phone ?? null,
+            firstName: c?.firstName ?? o.billingAddress?.firstName ?? addr?.firstName ?? null,
+            lastName: c?.lastName ?? o.billingAddress?.lastName ?? addr?.lastName ?? null,
+            tags: Array.isArray(c?.tags) ? c.tags : [],
+            acceptsMarketing: consent ? consent === 'SUBSCRIBED' : null,
+          }
+        : null,
+    fulfillments: (o.fulfillments ?? []).map((f: any) => ({
+      externalId: f.id,
+      status: String(f.status ?? 'success').toLowerCase(),
+      createdAt: f.createdAt,
+      trackingCompany: f.trackingInfo?.[0]?.company ?? null,
+      trackingNumber: f.trackingInfo?.[0]?.number ?? null,
+      trackingUrl: f.trackingInfo?.[0]?.url ?? null,
+    })),
     lines: (o.lineItems?.nodes ?? []).map((l: any) => ({
       externalId: l.id,
       sku: l.sku || null,
@@ -361,6 +399,52 @@ export class ShopifyClient implements ChannelClient {
     return out;
   }
 
+  /** Run an order query, falling back to no customer fields when the app lacks protected customer data access. */
+  private async orderQuery<T>(run: (pii: boolean) => Promise<T>): Promise<T> {
+    try {
+      return await run(this.customerData);
+    } catch (e) {
+      if (!this.customerData || !/access|denied|protected/i.test((e as Error).message)) throw e;
+      this.customerData = false;
+      this.env.log('warn', 'No access to customer data (protected customer data); orders are pulled without customer details');
+      return run(false);
+    }
+  }
+
+  async fetchOrder(externalId: string) {
+    const d = await this.orderQuery((pii) =>
+      this.gql(`query($id: ID!) { order(id: $id) { ${ORDER_FIELDS(pii)} } }`, { id: externalId }),
+    );
+    return d.order ? toChannelOrder(d.order) : null;
+  }
+
+  async fulfillOrder(orderExternalId: string, request: FulfillmentRequest) {
+    const d = await this.gql(
+      `query($id: ID!) { order(id: $id) { fulfillmentOrders(first: 20) { nodes {
+        id status
+        lineItems(first: 250) { nodes { id remainingQuantity lineItem { id } } }
+      } } } }`,
+      { id: orderExternalId },
+    );
+    if (!d.order) throw new ShopifyError('The order no longer exists on Shopify');
+    const plan = planShopifyFulfillment(d.order.fulfillmentOrders.nodes, request.lines);
+    const r = await this.gql(
+      `mutation($f: FulfillmentInput!) {
+        fulfillmentCreate(fulfillment: $f) { fulfillment { id status } userErrors { field message } }
+      }`,
+      {
+        f: {
+          lineItemsByFulfillmentOrder: plan,
+          notifyCustomer: request.notifyCustomer,
+          ...(request.tracking ? { trackingInfo: request.tracking } : {}),
+        },
+      },
+    );
+    const errs = r.fulfillmentCreate.userErrors ?? [];
+    if (errs.length) throw new ShopifyError(errs.map((e: any) => e.message).join('; '), 422);
+    return { externalId: r.fulfillmentCreate.fulfillment?.id ?? null };
+  }
+
   async pullOrders(since: string, page: string | null) {
     const run = (pii: boolean) =>
       this.gql(
@@ -372,16 +456,7 @@ export class ShopifyClient implements ChannelClient {
         }`,
         { q: `updated_at:>=${q(since)}`, after: page },
       );
-    let d;
-    try {
-      d = await run(this.customerData);
-    } catch (e) {
-      // Apps without protected customer data access cannot read names / addresses.
-      if (!this.customerData || !/access|denied|protected/i.test((e as Error).message)) throw e;
-      this.customerData = false;
-      this.env.log('warn', 'No access to customer data (protected customer data); orders are pulled without customer details');
-      d = await run(false);
-    }
+    const d = await this.orderQuery(run);
     return {
       orders: d.orders.nodes.map(toChannelOrder),
       next: d.orders.pageInfo.hasNextPage ? d.orders.pageInfo.endCursor : null,
@@ -412,6 +487,33 @@ export class ShopifyClient implements ChannelClient {
   verifyWebhook(req: WebhookRequest, secret: string) {
     return verifyShopifyWebhook(req, secret);
   }
+}
+
+/**
+ * Spread requested order-line quantities over the order's open fulfillment orders
+ * (Shopify ships per fulfillment order). Exported for tests.
+ */
+export function planShopifyFulfillment(
+  fulfillmentOrders: Array<{ id: string; status: string; lineItems: { nodes: Array<{ id: string; remainingQuantity: number; lineItem: { id: string } }> } }>,
+  lines: FulfillmentRequest['lines'],
+) {
+  const open = fulfillmentOrders.filter((fo) => ['OPEN', 'IN_PROGRESS'].includes(fo.status));
+  const plan = new Map<string, Array<{ id: string; quantity: number }>>();
+  for (const want of lines) {
+    let left = want.quantity;
+    for (const fo of open) {
+      for (const li of fo.lineItems.nodes) {
+        if (left <= 0) break;
+        if (li.lineItem.id !== want.lineExternalId || li.remainingQuantity <= 0) continue;
+        const take = Math.min(left, li.remainingQuantity);
+        li.remainingQuantity -= take;
+        left -= take;
+        plan.set(fo.id, [...(plan.get(fo.id) ?? []), { id: li.id, quantity: take }]);
+      }
+    }
+    if (left > 0) throw new ShopifyError(`Shopify has nothing left to fulfill for line ${want.lineExternalId}`, 422);
+  }
+  return [...plan].map(([fulfillmentOrderId, fulfillmentOrderLineItems]) => ({ fulfillmentOrderId, fulfillmentOrderLineItems }));
 }
 
 export function verifyShopifyWebhook(req: WebhookRequest, secret: string): string | null {

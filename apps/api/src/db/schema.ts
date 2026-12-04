@@ -414,6 +414,9 @@ export interface OrdersTable {
   email: string | null;
   customer_name: string | null;
   shipping_address: string | null;
+  billing_address: string | null;
+  phone: string | null;
+  customer_id: string | null;
   location_id: string | null;
   has_unmatched_lines: number;
   inventory_error: string | null;
@@ -421,6 +424,85 @@ export interface OrdersTable {
   channel_updated_at: Date;
   created_at: Date;
   updated_at: Date;
+}
+
+export interface CustomersTable {
+  id: string;
+  email: string | null;
+  phone: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  tags: string;
+  accepts_marketing: number | null;
+  addresses: string;
+  note: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface CustomerSourcesTable {
+  connection_id: string;
+  external_id: string;
+  customer_id: string;
+  created_at: Date;
+}
+
+export interface OrderFulfillmentsTable {
+  id: string;
+  order_id: string;
+  external_id: string | null;
+  origin: string;
+  status: string;
+  line_items: string;
+  tracking_company: string | null;
+  tracking_number: string | null;
+  tracking_url: string | null;
+  notify_customer: number;
+  job_id: string | null;
+  error: string | null;
+  created_by_name: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface WebhookSubscriptionsTable {
+  id: string;
+  name: string;
+  url: string;
+  topics: string;
+  secret: string;
+  status: string;
+  disabled_reason: string | null;
+  consecutive_failures: number;
+  last_delivery_at: Date | null;
+  last_delivery_ok: number | null;
+  created_by_name: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface WebhookDeliveriesTable {
+  id: string;
+  subscription_id: string;
+  topic: string;
+  event_id: string | number | null;
+  payload: string;
+  status: string;
+  attempts: number;
+  next_attempt_at: Date;
+  claimed_by: string | null;
+  claimed_until: Date | null;
+  response_status: number | null;
+  response_body: string | null;
+  error: string | null;
+  duration_ms: number | null;
+  created_at: Date;
+  delivered_at: Date | null;
+}
+
+export interface SystemCursorsTable {
+  name: string;
+  value: string | number;
 }
 
 export interface OrderLineItemsTable {
@@ -477,4 +559,10 @@ export interface DB {
   channel_inventory_state: ChannelInventoryStateTable;
   orders: OrdersTable;
   order_line_items: OrderLineItemsTable;
+  customers: CustomersTable;
+  customer_sources: CustomerSourcesTable;
+  order_fulfillments: OrderFulfillmentsTable;
+  webhook_subscriptions: WebhookSubscriptionsTable;
+  webhook_deliveries: WebhookDeliveriesTable;
+  system_cursors: SystemCursorsTable;
 }

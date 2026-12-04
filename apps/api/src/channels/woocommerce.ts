@@ -5,6 +5,7 @@ import type {
   ChannelOrder,
   ChannelProduct,
   ClientEnv,
+  FulfillmentRequest,
   InventorySet,
   InventorySetResult,
   RemoteProduct,
@@ -44,6 +45,24 @@ function wooDate(iso: string) {
   return new Date(iso).toISOString().slice(0, 19);
 }
 
+function wooAddress(a: any): Record<string, string | null> | null {
+  if (!a?.address_1) return null;
+  return {
+    name: [a.first_name, a.last_name].filter(Boolean).join(' ') || null,
+    firstName: a.first_name || null,
+    lastName: a.last_name || null,
+    company: a.company || null,
+    address1: a.address_1 || null,
+    address2: a.address_2 || null,
+    city: a.city || null,
+    province: a.state || null,
+    provinceCode: a.state || null,
+    zip: a.postcode || null,
+    countryCode: a.country || null,
+    phone: a.phone || null,
+  };
+}
+
 export function toWooOrder(o: any): ChannelOrder {
   const status = String(o.status ?? 'pending');
   const lines = (o.line_items ?? []).map((l: any) => {
@@ -80,19 +99,24 @@ export function toWooOrder(o: any): ChannelOrder {
     totalTax: String(o.total_tax ?? '0'),
     totalPrice: String(o.total ?? '0'),
     email: o.billing?.email || null,
+    phone: o.billing?.phone || null,
     customerName: name,
-    shippingAddress: ship.address_1
-      ? {
-          name: [ship.first_name, ship.last_name].filter(Boolean).join(' ') || null,
-          address1: ship.address_1 || null,
-          address2: ship.address_2 || null,
-          city: ship.city || null,
-          province: ship.state || null,
-          zip: ship.postcode || null,
-          countryCode: ship.country || null,
-          phone: ship.phone || null,
-        }
-      : null,
+    shippingAddress: wooAddress(ship),
+    billingAddress: wooAddress(o.billing ?? {}),
+    customer:
+      o.billing?.email || o.billing?.phone
+        ? {
+            externalId: Number(o.customer_id) > 0 ? String(o.customer_id) : null,
+            email: o.billing?.email || null,
+            phone: o.billing?.phone || null,
+            firstName: o.billing?.first_name || null,
+            lastName: o.billing?.last_name || null,
+            tags: [],
+            acceptsMarketing: null,
+          }
+        : null,
+    // WooCommerce has no shipment records of its own (tracking lives in plugins).
+    fulfillments: [],
     lines,
   };
 }
@@ -324,6 +348,30 @@ export class WooClient implements ChannelClient {
       `orders?modified_after=${encodeURIComponent(wooDate(since))}&dates_are_gmt=true&orderby=modified&order=asc&per_page=50&page=${n}`,
     );
     return { orders: rows.map(toWooOrder), next: rows.length === 50 ? String(n + 1) : null };
+  }
+
+  async fetchOrder(externalId: string) {
+    try {
+      return toWooOrder(await this.call('GET', `orders/${encodeURIComponent(externalId)}`));
+    } catch (e) {
+      if (e instanceof WooError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
+  /** WooCommerce has no partial shipments: the order is completed, tracking goes into an order note. */
+  async fulfillOrder(orderExternalId: string, request: FulfillmentRequest) {
+    if (!request.complete) {
+      throw new WooError('WooCommerce can only complete whole orders; fulfill all remaining items at once', 422);
+    }
+    const id = encodeURIComponent(orderExternalId);
+    const t = request.tracking;
+    if (t && (t.number || t.company || t.url)) {
+      const note = ['Shipped', t.company, t.number, t.url].filter(Boolean).join(' · ');
+      await this.call('POST', `orders/${id}/notes`, { note, customer_note: request.notifyCustomer });
+    }
+    await this.call('PUT', `orders/${id}`, { status: 'completed' });
+    return { externalId: null };
   }
 
   async registerWebhooks(callbackUrl: string, secret: string) {

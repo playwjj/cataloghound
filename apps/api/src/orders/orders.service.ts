@@ -13,6 +13,9 @@ import type { Action } from '../inventory/actions.js';
 import { MappingsService } from '../channels/mappings.service.js';
 import type { ChannelOrder } from '../channels/model.js';
 import { formatMoney, parseMoney } from '../pricing/money.js';
+import { ChangeFeed, TOPICS } from '../events/change-feed.js';
+import { CustomersService } from './customers.service.js';
+import type { OrderFulfillmentsTable } from '../db/schema.js';
 
 const MAX_DEADLOCK_RETRIES = 5;
 
@@ -20,10 +23,30 @@ function money(v: string): string {
   return parseMoney(String(v).replace(/^-/, '')) ?? '0';
 }
 
-function orderView(o: OrdersTable & { connection_name?: string; platform?: string }) {
+export function fulfillmentView(f: OrderFulfillmentsTable) {
+  return {
+    id: f.id,
+    externalId: f.external_id,
+    origin: f.origin,
+    status: f.status,
+    lineItems: parseJson<Array<{ lineItemId: string; quantity: number }>>(f.line_items, []),
+    trackingCompany: f.tracking_company,
+    trackingNumber: f.tracking_number,
+    trackingUrl: f.tracking_url,
+    notifyCustomer: f.notify_customer === 1,
+    jobId: f.job_id,
+    error: f.error,
+    createdBy: f.created_by_name,
+    createdAt: f.created_at,
+    updatedAt: f.updated_at,
+  };
+}
+
+export function orderView(o: OrdersTable & { connection_name?: string; platform?: string }) {
   return {
     id: o.id,
     connectionId: o.connection_id,
+    customerId: o.customer_id,
     connection: o.connection_name ? { id: o.connection_id, name: o.connection_name, platform: o.platform } : undefined,
     name: o.name,
     currency: o.currency,
@@ -35,8 +58,10 @@ function orderView(o: OrdersTable & { connection_name?: string; platform?: strin
     totalTax: formatMoney(o.total_tax),
     totalPrice: formatMoney(o.total_price),
     email: o.email,
+    phone: o.phone,
     customerName: o.customer_name,
     shippingAddress: parseJson(o.shipping_address, null),
+    billingAddress: parseJson(o.billing_address, null),
     locationId: o.location_id,
     hasUnmatchedLines: o.has_unmatched_lines === 1,
     inventoryError: o.inventory_error,
@@ -92,6 +117,8 @@ export class OrdersService {
     @Inject(DATABASE) private readonly db: Database,
     private readonly inventory: InventoryService,
     private readonly mappings: MappingsService,
+    private readonly customers: CustomersService,
+    private readonly feed: ChangeFeed,
   ) {}
 
   private async defaultLocation(executor: Executor, preferred: string | null) {
@@ -159,6 +186,9 @@ export class OrdersService {
       variantFor.set(l.externalId, variantId);
     }
     const unmatched = o.lines.some((l) => !variantFor.get(l.externalId));
+    const customerId = o.customer
+      ? await this.customers.resolveInTrx(trx, connectionId, o.customer, [o.shippingAddress, o.billingAddress])
+      : (existing?.customer_id ?? null);
 
     const row = {
       name: o.name.slice(0, 64),
@@ -171,8 +201,11 @@ export class OrdersService {
       total_tax: money(o.totalTax),
       total_price: money(o.totalPrice),
       email: o.email,
+      phone: o.phone ?? null,
+      customer_id: customerId,
       customer_name: o.customerName,
       shipping_address: o.shippingAddress ? JSON.stringify(o.shippingAddress) : null,
+      billing_address: o.billingAddress ? JSON.stringify(o.billingAddress) : null,
       has_unmatched_lines: unmatched ? 1 : 0,
       placed_at: new Date(o.placedAt),
       channel_updated_at: new Date(o.updatedAt),
@@ -284,7 +317,60 @@ export class OrdersService {
         ? errors.join('; ').slice(0, 1024)
         : null;
     await trx.updateTable('orders').set({ inventory_error: inventoryError }).where('id', '=', id).execute();
+    const fulfillmentsChanged = await this.syncFulfillments(trx, id, o.fulfillments ?? []);
+    const changed =
+      !existing ||
+      existing.channel_updated_at.getTime() !== new Date(o.updatedAt).getTime() ||
+      existing.inventory_error !== inventoryError ||
+      fulfillmentsChanged;
+    if (changed) await this.feed.emit(trx, existing ? TOPICS.orderUpdated : TOPICS.orderCreated, 'order', [id]);
     return { id, created: !existing, inventoryError };
+  }
+
+  /** Mirror the channel's fulfillments (shipments with tracking). Returns whether anything changed. */
+  private async syncFulfillments(trx: Executor, orderId: string, list: NonNullable<ChannelOrder['fulfillments']>) {
+    if (!list.length) return false;
+    const existing = await trx.selectFrom('order_fulfillments').selectAll().where('order_id', '=', orderId).execute();
+    let changed = false;
+    const now = new Date();
+    for (const f of list) {
+      const fields = {
+        status: f.status.slice(0, 16),
+        tracking_company: f.trackingCompany?.slice(0, 128) ?? null,
+        tracking_number: f.trackingNumber?.slice(0, 128) ?? null,
+        tracking_url: f.trackingUrl?.slice(0, 1024) ?? null,
+      };
+      const row = existing.find((e) => e.external_id === f.externalId);
+      if (!row) {
+        await trx
+          .insertInto('order_fulfillments')
+          .values({
+            id: newId(),
+            order_id: orderId,
+            external_id: f.externalId,
+            origin: 'channel',
+            line_items: '[]',
+            notify_customer: 0,
+            job_id: null,
+            error: null,
+            created_by_name: null,
+            created_at: new Date(f.createdAt),
+            updated_at: now,
+            ...fields,
+          })
+          .execute();
+        changed = true;
+      } else if (
+        row.status !== fields.status ||
+        row.tracking_company !== fields.tracking_company ||
+        row.tracking_number !== fields.tracking_number ||
+        row.tracking_url !== fields.tracking_url
+      ) {
+        await trx.updateTable('order_fulfillments').set({ ...fields, updated_at: now }).where('id', '=', row.id).execute();
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   async list(q: {
@@ -295,9 +381,13 @@ export class OrdersService {
     financialStatus?: string;
     fulfillmentStatus?: string;
     problems?: boolean;
+    customerId?: string;
+    since?: Date;
   }): Promise<Page<ReturnType<typeof orderView>>> {
     let query = this.db.selectFrom('orders').innerJoin('channel_connections', 'channel_connections.id', 'orders.connection_id');
     if (q.connectionId) query = query.where('orders.connection_id', '=', q.connectionId);
+    if (q.customerId) query = query.where('orders.customer_id', '=', q.customerId);
+    if (q.since) query = query.where('orders.placed_at', '>=', q.since);
     if (q.financialStatus) query = query.where('orders.financial_status', '=', q.financialStatus);
     if (q.fulfillmentStatus) query = query.where('orders.fulfillment_status', '=', q.fulfillmentStatus);
     if (q.problems) {
@@ -312,6 +402,7 @@ export class OrdersService {
           eb('orders.name', 'like', like),
           eb('orders.email', 'like', like),
           eb('orders.customer_name', 'like', like),
+          eb('orders.phone', 'like', like),
           eb('orders.id', 'in', eb.selectFrom('order_line_items').select('order_id').where('sku', 'like', like)),
         ]),
       );
@@ -353,9 +444,27 @@ export class OrdersService {
       .where('reference_id', '=', id)
       .orderBy('created_at')
       .execute();
+    const fulfillments = await this.db
+      .selectFrom('order_fulfillments')
+      .selectAll()
+      .where('order_id', '=', id)
+      .orderBy('created_at')
+      .execute();
+    const customer = o.customer_id
+      ? await this.db.selectFrom('customers').select(['id', 'first_name', 'last_name', 'email', 'phone']).where('id', '=', o.customer_id).executeTakeFirst()
+      : undefined;
     return {
       ...orderView(o),
       externalId: ext?.external_id ?? null,
+      customer: customer
+        ? {
+            id: customer.id,
+            displayName: [customer.first_name, customer.last_name].filter(Boolean).join(' ') || customer.email || customer.phone,
+            email: customer.email,
+            phone: customer.phone,
+          }
+        : null,
+      fulfillments: fulfillments.map(fulfillmentView),
       lineItems: lines.map(lineView),
       movements: movements.map((m) => ({ id: m.id, action: m.action, note: m.note, createdAt: m.created_at })),
     };

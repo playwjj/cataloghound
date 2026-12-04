@@ -116,9 +116,48 @@ export interface ChannelOrder {
   totalTax: string;
   totalPrice: string;
   email: string | null;
+  phone?: string | null;
   customerName: string | null;
-  shippingAddress: Record<string, string | null> | null;
+  shippingAddress: Address | null;
+  billingAddress?: Address | null;
+  /** The buyer as the channel knows them; null for guests without contact data or without customer-data access. */
+  customer?: ChannelCustomer | null;
+  /** Fulfillments recorded on the channel (shipments with tracking). */
+  fulfillments?: ChannelFulfillment[];
   lines: ChannelOrderLine[];
+}
+
+/** Postal address, Shopify MailingAddress subset. */
+export type Address = Record<string, string | null>;
+
+export interface ChannelCustomer {
+  /** Channel customer id; null for guest checkouts. */
+  externalId: string | null;
+  email: string | null;
+  phone: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  tags: string[];
+  /** Email marketing consent; null when the channel does not say. */
+  acceptsMarketing: boolean | null;
+}
+
+export interface ChannelFulfillment {
+  externalId: string;
+  /** Shopify vocabulary, lower case: success, cancelled, error, failure, pending, open. */
+  status: string;
+  createdAt: string;
+  trackingCompany: string | null;
+  trackingNumber: string | null;
+  trackingUrl: string | null;
+}
+
+export interface FulfillmentRequest {
+  lines: Array<{ lineExternalId: string; quantity: number }>;
+  tracking: { company: string | null; number: string | null; url: string | null } | null;
+  notifyCustomer: boolean;
+  /** True when the lines cover everything still to ship on the order. */
+  complete: boolean;
 }
 
 export interface RemoteLocation {
@@ -150,6 +189,10 @@ export interface ChannelClient {
   getInventory(items: Array<Pick<InventorySet, 'inventoryItemExternalId' | 'variantExternalId' | 'productExternalId' | 'locationExternalId'>>): Promise<Array<number | null>>;
   /** Orders updated after the cursor (ISO time), oldest first. */
   pullOrders(since: string, page: string | null): Promise<{ orders: ChannelOrder[]; next: string | null }>;
+  /** A single order by platform id; null when it no longer exists. */
+  fetchOrder(externalId: string): Promise<ChannelOrder | null>;
+  /** Record a shipment on the channel (status write-back); returns the channel fulfillment id when there is one. */
+  fulfillOrder(orderExternalId: string, request: FulfillmentRequest): Promise<{ externalId: string | null }>;
   /** Register webhooks pointing at callbackUrl; returns a description for the log. */
   registerWebhooks(callbackUrl: string, secret: string): Promise<string[]>;
   /** Verify a webhook signature; returns the topic or null when invalid. */

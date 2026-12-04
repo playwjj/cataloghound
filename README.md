@@ -16,7 +16,7 @@ Channel sync (Shopify, WooCommerce, …) is an application layer, not the centre
 
 ## Status
 
-**Milestones 1–4 are done**: platform base (sign-in, administrators, roles and permissions, API tokens, audit log, settings), the product library core (category tree, attribute templates, products and variants, media, draft/publish versions, completeness, full-text search, batch edit), the trading-layer base (multi-location inventory ledger, prices, idempotency keys), and background jobs with CSV import/export, channel connections with encrypted credentials, external ID mappings and metafields, and Shopify + WooCommerce sync (published products out, stock out, orders in, with a conflict queue for fields changed on both sides). The current release is a pre-release (`v1.0.0-beta.1`); `v1.0.0` follows M5. Next milestones: [roadmap](docs/roadmap.md) (Chinese).
+**v1 is complete (milestones 1–5)**: platform base (sign-in, administrators, roles and permissions, API tokens, audit log, settings), the product library core (category tree, attribute templates, products and variants, media, draft/publish versions, completeness, full-text search, batch edit), the trading-layer base (multi-location inventory ledger, prices, idempotency keys), and background jobs with CSV import/export, channel connections with encrypted credentials, external ID mappings and metafields, and Shopify + WooCommerce sync (published products out, stock out, orders in, with a conflict queue for fields changed on both sides). Milestone 5 completes v1: customers merged across stores, fulfillment write-back, signed outbound webhooks ([docs](docs/webhooks.md)) and a dashboard. Current release: `v1.0.0`. Next milestones: [roadmap](docs/roadmap.md) (Chinese).
 
 Design docs (Chinese):
 

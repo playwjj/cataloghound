@@ -11,7 +11,7 @@ const route = useRoute();
 const q = reactive({
   q: (route.query.q as string) ?? '',
   locationId: '',
-  availableBelow: undefined as number | undefined,
+  availableBelow: route.query.availableBelow ? Number(route.query.availableBelow) : (undefined as number | undefined),
   page: 1,
   pageSize: 50,
 });

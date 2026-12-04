@@ -5,7 +5,7 @@ import { DATABASE, type Database } from '../db/database.js';
 /**
  * Change feed: an append-only list of domain events written in the same
  * transaction as the change itself (transactional outbox). Channel sync reads
- * it with a per-connection cursor; outbound webhooks (M5) will read it too.
+ * it with a per-connection cursor; outbound webhooks read it with their own.
  */
 export const TOPICS = {
   productPublished: 'product.published',
@@ -14,6 +14,10 @@ export const TOPICS = {
   inventoryChanged: 'inventory.changed',
   priceChanged: 'price.changed',
   metafieldChanged: 'metafield.changed',
+  orderCreated: 'order.created',
+  orderUpdated: 'order.updated',
+  customerCreated: 'customer.created',
+  customerUpdated: 'customer.updated',
 } as const;
 export type Topic = (typeof TOPICS)[keyof typeof TOPICS];
 

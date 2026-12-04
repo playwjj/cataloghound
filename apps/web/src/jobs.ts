@@ -13,6 +13,7 @@ const TYPE_LABELS: Record<string, string> = {
   'sync.inventory.push': 'Push stock',
   'sync.orders.pull': 'Pull orders',
   'sync.products.link': 'Link existing products',
+  'sync.orders.fulfill': 'Send shipment to store',
 };
 
 export function jobTypeLabel(type: string): string {

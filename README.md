@@ -45,6 +45,8 @@ pnpm dev:web           # console on http://localhost:5173 (proxies /v1 to the AP
 TEST_DB_PORT=3306 TEST_DB_PASSWORD=... pnpm test   # end-to-end tests; wipes the cataloghound_test database
 ```
 
+Tests need a real MariaDB/MySQL (`TEST_DB_HOST`, `TEST_DB_PORT`, `TEST_DB_USER` default `cataloghound`, `TEST_DB_PASSWORD`, `TEST_DB_NAME` default `cataloghound_test`; the name must contain `test`). The database is created if the user may create it; otherwise create it once as root: `CREATE DATABASE cataloghound_test; GRANT ALL ON cataloghound_test.* TO 'cataloghound'@'%';`
+
 ## Tech stack
 
 - Backend: Node.js + TypeScript (NestJS; API-first, REST + OpenAPI, versioned under /v1)

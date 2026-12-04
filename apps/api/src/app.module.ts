@@ -16,6 +16,8 @@ import { TokensModule } from './tokens/tokens.module.js';
 import { UsersModule } from './users/users.module.js';
 import { UsersService } from './users/users.service.js';
 import { SYSTEM_ACTOR } from './auth/actor.js';
+import { validatePasswordStrength } from './auth/password.js';
+import { ApiError } from './common/errors.js';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { IdempotencyInterceptor } from './common/idempotency.interceptor.js';
 import { InventoryModule } from './inventory/inventory.module.js';
@@ -61,22 +63,37 @@ export class Bootstrap implements OnApplicationBootstrap {
       this.logger.warn('No users exist. Set ADMIN_USERNAME and ADMIN_PASSWORD to create the first super admin.');
       return;
     }
+    const { username, password } = this.cfg.bootstrapAdmin;
     const role = await this.db
       .selectFrom('roles')
       .select('id')
       .where('code', '=', 'super_admin')
       .executeTakeFirstOrThrow();
-    await this.users.create(
-      SYSTEM_ACTOR,
-      {
-        username: this.cfg.bootstrapAdmin.username,
-        displayName: 'Super admin',
-        password: this.cfg.bootstrapAdmin.password,
-        roleIds: [role.id],
-      },
-      { mustChangePassword: false },
-    );
-    this.logger.log(`Created super admin "${this.cfg.bootstrapAdmin.username}"`);
+    // A weak ADMIN_PASSWORD must not stop the server from starting (a crash loop only
+    // shows up in the logs). Create the admin anyway and make the first sign-in change it.
+    const weak = validatePasswordStrength(password);
+    try {
+      await this.users.create(
+        SYSTEM_ACTOR,
+        { username, displayName: 'Super admin', password, roleIds: [role.id] },
+        { mustChangePassword: !!weak, allowWeakPassword: true },
+      );
+    } catch (e) {
+      const reason = e instanceof ApiError ? (e.getResponse() as any).error?.message : String(e);
+      this.logger.error(
+        `Could not create the first super admin "${username}" from ADMIN_USERNAME / ADMIN_PASSWORD: ${reason}. ` +
+          'Fix the variables and restart; the server keeps running without an administrator.',
+      );
+      return;
+    }
+    if (weak) {
+      this.logger.warn(
+        `Created super admin "${username}", but ADMIN_PASSWORD is weak (${weak}). ` +
+          'A new password must be set at the first sign-in.',
+      );
+    } else {
+      this.logger.log(`Created super admin "${username}"`);
+    }
   }
 }
 

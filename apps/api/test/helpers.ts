@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { sql } from 'kysely';
+import { createConnection, type Connection } from 'mysql2/promise';
 import { createDatabase } from '../src/db/database.js';
 
 /**
@@ -20,13 +21,46 @@ export function testEnv() {
   process.env.WEB_DIR = '/nonexistent';
 }
 
+/**
+ * Create the test database if needed, then drop every table in it.
+ * Refuses names without "test" so a misconfigured run cannot wipe real data.
+ */
 export async function resetDatabase() {
+  const name = process.env.DB_NAME!;
+  if (!/test/i.test(name)) {
+    throw new Error(`Refusing to wipe database "${name}": TEST_DB_NAME must contain "test".`);
+  }
+  const where = `${process.env.DB_USER}@${process.env.DB_HOST}:${process.env.DB_PORT}`;
+  let conn: Connection | undefined;
+  try {
+    conn = await createConnection({
+      host: process.env.DB_HOST!,
+      port: Number(process.env.DB_PORT),
+      user: process.env.DB_USER!,
+      password: process.env.DB_PASSWORD!,
+    });
+    await conn.query(`CREATE DATABASE IF NOT EXISTS \`${name.replace(/`/g, '``')}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  } catch (e) {
+    const err = e as { code?: string; message?: string };
+    const hint =
+      err.code === 'ECONNREFUSED'
+        ? 'Is MariaDB/MySQL running? Set TEST_DB_HOST / TEST_DB_PORT.'
+        : err.code === 'ER_ACCESS_DENIED_ERROR'
+          ? 'Check TEST_DB_USER / TEST_DB_PASSWORD.'
+          : err.code === 'ER_DBACCESS_DENIED_ERROR'
+            ? `The user may not create "${name}". Create it once as root: CREATE DATABASE ${name}; GRANT ALL ON ${name}.* TO '${process.env.DB_USER}'@'%';`
+            : 'See TEST_DB_* in README.';
+    throw new Error(`Test database ${where}/${name} is not usable: ${err.message}. ${hint}`);
+  } finally {
+    await conn?.end();
+  }
+
   const db = createDatabase({
     host: process.env.DB_HOST!,
     port: Number(process.env.DB_PORT),
     user: process.env.DB_USER!,
     password: process.env.DB_PASSWORD!,
-    database: process.env.DB_NAME!,
+    database: name,
   });
   try {
     const tables = await sql<{ t: string }>`

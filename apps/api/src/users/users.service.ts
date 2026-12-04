@@ -94,10 +94,10 @@ export class UsersService {
   async create(
     actor: Actor,
     dto: { username: string; displayName: string; email?: string; password: string; roleIds: string[] },
-    opts: { mustChangePassword?: boolean } = {},
+    opts: { mustChangePassword?: boolean; allowWeakPassword?: boolean } = {},
   ): Promise<UserView> {
     const weak = validatePasswordStrength(dto.password);
-    if (weak) throw invalid(weak);
+    if (weak && !opts.allowWeakPassword) throw invalid(weak);
     await this.assertRoles(dto.roleIds);
     await this.assertCanAssign(actor, dto.roleIds);
     const exists = await this.db.selectFrom('users').select('id').where('username', '=', dto.username).executeTakeFirst();

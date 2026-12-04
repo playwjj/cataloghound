@@ -45,6 +45,8 @@ pnpm dev:web           # 管理台: http://localhost:5173（/v1 代理到 API）
 TEST_DB_PORT=3306 TEST_DB_PASSWORD=... pnpm test   # 端到端测试，会清空 cataloghound_test 库
 ```
 
+测试需要真实的 MariaDB/MySQL（`TEST_DB_HOST`、`TEST_DB_PORT`、`TEST_DB_USER` 默认 `cataloghound`、`TEST_DB_PASSWORD`、`TEST_DB_NAME` 默认 `cataloghound_test`，库名必须含 `test`）。账号有建库权限时会自动建库；否则先用 root 建一次：`CREATE DATABASE cataloghound_test; GRANT ALL ON cataloghound_test.* TO 'cataloghound'@'%';`
+
 ## 技术口径
 
 - 后端：Node.js + TypeScript（NestJS；API 优先，REST + OpenAPI，路径带 /v1）

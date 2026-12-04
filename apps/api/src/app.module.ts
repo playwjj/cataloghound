@@ -20,6 +20,11 @@ import { APP_INTERCEPTOR } from '@nestjs/core';
 import { IdempotencyInterceptor } from './common/idempotency.interceptor.js';
 import { InventoryModule } from './inventory/inventory.module.js';
 import { PricingModule } from './pricing/pricing.module.js';
+import { JobsModule } from './jobs/jobs.module.js';
+import { TransferModule } from './transfer/transfer.module.js';
+import { JobWorker } from './jobs/job-worker.js';
+import { ChannelsModule } from './channels/channels.module.js';
+import { MetafieldsModule } from './metafields/metafields.module.js';
 
 /** On start: run migrations, seed preset roles, create the first super admin. */
 @Injectable()
@@ -31,13 +36,18 @@ export class Bootstrap implements OnApplicationBootstrap {
     @Inject(APP_CONFIG) private readonly cfg: AppConfig,
     private readonly roles: RolesService,
     private readonly users: UsersService,
+    private readonly worker: JobWorker,
   ) {}
 
   async onApplicationBootstrap() {
     const applied = await migrateToLatest(this.db);
     if (applied.length) this.logger.log(`Applied migrations: ${applied.join(', ')}`);
     await this.roles.ensurePresets();
+    await this.ensureAdmin();
+    if (this.cfg.workerEnabled) this.worker.start();
+  }
 
+  private async ensureAdmin() {
     const anyUser = await this.db.selectFrom('users').select('id').limit(1).executeTakeFirst();
     if (anyUser) return;
     if (!this.cfg.bootstrapAdmin) {
@@ -146,6 +156,10 @@ export class SystemController {
     CatalogModule,
     InventoryModule,
     PricingModule,
+    JobsModule,
+    TransferModule,
+    ChannelsModule,
+    MetafieldsModule,
   ],
   controllers: [SystemController],
   providers: [Bootstrap, { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor }],

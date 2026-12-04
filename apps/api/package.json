@@ -8,6 +8,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "tsc -p tsconfig.build.json && node --enable-source-maps dist/main.js",
     "start": "node --enable-source-maps dist/main.js",
+    "start:worker": "node --enable-source-maps dist/worker.js",
     "migrate": "tsc -p tsconfig.build.json && node dist/db/migrate-cli.js",
     "test": "tsc -p tsconfig.json && node --enable-source-maps --test --test-concurrency=1 'dist-test/test/**/*.test.js'"
   },

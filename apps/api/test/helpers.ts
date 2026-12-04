@@ -16,6 +16,7 @@ export function testEnv() {
   process.env.ADMIN_USERNAME = 'admin';
   process.env.ADMIN_PASSWORD = 'Admin12345';
   process.env.MEDIA_DIR ??= `${process.env.TMPDIR ?? '/tmp'}/cataloghound-test-media`;
+  process.env.FILES_DIR ??= `${process.env.TMPDIR ?? '/tmp'}/cataloghound-test-files`;
   process.env.WEB_DIR = '/nonexistent';
 }
 
@@ -84,6 +85,24 @@ export class Client {
   async login(username: string, password: string) {
     return this.post('/v1/auth/login', { username, password });
   }
+}
+
+/** Poll a job until it reaches a final state. */
+export async function waitJob(c: Client, id: string, timeoutMs = 20_000) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    const j = await c.get(`/v1/jobs/${id}`);
+    if (['succeeded', 'failed', 'cancelled'].includes(j.body.status)) return j.body;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`Job ${id} did not finish`);
+}
+
+export function csvForm(fields: Record<string, string>, csv: string, filename = 'data.csv') {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) form.append(k, v);
+  form.append('file', new Blob([csv], { type: 'text/csv' }), filename);
+  return form;
 }
 
 export async function startApp(): Promise<{ app: INestApplication; base: string }> {

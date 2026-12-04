@@ -26,12 +26,21 @@ v1 范围较大，按依赖顺序拆成 5 个里程碑，每个都可独立运�
 
 **设计取舍**：价格和库存属于交易层，实时生效，不走产品的草稿/发布流程，也不进发布快照；每次变更都记审计。
 
-## M3 同步引擎 + 导入导出
+## M3 同步引擎 + 导入导出 ✅ 已完成
 
-- 任务队列（Job：进度、日志、失败原因、重试），管理台实时可见
-- 适配器接口 + 能力声明；渠道连接与凭证 AES-256-GCM 加密（使用 `SECRET_KEY`）
-- ChannelMapping（外部 ID 映射）、ChannelExtension、Metafield
-- CSV 导入导出（产品 / 变体 / 库存）
+- 任务队列：任务存在数据库里（`jobs` / `job_logs`），worker 用 `SELECT … FOR UPDATE SKIP LOCKED` 领取，可多进程并行；心跳 + 5 分钟超时自动回收；失败按指数退避重试（10s、40s、160s…，上限 1 小时），输入错误类失败不重试；运行中的任务可取消（在下一个进度点停止），失败 / 已取消的可手动重试
+- 默认 worker 跑在 API 进程里（`WORKER_ENABLED`、`WORKER_CONCURRENCY`）；也可以设 `WORKER_ENABLED=false` 后单独运行 `node dist/worker.js`
+- CSV 导入导出（UTF-8 带 BOM，防公式注入）：
+  - 产品：每个变体一行，按 `product_code` 归组，每个产品一个事务（要么整组成功，要么不生效）；`option:<名称>`、`attr:<编码>` 列；空单元格不改原值；只改草稿；模式 upsert / create_only / update_only；试运行（执行后回滚，只出报告）
+  - 库存：`sku, location_code, quantity, action`，默认动作为盘点；每行带幂等键，任务重跑不会重复入账
+  - 价格：`sku, currency, amount, compare_at_amount`；先整体校验，坏行逐行报告，好行照常写入
+  - 导出文件可原样再导入（无变化）；报告给出 CSV 行号；上限 20 MB / 5 万行
+- 渠道：适配器接口 + 能力声明 + 连接向导字段与接入指引；内置 Shopify（Admin GraphQL `2026-10`）与 WooCommerce（REST v3）的连接测试
+- 渠道连接：凭证 AES-256-GCM 加密（密钥由 `SECRET_KEY` 派生），API 只返回掩码；更新时未填写的密钥保持不变；可限定可操作的用户；归档会清除凭证；全部操作记审计（审计中不含密钥）
+- ChannelMapping（每个连接内，内部 ID 与外部 ID 一一对应）、ChannelExtension（平台专属数据）——供 M4 适配器使用
+- Metafield：产品 / 变体 / 类目上的命名空间扩展字段，8 种类型，实时生效，记审计
+- 权限：新增 `channels.manage`；查看连接需要 `channels.manage` 或 `sync.operate`
+- 管理台：导入 / 导出、任务（实时进度、日志、下载、取消、重试）、渠道（连接向导、测试、启停、归档）、产品页「元字段」标签
 
 ## M4 Shopify + WooCommerce
 
@@ -45,9 +54,10 @@ v1 范围较大，按依赖顺序拆成 5 个里程碑，每个都可独立运�
 - 出站 Webhook（签名、重试）：产品发布、库存变动、订单到达
 - 仪表盘基础版
 
-## 已知待办（M1 遗留）
+## 已知待办
 
 - 描述字段目前是 HTML 文本框，富文本编辑器待接入
 - 媒体文件经鉴权访问；渠道推送需要的公开/签名 URL 在 M4 处理
 - 登录限流为单进程内存实现；多实例部署时需换共享存储
 - 幂等键对 multipart 上传只比对表单字段，不比对文件内容
+- 连接测试会访问管理员填写的店铺地址（仅 `channels.manage` 可触发）；如需限制出站访问，请在网络层配置

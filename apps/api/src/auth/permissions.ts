@@ -9,6 +9,7 @@ export const PERMISSIONS = {
   'inventory.locations': 'Manage locations (warehouses)',
   'pricing.write': 'Edit prices',
   'sync.operate': 'Trigger sync jobs and resolve conflicts',
+  'channels.manage': 'Manage channel connections and credentials',
   'users.manage': 'Manage administrators',
   'roles.manage': 'Manage roles and permissions',
   'tokens.manage': 'Manage API tokens',

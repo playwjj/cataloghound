@@ -26,6 +26,11 @@ const en: Record<string, string> = {
   'reason.channel_correction': 'Channel correction',
   'reason.other': 'Other',
   on_hand: 'on hand',
+  'status.queued': 'Queued',
+  'status.running': 'Running',
+  'status.succeeded': 'Succeeded',
+  'status.failed': 'Failed',
+  'status.cancelled': 'Cancelled',
 };
 
 export default en;

@@ -33,7 +33,8 @@ compose 起两个服务：api + MariaDB（官方镜像），api 等数据库健�
 
 - 配置全部走环境变量，清单以仓库根目录 `.env.example` 为准；所有密码类变量在首次启动前必须改掉。
 - `SECRET_KEY` 用于加密渠道凭证，一旦投入使用不得更换——更换后已存的渠道凭证将无法解密。
-- 需要备份的数据三处：数据库（compose 卷 `db-data` 或外部实例）、媒体卷（`media`，应用内路径 `/data/media`）、`.env` 文件本身。
+- 需要备份的数据：数据库（compose 卷 `db-data` 或外部实例）、媒体卷（`media`，应用内路径 `/data/media`）、导入导出文件卷（`files`，`/data/files`，可选）、`.env` 文件本身。`SECRET_KEY` 丢失或更换后，已保存的渠道凭证无法解密，需要重新填写。
+- 后台任务（导入、导出、同步）默认在 API 进程内执行；如需拆分，给 API 设 `WORKER_ENABLED=false`，再用同一镜像运行 `node dist/worker.js`（可多个实例）。
 
 ## GitHub Actions（约定）
 
@@ -57,4 +58,4 @@ compose 起两个服务：api + MariaDB（官方镜像），api 等数据库健�
 - 里程碑（M1–M5，见 [实施路线](roadmap.md)）是开发拆分，不等于版本号；`v1.0.0` 对应 v1 范围（M1–M5）全部完成。
 - 预发布用后缀，如 `v1.0.0-beta.1`；预发布不更新 `latest`。
 - Docker 镜像 tag 与 git tag 对应：`v1.2.3` → 镜像 `1.2.3` 与浮动 tag `1.2`；`latest` 只指向最新稳定版；预发布镜像只打完整版本 tag，不打浮动 tag 与 `latest`。
-- 升级：先备份（数据库 + 媒体卷 + `.env`），再拉新镜像重启；数据库迁移经仓库脚本 `pnpm migrate` 执行，跨大版本（MAJOR）升级前先看该版本的 Release 说明。
+- 升级：先备份（数据库 + 媒体卷 + `.env`），再拉新镜像重启。API 启动时自动执行尚未执行的数据库迁移，无需手动操作；源码部署也可用 `pnpm migrate` 单独执行迁移。跨大版本（MAJOR）升级前先看该版本的 Release 说明。

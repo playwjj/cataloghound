@@ -33,7 +33,7 @@ function view(p: PricesTable): PriceView {
 }
 
 /** Validate one price; returns the normalised value or an error message. */
-function normalise(p: PriceInput): { currency: string; amount: string; compareAt: string | null } | string {
+export function normalisePrice(p: PriceInput): { currency: string; amount: string; compareAt: string | null } | string {
   const currency = String(p.currency ?? '').toUpperCase();
   if (!CURRENCY.test(currency)) return 'currency must be a 3-letter ISO code';
   const amount = parseMoney(p.amount);
@@ -89,7 +89,7 @@ export class PricesService {
     const v = await this.variant(variantId);
     const errors: Record<string, string> = {};
     const rows = prices.map((p, i) => {
-      const n = normalise(p);
+      const n = normalisePrice(p);
       if (typeof n === 'string') errors[String(i)] = n;
       return n;
     });
@@ -151,7 +151,7 @@ export class PricesService {
         errors.push({ index, sku: item.sku, message: 'Unknown SKU' });
         return null;
       }
-      const n = normalise(item);
+      const n = normalisePrice(item);
       if (typeof n === 'string') {
         errors.push({ index, sku: item.sku, message: n });
         return null;

@@ -5,6 +5,7 @@ declare module 'vue-router' {
   interface RouteMeta {
     public?: boolean;
     permission?: string;
+    anyPermission?: string[];
   }
 }
 
@@ -49,6 +50,13 @@ export const router = createRouter({
           component: () => import('./views/Locations.vue'),
           meta: { permission: 'inventory.read' },
         },
+        { path: 'import-export', component: () => import('./views/ImportExport.vue') },
+        { path: 'jobs', component: () => import('./views/Jobs.vue') },
+        {
+          path: 'channels',
+          component: () => import('./views/Channels.vue'),
+          meta: { anyPermission: ['channels.manage', 'sync.operate'] },
+        },
         { path: 'users', component: () => import('./views/Users.vue'), meta: { permission: 'users.manage' } },
         { path: 'roles', component: () => import('./views/Roles.vue'), meta: { permission: 'users.manage' } },
         {
@@ -69,5 +77,6 @@ router.beforeEach(async (to) => {
   if (to.meta.public) return true;
   if (!session.me) return { path: '/login', query: { next: to.fullPath } };
   if (to.meta.permission && !can(to.meta.permission)) return '/';
+  if (to.meta.anyPermission && !to.meta.anyPermission.some(can)) return '/';
   return true;
 });

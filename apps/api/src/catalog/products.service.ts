@@ -142,6 +142,11 @@ export class ProductsService {
     private readonly prices: PricesService,
   ) {}
 
+  /** Run in the caller's transaction when given, otherwise in a new one. */
+  private async inTrx<T>(executor: Executor | undefined, fn: (trx: Executor) => Promise<T>): Promise<T> {
+    return executor ? fn(executor) : this.db.transaction().execute(fn);
+  }
+
   // ---------------------------------------------------------------- queries
 
   async list(q: ProductQuery): Promise<Page<ReturnType<typeof summaryView> & { skuCount: number }>> {
@@ -454,10 +459,10 @@ export class ProductsService {
     if (c.archived_at) throw invalid('Category is archived');
   }
 
-  async create(actor: Actor, dto: ProductInput) {
+  async create(actor: Actor, dto: ProductInput, executor?: Executor) {
     const id = newId();
     const options = normaliseOptions(dto.options ?? []);
-    await this.db.transaction().execute(async (trx) => {
+    await this.inTrx(executor, async (trx) => {
       await this.checkCategory(dto.categoryId, trx);
       const now = new Date();
       await trx
@@ -495,7 +500,7 @@ export class ProductsService {
         trx,
       );
     });
-    return this.get(id);
+    return this.get(id, executor);
   }
 
   /**
@@ -582,9 +587,8 @@ export class ProductsService {
         trx,
       );
     };
-    if (executor) await run(executor);
-    else await this.db.transaction().execute(run);
-    return this.get(id);
+    await this.inTrx(executor, run);
+    return this.get(id, executor);
   }
 
   /** Batch edit: same rules as single edits, no lock check, one transaction per product. */
@@ -771,9 +775,9 @@ export class ProductsService {
 
   // --------------------------------------------------------------- variants
 
-  async addVariant(actor: Actor, productId: string, dto: VariantInput) {
+  async addVariant(actor: Actor, productId: string, dto: VariantInput, executor?: Executor) {
     const id = newId();
-    await this.db.transaction().execute(async (trx) => {
+    await this.inTrx(executor, async (trx) => {
       const p = await this.row(productId, trx);
       if (p.status === 'archived') throw invalid('Archived products cannot be edited');
       const options = parseJson<ProductOption[]>(p.options, []);
@@ -808,7 +812,7 @@ export class ProductsService {
         trx,
       );
     });
-    return this.getVariant(id);
+    return this.getVariant(id, executor);
   }
 
   private async assertUniqueCombination(
@@ -831,8 +835,8 @@ export class ProductsService {
     if (clash) throw conflict(`Variant ${clash.sku} already has these option values`);
   }
 
-  async getVariant(id: string) {
-    const v = await this.db.selectFrom('variants').selectAll().where('id', '=', id).executeTakeFirst();
+  async getVariant(id: string, executor: Executor = this.db) {
+    const v = await executor.selectFrom('variants').selectAll().where('id', '=', id).executeTakeFirst();
     if (!v) throw notFound('Variant');
     return variantView(v);
   }
@@ -844,8 +848,8 @@ export class ProductsService {
   }
 
   /** SKU is immutable: it is the anchor for inventory, orders and channel mappings. */
-  async updateVariant(actor: Actor, id: string, dto: Omit<Partial<VariantInput>, 'sku'>) {
-    await this.db.transaction().execute(async (trx) => {
+  async updateVariant(actor: Actor, id: string, dto: Omit<Partial<VariantInput>, 'sku'>, executor?: Executor) {
+    await this.inTrx(executor, async (trx) => {
       const v = await trx.selectFrom('variants').selectAll().where('id', '=', id).executeTakeFirst();
       if (!v) throw notFound('Variant');
       const p = await this.row(v.product_id, trx);
@@ -887,7 +891,7 @@ export class ProductsService {
         trx,
       );
     });
-    return this.getVariant(id);
+    return this.getVariant(id, executor);
   }
 
   /** Variants are never deleted: archiving keeps the SKU reserved forever. */

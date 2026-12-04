@@ -259,6 +259,94 @@ export interface IdempotencyKeysTable {
   created_at: Date;
 }
 
+export interface JobsTable {
+  id: string;
+  type: string;
+  status: string;
+  priority: number;
+  payload: string;
+  result: string | null;
+  error: string | null;
+  progress_done: number;
+  progress_total: number | null;
+  attempts: number;
+  max_attempts: number;
+  run_after: Date;
+  cancel_requested: number;
+  locked_by: string | null;
+  heartbeat_at: Date | null;
+  connection_id: string | null;
+  file_key: string | null;
+  created_by_type: string;
+  created_by_id: string | null;
+  created_by_name: string | null;
+  created_at: Date;
+  started_at: Date | null;
+  finished_at: Date | null;
+}
+
+export interface JobLogsTable {
+  id: Generated<number>;
+  job_id: string;
+  level: string;
+  message: string;
+  created_at: Date;
+}
+
+export interface ChannelConnectionsTable {
+  id: string;
+  platform: string;
+  name: string;
+  status: string;
+  settings: string;
+  credentials_enc: string | null;
+  credentials_hint: string | null;
+  last_tested_at: Date | null;
+  last_test_ok: number | null;
+  last_test_message: string | null;
+  archived_at: Date | null;
+  created_by: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface ChannelConnectionUsersTable {
+  connection_id: string;
+  user_id: string;
+}
+
+export interface ChannelMappingsTable {
+  id: string;
+  connection_id: string;
+  object_type: string;
+  internal_id: string;
+  external_id: string;
+  external_version: string | null;
+  last_synced_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface ChannelExtensionsTable {
+  connection_id: string;
+  object_type: string;
+  internal_id: string;
+  data: string;
+  updated_at: Date;
+}
+
+export interface MetafieldsTable {
+  id: string;
+  owner_type: string;
+  owner_id: string;
+  namespace: string;
+  key: string;
+  type: string;
+  value: string;
+  created_at: Date;
+  updated_at: Date;
+}
+
 export interface DB {
   users: UsersTable;
   roles: RolesTable;
@@ -283,4 +371,11 @@ export interface DB {
   inventory_ledger: InventoryLedgerTable;
   prices: PricesTable;
   idempotency_keys: IdempotencyKeysTable;
+  jobs: JobsTable;
+  job_logs: JobLogsTable;
+  channel_connections: ChannelConnectionsTable;
+  channel_connection_users: ChannelConnectionUsersTable;
+  channel_mappings: ChannelMappingsTable;
+  channel_extensions: ChannelExtensionsTable;
+  metafields: MetafieldsTable;
 }

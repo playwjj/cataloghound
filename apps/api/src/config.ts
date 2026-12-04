@@ -17,6 +17,11 @@ export interface AppConfig {
   cookieSecure: boolean;
   /** Directory where uploaded media files are stored. */
   mediaDir: string;
+  /** Directory for import uploads and export files. */
+  filesDir: string;
+  /** Run the background job worker in this process. */
+  workerEnabled: boolean;
+  workerConcurrency: number;
   /** Directory of the built admin console (served as static files). */
   webDir: string;
   /** Initial super admin, created on first start when no user exists. */
@@ -50,6 +55,9 @@ export function loadConfig(): AppConfig {
     sessionTtlHours: Number(env('SESSION_TTL_HOURS', '12')),
     cookieSecure: env('COOKIE_SECURE', 'false') === 'true',
     mediaDir: env('MEDIA_DIR', './data/media'),
+    filesDir: env('FILES_DIR', './data/files'),
+    workerEnabled: env('WORKER_ENABLED', 'true') !== 'false',
+    workerConcurrency: Math.max(1, Number(env('WORKER_CONCURRENCY', '2'))),
     webDir: env('WEB_DIR', '../web/dist'),
     bootstrapAdmin:
       adminUser && adminPass ? { username: adminUser, password: adminPass } : null,

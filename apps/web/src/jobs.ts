@@ -1,0 +1,22 @@
+import { t } from './i18n';
+
+export const JOB_STATUSES = ['queued', 'running', 'succeeded', 'failed', 'cancelled'];
+
+const TYPE_LABELS: Record<string, string> = {
+  'import.products': 'Import products',
+  'import.inventory': 'Import inventory',
+  'import.prices': 'Import prices',
+  'export.products': 'Export products',
+  'export.inventory': 'Export inventory',
+  'export.prices': 'Export prices',
+};
+
+export function jobTypeLabel(type: string): string {
+  return TYPE_LABELS[type] ? t(TYPE_LABELS[type]) : type;
+}
+
+export function statusTag(status: string): 'info' | 'primary' | 'success' | 'danger' | 'warning' {
+  return ({ queued: 'info', running: 'primary', succeeded: 'success', failed: 'danger', cancelled: 'warning' } as const)[
+    status as 'queued'
+  ] ?? 'info';
+}

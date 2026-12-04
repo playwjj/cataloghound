@@ -7,6 +7,7 @@ import { buildTree, loadCategories, type CategoryNode } from '../categories';
 import { display, fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
+import Metafields from '../components/Metafields.vue';
 
 interface Attr {
   id: string;
@@ -502,6 +503,10 @@ onMounted(async () => {
               </div>
             </div>
           </div>
+        </el-tab-pane>
+
+        <el-tab-pane :label="t('Metafields')" name="metafields" lazy>
+          <Metafields owner-type="product" :owner-id="p.id" :editable="editable" />
         </el-tab-pane>
 
         <el-tab-pane :label="t('Versions')" name="versions">

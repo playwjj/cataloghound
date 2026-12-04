@@ -34,6 +34,7 @@ export class JobWorker implements OnApplicationShutdown {
   private wake: (() => void) | null = null;
   private loop: Promise<void> | null = null;
   private lastRecovery = 0;
+  private lastPurge = 0;
 
   constructor(
     @Inject(DATABASE) private readonly db: Database,
@@ -66,6 +67,7 @@ export class JobWorker implements OnApplicationShutdown {
     while (this.running) {
       try {
         await this.recoverStale();
+        await this.purgeFiles();
         while (this.running && this.active.size < this.cfg.workerConcurrency) {
           const job = await this.claim();
           if (!job) break;
@@ -116,6 +118,19 @@ export class JobWorker implements OnApplicationShutdown {
         .execute();
       return trx.selectFrom('jobs').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
     });
+  }
+
+  /** Hourly: remove files of long-finished jobs (JOB_FILE_RETENTION_DAYS). */
+  private async purgeFiles() {
+    const now = Date.now();
+    if (now - this.lastPurge < 3600_000) return;
+    this.lastPurge = now;
+    try {
+      const n = await this.jobs.purgeOldFiles(now);
+      if (n) this.logger.log(`Removed the files of ${n} finished job(s) older than ${this.cfg.jobFileRetentionDays} days`);
+    } catch (e) {
+      this.logger.warn(`Could not remove old job files: ${e instanceof Error ? e.message : e}`);
+    }
   }
 
   /** Re-queue jobs whose worker stopped sending heartbeats (crash, kill -9). */

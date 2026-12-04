@@ -19,6 +19,8 @@ export interface AppConfig {
   mediaDir: string;
   /** Directory for import uploads and export files. */
   filesDir: string;
+  /** Days to keep import uploads and export files of finished jobs; 0 keeps them forever. */
+  jobFileRetentionDays: number;
   /** Run the background job worker in this process. */
   workerEnabled: boolean;
   workerConcurrency: number;
@@ -97,6 +99,7 @@ export function loadConfig(): AppConfig {
     cookieSecure: env('COOKIE_SECURE', 'false') === 'true',
     mediaDir: env('MEDIA_DIR', './data/media'),
     filesDir: env('FILES_DIR', './data/files'),
+    jobFileRetentionDays: Math.max(0, Number(env('JOB_FILE_RETENTION_DAYS', '30')) || 0),
     workerEnabled: env('WORKER_ENABLED', 'true') !== 'false',
     workerConcurrency: Math.max(1, Number(env('WORKER_CONCURRENCY', '2'))),
     webDir: env('WEB_DIR', '../web/dist'),

@@ -1,5 +1,5 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { can, type Actor } from '../auth/actor.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -65,6 +65,32 @@ export class JobsService {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, content);
     return key;
+  }
+
+  /**
+   * Deletes the files (import uploads, exports) of jobs that finished more than
+   * JOB_FILE_RETENTION_DAYS ago; the job records stay. Returns how many.
+   */
+  async purgeOldFiles(now = Date.now()): Promise<number> {
+    const days = this.cfg.jobFileRetentionDays;
+    if (!days) return 0;
+    const rows = await this.db
+      .selectFrom('jobs')
+      .select(['id', 'file_key'])
+      .where('status', 'in', ['succeeded', 'failed', 'cancelled'])
+      .where('finished_at', '<', new Date(now - days * 86400_000))
+      .where('file_key', 'is not', null)
+      .limit(500)
+      .execute();
+    for (const r of rows) {
+      try {
+        await unlink(this.filePath(r.file_key!));
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+      }
+      await this.db.updateTable('jobs').set({ file_key: null }).where('id', '=', r.id).execute();
+    }
+    return rows.length;
   }
 
   async enqueue(

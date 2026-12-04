@@ -3,6 +3,11 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 1.2.1
+
+- Import uploads and export files are deleted `JOB_FILE_RETENTION_DAYS` (default 30) days after their job finishes, so the files volume no longer grows forever; job records are kept. `0` keeps them.
+- Docs: the password rule (example value, username, common words) is described where the first admin is explained.
+
 ## 1.2.0
 
 - Signed-in devices: the user menu lists where your account is signed in (browser, system, IP, last active) and signs out one or all other sessions. API: `GET /v1/auth/sessions`, `DELETE /v1/auth/sessions[/:id]`; audited as `user.sessions_revoked`.

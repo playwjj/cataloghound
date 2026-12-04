@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import type { INestApplication } from '@nestjs/common';
 import { runCli } from '../src/cli.js';
-import { Client, csvForm, resetDatabase, startApp, testEnv } from './helpers.js';
+import { existsSync } from 'node:fs';
+import { DATABASE } from '../src/db/database.js';
+import { JobsService } from '../src/jobs/jobs.service.js';
+import { Client, csvForm, resetDatabase, startApp, testEnv, waitJob } from './helpers.js';
 
 testEnv();
 
@@ -132,5 +135,30 @@ describe('signed-in sessions', () => {
     assert.equal((await tablet.get('/v1/auth/me')).status, 401);
     assert.equal((await laptop.get('/v1/auth/me')).status, 200);
     assert.equal((await laptop.get('/v1/auth/sessions')).body.length, 1);
+  });
+});
+
+describe('job file retention', () => {
+  it('removes the files of long-finished jobs and keeps the jobs', async () => {
+    const exp = await root.post('/v1/exports', { entity: 'products' });
+    assert.equal(exp.status, 201, JSON.stringify(exp.body));
+    const job = await waitJob(root, exp.body.id);
+    assert.equal(job.status, 'succeeded');
+    assert.equal((await root.get(`/v1/jobs/${job.id}/file`)).status, 200);
+
+    const jobs = app.get(JobsService);
+    const db = app.get(DATABASE);
+    const { file_key } = await db.selectFrom('jobs').select('file_key').where('id', '=', job.id).executeTakeFirstOrThrow();
+    const path = jobs.filePath(file_key!);
+    assert.ok(existsSync(path));
+
+    assert.equal(await jobs.purgeOldFiles(), 0, 'recent files are kept');
+    await db.updateTable('jobs').set({ finished_at: new Date(Date.now() - 31 * 86400_000) }).where('id', '=', job.id).execute();
+    assert.ok((await jobs.purgeOldFiles()) >= 1);
+    assert.equal(existsSync(path), false);
+    const after = await root.get(`/v1/jobs/${job.id}`);
+    assert.equal(after.status, 200);
+    assert.equal(after.body.hasFile, false);
+    assert.equal((await root.get(`/v1/jobs/${job.id}/file`)).status, 404);
   });
 });

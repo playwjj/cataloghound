@@ -12,8 +12,6 @@
  */
 import { randomInt } from 'node:crypto';
 
-process.env.WORKER_ENABLED = 'false';
-
 const USAGE = `Usage:
   node dist/cli.js users                                  list users and whether they are active
   node dist/cli.js reset-password <username> [--activate] set a temporary password (and re-enable the user)
@@ -48,7 +46,16 @@ async function main(argv: string[]): Promise<number> {
   const { TwoFactorService } = await import('./auth/two-factor.service.js');
   const { AuthService } = await import('./auth/auth.service.js');
 
-  const ctx = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
+  // No background jobs in a maintenance command (only while it runs: tests import this module).
+  const workerSetting = process.env.WORKER_ENABLED;
+  process.env.WORKER_ENABLED = 'false';
+  let ctx;
+  try {
+    ctx = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
+  } finally {
+    if (workerSetting === undefined) delete process.env.WORKER_ENABLED;
+    else process.env.WORKER_ENABLED = workerSetting;
+  }
   try {
     const db = ctx.get(DATABASE);
     if (command === 'users') {

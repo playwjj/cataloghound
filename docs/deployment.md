@@ -159,10 +159,11 @@ docker compose logs api | grep -i migration   # 可看到本次执行了哪些�
 
 - 配置全部走环境变量，清单以仓库根目录 `.env.example` 为准；所有密码类变量在首次启动前必须改掉。
 - `SECRET_KEY` 用于加密渠道凭证，一旦投入使用不得更换——更换后已存的渠道凭证将无法解密。**不要沿用 `.env.example` 里的示例值**（它是公开的）：仍是示例值或明显不随机时，启动日志会给出 WARN，仪表盘也会对有 `settings.manage` 权限的管理员显示提醒。为不让已经在用的实例启动失败，这里只警告不拒绝；请在连接店铺前换掉。
-- 首个管理员由 `ADMIN_USERNAME`（默认 `admin`）/ `ADMIN_PASSWORD` 创建，仅在库中还没有任何用户时生效；之后再改这两个变量、或沿用旧的数据库卷重新启动，都不会改动任何密码（启动日志会说明已忽略）。密码不满足强度规则（≥10 位、含字母和数字）时照常启动、日志给出 WARN，并要求首次登录后改密。管理员新建或重置密码的账号同样要先改密。**改密前该账号的会话只能调用 `GET /v1/auth/me`、`PUT /v1/auth/password`、`POST /v1/auth/logout`**，其他接口返回 403 `password_change_required`（管理台与脚本一视同仁）；API 令牌是独立凭证，不受影响。
+- 首个管理员由 `ADMIN_USERNAME`（默认 `admin`）/ `ADMIN_PASSWORD` 创建，仅在库中还没有任何用户时生效；之后再改这两个变量、或沿用旧的数据库卷重新启动，都不会改动任何密码（启动日志会说明已忽略）。密码不满足强度规则（≥10 位、含字母和数字，且不是示例值 `ChangeMe12345`、不含用户名或 password 之类的常见词）时照常启动、日志给出 WARN，并要求首次登录后改密。管理员新建或重置密码的账号同样要先改密。**改密前该账号的会话只能调用 `GET /v1/auth/me`、`PUT /v1/auth/password`、`POST /v1/auth/logout`**，其他接口返回 403 `password_change_required`（管理台与脚本一视同仁）；API 令牌是独立凭证，不受影响。
 - 需要备份的数据：数据库（compose 卷 `db-data` 或外部实例）、媒体卷（`media`，应用内路径 `/data/media`）、导入导出文件卷（`files`，`/data/files`，可选）、`.env` 文件本身。`SECRET_KEY` 丢失或更换后，已保存的渠道凭证无法解密，需要重新填写。
 - `PUBLIC_URL`：本服务对外可访问的 HTTPS 地址（如 `https://pim.example.com`）。渠道同步用它生成带签名的图片 URL（店铺从这里下载图片）和 Webhook 回调地址；不设置也能同步，但不推图片、不收 Webhook（订单按间隔轮询）。
 - Shopify 凭证：2026 年起新建的 Shopify 应用在 Dev Dashboard 创建，连接时填 Client ID 与 Client secret（服务端自动换取 access token）；旧的自定义应用仍可直接填 Admin API access token。Webhook 签名使用 Client secret 校验。
+- 导入上传和导出生成的文件在任务结束 `JOB_FILE_RETENTION_DAYS` 天（默认 30）后自动删除，任务记录保留；设为 `0` 则永久保留。
 - 后台任务（导入、导出、同步）默认在 API 进程内执行；如需拆分，给 API 设 `WORKER_ENABLED=false`，再用同一镜像运行 `node dist/worker.js`（可多个实例）；出站 Webhook 也由 worker 发送（见 [出站 Webhook](webhooks.md)）。
 
 ## GitHub Actions（约定）

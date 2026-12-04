@@ -7,6 +7,8 @@ import { Client, resetDatabase, startApp, testEnv } from './helpers.js';
 testEnv();
 // Deliberately weak: shorter than 10 characters, no digits.
 process.env.ADMIN_PASSWORD = 'weakpass';
+// ADMIN_USERNAME is optional and defaults to admin.
+delete process.env.ADMIN_USERNAME;
 
 let app: INestApplication;
 let base: string;

@@ -54,7 +54,8 @@ export function secretKeyWarning(key: string): string | null {
 }
 
 export function loadConfig(): AppConfig {
-  const adminUser = process.env.ADMIN_USERNAME;
+  // ADMIN_USERNAME defaults to admin, as documented; only the password is required.
+  const adminUser = process.env.ADMIN_USERNAME || 'admin';
   const adminPass = process.env.ADMIN_PASSWORD;
   const secretKey = env('SECRET_KEY');
   if (secretKey.length < 32) {

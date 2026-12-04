@@ -10,7 +10,17 @@ CatalogHound is an open-source, self-hosted core product library (PIM / product 
 
 ## Quick start (published image)
 
-Save as `docker-compose.yml`, change every secret, then `docker compose up -d`:
+Two files and one command:
+
+```bash
+mkdir cataloghound && cd cataloghound
+curl -fsSLo docker-compose.yml https://github.com/playwjj/cataloghound/releases/latest/download/docker-compose.yml
+curl -fsSLo .env https://github.com/playwjj/cataloghound/releases/latest/download/env.example
+# edit .env: change every password, and set SECRET_KEY to the output of: openssl rand -base64 48
+docker compose up -d
+```
+
+A trimmed version of the downloaded `docker-compose.yml` (the full one also passes optional settings such as `PUBLIC_URL`); all secrets come from `.env` next to it:
 
 ```yaml
 services:
@@ -20,8 +30,8 @@ services:
     environment:
       MARIADB_DATABASE: cataloghound
       MARIADB_USER: cataloghound
-      MARIADB_PASSWORD: change-me
-      MARIADB_ROOT_PASSWORD: change-me-too
+      MARIADB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?set DB_ROOT_PASSWORD in .env}
     volumes:
       - db-data:/var/lib/mysql
     healthcheck:
@@ -31,7 +41,7 @@ services:
       retries: 20
 
   api:
-    image: passport888/cataloghound:latest
+    image: passport888/cataloghound:${CATALOGHOUND_VERSION:-1.0}
     restart: unless-stopped
     depends_on:
       db:
@@ -40,10 +50,11 @@ services:
       DB_HOST: db
       DB_PORT: 3306
       DB_USER: cataloghound
-      DB_PASSWORD: change-me
+      DB_PASSWORD: ${DB_PASSWORD}
       DB_NAME: cataloghound
-      SECRET_KEY: change-me-to-a-long-random-string-of-32-chars-or-more
-      ADMIN_PASSWORD: <MASKED_SECRET_002>
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
     ports:
       - "3000:3000"
     volumes:
@@ -56,11 +67,13 @@ volumes:
   files:
 ```
 
-Open http://localhost:3000 and sign in as `admin` with the `ADMIN_PASSWORD` you set.
+Open http://localhost:3000 and sign in as `admin` (or your `ADMIN_USERNAME`) with the `ADMIN_PASSWORD` from `.env`.
+
+> `ADMIN_USERNAME` / `ADMIN_PASSWORD` only create the first super admin, on an empty database. Changing them later, or starting again on an existing database volume, does not change any password (the log says so). A password weaker than 10 characters with letters and digits still works for the first sign-in, and must then be changed.
 
 > Change every secret before the first start. `SECRET_KEY` encrypts the channel credentials stored in the database — use a long random value (for example `openssl rand -base64 48`) and do not change it afterwards, or stored credentials can no longer be decrypted.
 
-Prefer a ready-made file? Every GitHub release attaches `docker-compose.yml` and `env.example` (copy it to `.env`); they run this image. To build from a source checkout instead: `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`. See the deployment guide linked below.
+Upgrade: `docker compose pull && docker compose up -d`; database migrations run on start (back up first). To build from a source checkout instead: `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`. See the deployment guide linked below.
 
 ## What you get
 

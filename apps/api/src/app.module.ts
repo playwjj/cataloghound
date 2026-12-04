@@ -77,9 +77,19 @@ export class Bootstrap implements OnApplicationBootstrap {
 
   private async ensureAdmin() {
     const anyUser = await this.db.selectFrom('users').select('id').limit(1).executeTakeFirst();
-    if (anyUser) return;
+    if (anyUser) {
+      // Changing these after the first start does nothing; say so, since a
+      // reused database volume otherwise looks like a wrong password.
+      if (this.cfg.bootstrapAdmin) {
+        this.logger.log(
+          'ADMIN_USERNAME / ADMIN_PASSWORD are ignored: users already exist. They only create the first super admin ' +
+            'on an empty database; sign in with the password set then (or as changed since).',
+        );
+      }
+      return;
+    }
     if (!this.cfg.bootstrapAdmin) {
-      this.logger.warn('No users exist. Set ADMIN_USERNAME and ADMIN_PASSWORD to create the first super admin.');
+      this.logger.warn('No users exist. Set ADMIN_PASSWORD (and optionally ADMIN_USERNAME, default admin) to create the first super admin.');
       return;
     }
     const { username, password } = this.cfg.bootstrapAdmin;

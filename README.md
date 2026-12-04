@@ -1,3 +1,5 @@
+English | [简体中文](README.zh-CN.md)
+
 # CatalogHound
 
 **One standard product library for the whole company — open-source and self-hosted.**

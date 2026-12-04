@@ -12,12 +12,19 @@ v1 范围较大，按依赖顺序拆成 5 个里程碑，每个都可独立运�
 - API：`/v1` 前缀、OpenAPI 文档 `/v1/docs`、统一分页/排序/错误格式
 - 测试：`apps/api/test` 端到端测试（真实 MariaDB）
 
-## M2 交易层基础
+## M2 交易层基础 ✅ 已完成
 
-- Location（仓库）、InventoryItem、InventoryLevel 状态模型（available / on_hand / committed / incoming / unavailable）
-- InventoryLedger 只追加流水；可用量只能经业务动作变化；多仓汇总
-- 价格（SKU 售价、划线价、币种）
-- 写操作幂等键（`Idempotency-Key`）
+- 仓库（Location）：编码、地址、分配优先级；仍有库存（任一状态非零）的仓库不能归档
+- 库存：InventoryItem 与 SKU 一一对应（建变体时自动创建，升级时为已有变体补建）；InventoryLevel 按 Shopify 状态模型记 available / on_hand / committed / incoming / unavailable，恒有 `on_hand = available + committed + unavailable`
+- 库存只能通过 11 个业务动作变化：receive（入库，可冲减在途）、incoming（在途）、adjust（更正）、count（盘点）、commit（订单占用）、release（释放）、ship（发货）、hold / unhold（冻结 / 解冻）、discard（报废）、transfer（调拨）。`POST /v1/inventory/movements` 一次可提交多行，全部成功或全部不生效
+- 并发安全：涉及的库存行按固定顺序加行锁（`SELECT … FOR UPDATE`），死锁自动重试；超卖只在显式 `allowOversell` 时允许；可售量只有盘点（以实物为准）才可能变负
+- 流水只追加（`inventory_movements` + `inventory_ledger`）；`GET /v1/inventory/verify` 用流水复算全部库存并核对不变量
+- 价格：SKU × 币种的售价与划线价，金额用十进制字符串（不经浮点）；单个变体整体替换、按 SKU 批量更新（全部成功或全部不生效）；`price_list` 列为价目表预留
+- 幂等键：所有已登录的写请求都支持 `Idempotency-Key`，按调用方（会话用户 / API 令牌）隔离，保留 24 小时；同键同内容重放原响应（`Idempotent-Replayed: true`），同键不同内容返回 422。库存变动另在流水表上加唯一约束，即使幂等记录丢失也不会重复入账
+- 权限：新增 `inventory.read` / `inventory.write` / `inventory.locations` / `pricing.write` 与预置角色「仓储」；升级时新权限会自动补给对应的预置角色，管理员对预置角色的手动删减不会被恢复
+- 管理台：库存（分仓明细、最近变动、按流水核对）、库存流水、仓库；产品变体页显示价格与可售量，可编辑价格
+
+**设计取舍**：价格和库存属于交易层，实时生效，不走产品的草稿/发布流程，也不进发布快照；每次变更都记审计。
 
 ## M3 同步引擎 + 导入导出
 
@@ -43,3 +50,4 @@ v1 范围较大，按依赖顺序拆成 5 个里程碑，每个都可独立运�
 - 描述字段目前是 HTML 文本框，富文本编辑器待接入
 - 媒体文件经鉴权访问；渠道推送需要的公开/签名 URL 在 M4 处理
 - 登录限流为单进程内存实现；多实例部署时需换共享存储
+- 幂等键对 multipart 上传只比对表单字段，不比对文件内容

@@ -34,6 +34,21 @@ export const router = createRouter({
           meta: { permission: 'catalog.read' },
         },
         { path: 'media', component: () => import('./views/Media.vue'), meta: { permission: 'catalog.read' } },
+        {
+          path: 'inventory',
+          component: () => import('./views/Inventory.vue'),
+          meta: { permission: 'inventory.read' },
+        },
+        {
+          path: 'inventory/movements',
+          component: () => import('./views/Movements.vue'),
+          meta: { permission: 'inventory.read' },
+        },
+        {
+          path: 'locations',
+          component: () => import('./views/Locations.vue'),
+          meta: { permission: 'inventory.read' },
+        },
         { path: 'users', component: () => import('./views/Users.vue'), meta: { permission: 'users.manage' } },
         { path: 'roles', component: () => import('./views/Roles.vue'), meta: { permission: 'users.manage' } },
         {

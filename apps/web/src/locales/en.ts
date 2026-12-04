@@ -1,0 +1,31 @@
+/** English labels for symbolic keys (other English text is its own key). */
+const en: Record<string, string> = {
+  'action.receive': 'Receive',
+  'action.incoming': 'Incoming',
+  'action.adjust': 'Adjust',
+  'action.count': 'Stock count',
+  'action.commit': 'Commit',
+  'action.release': 'Release',
+  'action.ship': 'Ship',
+  'action.hold': 'Hold',
+  'action.unhold': 'Release hold',
+  'action.discard': 'Discard',
+  'action.transfer': 'Transfer',
+  'reason.received': 'Received',
+  'reason.purchase_order': 'Purchase order',
+  'reason.returned': 'Returned',
+  'reason.correction': 'Correction',
+  'reason.cycle_count': 'Cycle count',
+  'reason.damaged': 'Damaged',
+  'reason.shrinkage': 'Shrinkage',
+  'reason.order': 'Order',
+  'reason.order_cancelled': 'Order cancelled',
+  'reason.fulfillment': 'Fulfillment',
+  'reason.quality_hold': 'Quality hold',
+  'reason.transfer': 'Transfer',
+  'reason.channel_correction': 'Channel correction',
+  'reason.other': 'Other',
+  on_hand: 'on hand',
+};
+
+export default en;

@@ -5,6 +5,21 @@ import { AuditService, diff } from '../audit/audit.service.js';
 import { DATABASE, type Database } from '../db/database.js';
 import type { RolesTable } from '../db/schema.js';
 import { conflict, invalid, notFound } from '../common/errors.js';
+
+const KNOWN_PERMISSIONS_KEY = '_known_permissions';
+/** Permissions shipped in M1, before upgrade tracking existed. */
+const M1_PERMISSIONS = [
+  'catalog.read',
+  'catalog.write',
+  'catalog.publish',
+  'catalog.structure',
+  'sync.operate',
+  'users.manage',
+  'roles.manage',
+  'tokens.manage',
+  'audit.read',
+  'settings.manage',
+];
 import { newId } from '../common/ids.js';
 import { parseJson } from '../common/json.js';
 import { toBool } from '../common/pagination.js';
@@ -39,26 +54,61 @@ export class RolesService {
     return ALL_PERMISSIONS.map((code) => ({ code, description: PERMISSIONS[code] }));
   }
 
-  /** Insert preset roles that do not exist yet. Existing ones are left as edited. */
+  /**
+   * Insert missing preset roles, and grant permissions introduced by an
+   * upgrade to the preset roles that include them. Permissions that existed
+   * before are never re-added, so an admin's edits to preset roles survive.
+   */
   async ensurePresets(): Promise<void> {
     const now = new Date();
+    const knownRow = await this.db
+      .selectFrom('settings')
+      .select('value')
+      .where('key', '=', KNOWN_PERMISSIONS_KEY)
+      .executeTakeFirst();
+    // First boot of an install that predates tracking: treat M1 permissions as known.
+    const known = new Set(parseJson<string[]>(knownRow?.value, knownRow ? [] : M1_PERMISSIONS));
+    const introduced = ALL_PERMISSIONS.filter((p) => !known.has(p));
+
     for (const preset of PRESET_ROLES) {
-      const exists = await this.db.selectFrom('roles').select('id').where('code', '=', preset.code).executeTakeFirst();
-      if (exists) continue;
-      await this.db
-        .insertInto('roles')
-        .values({
-          id: newId(),
-          code: preset.code,
-          name: preset.name,
-          description: preset.description,
-          is_system: 1,
-          permissions: JSON.stringify(preset.permissions),
-          created_at: now,
-          updated_at: now,
-        })
-        .execute();
+      const row = await this.db
+        .selectFrom('roles')
+        .select(['id', 'permissions'])
+        .where('code', '=', preset.code)
+        .executeTakeFirst();
+      if (!row) {
+        await this.db
+          .insertInto('roles')
+          .values({
+            id: newId(),
+            code: preset.code,
+            name: preset.name,
+            description: preset.description,
+            is_system: 1,
+            permissions: JSON.stringify(preset.permissions),
+            created_at: now,
+            updated_at: now,
+          })
+          .execute();
+        continue;
+      }
+      const current = parseJson<string[]>(row.permissions, []);
+      if (current.includes(WILDCARD)) continue;
+      const grant = preset.permissions.filter((p) => introduced.includes(p as never) && !current.includes(p));
+      if (grant.length) {
+        await this.db
+          .updateTable('roles')
+          .set({ permissions: JSON.stringify([...current, ...grant].sort()), updated_at: now })
+          .where('id', '=', row.id)
+          .execute();
+      }
     }
+    const value = JSON.stringify(ALL_PERMISSIONS);
+    await this.db
+      .insertInto('settings')
+      .values({ key: KNOWN_PERMISSIONS_KEY, value, updated_at: now })
+      .onDuplicateKeyUpdate({ value, updated_at: now })
+      .execute();
   }
 
   async list() {

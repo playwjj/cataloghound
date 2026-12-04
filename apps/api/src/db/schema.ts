@@ -180,6 +180,85 @@ export interface ProductMediaTable {
   is_primary: number;
 }
 
+export interface LocationsTable {
+  id: string;
+  code: string;
+  name: string;
+  address: string | null;
+  priority: number;
+  archived_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface InventoryItemsTable {
+  id: string;
+  variant_id: string;
+  tracked: number;
+  unit_cost: string | number | null;
+  cost_currency: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface InventoryLevelsTable {
+  inventory_item_id: string;
+  location_id: string;
+  available: number;
+  on_hand: number;
+  committed: number;
+  incoming: number;
+  unavailable: number;
+  updated_at: Date;
+}
+
+export interface InventoryMovementsTable {
+  id: string;
+  action: string;
+  reason: string;
+  reference_type: string | null;
+  reference_id: string | null;
+  note: string | null;
+  idempotency_key: string | null;
+  actor_type: string;
+  actor_id: string | null;
+  actor_name: string | null;
+  created_at: Date;
+}
+
+export interface InventoryLedgerTable {
+  id: Generated<number>;
+  movement_id: string;
+  inventory_item_id: string;
+  location_id: string;
+  state: string;
+  delta: number;
+  quantity_after: number;
+  created_at: Date;
+}
+
+export interface PricesTable {
+  id: string;
+  price_list: string;
+  variant_id: string;
+  currency: string;
+  amount: string | number;
+  compare_at_amount: string | number | null;
+  updated_at: Date;
+}
+
+export interface IdempotencyKeysTable {
+  actor_key: string;
+  key: string;
+  method: string;
+  path: string;
+  request_hash: string;
+  state: string;
+  response_status: number | null;
+  response_body: string | null;
+  created_at: Date;
+}
+
 export interface DB {
   users: UsersTable;
   roles: RolesTable;
@@ -197,4 +276,11 @@ export interface DB {
   product_versions: ProductVersionsTable;
   media_assets: MediaAssetsTable;
   product_media: ProductMediaTable;
+  locations: LocationsTable;
+  inventory_items: InventoryItemsTable;
+  inventory_levels: InventoryLevelsTable;
+  inventory_movements: InventoryMovementsTable;
+  inventory_ledger: InventoryLedgerTable;
+  prices: PricesTable;
+  idempotency_keys: IdempotencyKeysTable;
 }

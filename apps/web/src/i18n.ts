@@ -1,11 +1,12 @@
 import { ref } from 'vue';
+import en from './locales/en';
 import zhCN from './locales/zh-CN';
 
 /**
  * Minimal i18n: English source strings are the keys; other locales map them.
  * Missing translations fall back to English. Use {name} placeholders.
  */
-const dictionaries: Record<string, Record<string, string>> = { 'zh-CN': zhCN };
+const dictionaries: Record<string, Record<string, string>> = { en, 'zh-CN': zhCN };
 
 export const LOCALES = [
   { code: 'en', label: 'English' },
@@ -27,7 +28,7 @@ export function setLocale(code: string) {
 }
 
 export function t(text: string, params?: Record<string, string | number>): string {
-  let out = dictionaries[locale.value]?.[text] ?? text;
+  let out = dictionaries[locale.value]?.[text] ?? en[text] ?? text;
   if (params) for (const [k, v] of Object.entries(params)) out = out.replaceAll(`{${k}}`, String(v));
   return out;
 }

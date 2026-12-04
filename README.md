@@ -16,7 +16,7 @@ Channel sync (Shopify, WooCommerce, …) is an application layer, not the centre
 
 ## Status
 
-**Milestone 1 is done**: platform base (sign-in, administrators, roles and permissions, API tokens, audit log, settings) and the product library core (category tree, attribute templates, products and variants, media, draft/publish versions, completeness, full-text search, batch edit). Next milestones: [roadmap](docs/roadmap.md) (Chinese).
+**Milestones 1 and 2 are done**: platform base (sign-in, administrators, roles and permissions, API tokens, audit log, settings), the product library core (category tree, attribute templates, products and variants, media, draft/publish versions, completeness, full-text search, batch edit) and the trading-layer base (multi-location inventory ledger, prices, idempotency keys). Next milestones: [roadmap](docs/roadmap.md) (Chinese).
 
 Design docs (Chinese):
 

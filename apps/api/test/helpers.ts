@@ -41,6 +41,7 @@ export async function resetDatabase() {
 export interface Res<T = any> {
   status: number;
   body: T;
+  headers: Record<string, string>;
 }
 
 /** Minimal HTTP client with a cookie jar (session) or bearer token. */
@@ -51,8 +52,8 @@ export class Client {
     private readonly bearer?: string,
   ) {}
 
-  async req<T = any>(method: string, path: string, body?: unknown): Promise<Res<T>> {
-    const headers: Record<string, string> = {};
+  async req<T = any>(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<Res<T>> {
+    const headers: Record<string, string> = { ...extra };
     if (this.cookie) headers.cookie = this.cookie;
     if (this.bearer) headers.authorization = `Bearer ${this.bearer}`;
     let payload: FormData | string | undefined;
@@ -71,7 +72,7 @@ export class Client {
     } catch {
       /* not json */
     }
-    return { status: res.status, body: parsed };
+    return { status: res.status, body: parsed, headers: Object.fromEntries(res.headers.entries()) };
   }
 
   get = <T = any>(p: string) => this.req<T>('GET', p);

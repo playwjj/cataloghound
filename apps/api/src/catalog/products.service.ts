@@ -17,6 +17,8 @@ import {
   type StoredValue,
 } from './attribute-values.js';
 import { CategoriesService, type TemplateEntry } from './categories.service.js';
+import { InventoryService } from '../inventory/inventory.service.js';
+import { PricesService } from '../pricing/prices.service.js';
 
 export interface ProductOption {
   name: string;
@@ -136,6 +138,8 @@ export class ProductsService {
     @Inject(DATABASE) private readonly db: Database,
     private readonly audit: AuditService,
     private readonly categories: CategoriesService,
+    private readonly inventory: InventoryService,
+    private readonly prices: PricesService,
   ) {}
 
   // ---------------------------------------------------------------- queries
@@ -303,6 +307,11 @@ export class ProductsService {
     }));
     const variantViews = variants.map(variantView);
     const { missing } = this.completeness(p, attributes, variantViews, mediaView);
+    const ids = variantViews.map((v) => v.id);
+    const [stock, prices] = await Promise.all([
+      this.inventory.totalsForVariants(ids),
+      this.prices.forVariants(ids, executor),
+    ]);
     return {
       ...summaryView(p),
       category: category ?? null,
@@ -310,7 +319,16 @@ export class ProductsService {
       options: parseJson<ProductOption[]>(p.options, []),
       attributes,
       extraAttributes,
-      variants: variantViews,
+      variants: variantViews.map((v) => ({
+        ...v,
+        // Trading layer (live, not versioned): prices and stock totals across locations.
+        prices: (prices.get(v.id) ?? []).map(({ currency, amount, compareAtAmount }) => ({
+          currency,
+          amount,
+          compareAtAmount,
+        })),
+        inventory: stock.get(v.id) ?? null,
+      })),
       media: mediaView,
       missing,
     };
@@ -782,6 +800,7 @@ export class ProductsService {
           updated_at: now,
         })
         .execute();
+      await this.inventory.createItemForVariant(id, trx);
       await this.touch(productId, trx);
       await this.audit.record(
         actor,

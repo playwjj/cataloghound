@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, ApiError, errorText } from '../api';
 import { buildTree, loadCategories, type CategoryNode } from '../categories';
-import { fmtDate } from '../format';
+import { display, fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
 
@@ -28,6 +28,8 @@ interface Variant {
   weightGrams: number | null;
   status: string;
   position: number;
+  prices: Array<{ currency: string; amount: string; compareAtAmount: string | null }>;
+  inventory: { inventoryItemId: string; available: number; onHand: number } | null;
 }
 interface MediaItem {
   assetId: string;
@@ -166,6 +168,7 @@ const variantForm = reactive({
   optionValues: {} as Record<string, string>,
   barcode: '',
   weightGrams: undefined as number | undefined,
+  prices: [] as Array<{ currency: string; amount: string; compareAtAmount: string }>,
 });
 
 function openVariant(v?: Variant) {
@@ -176,6 +179,9 @@ function openVariant(v?: Variant) {
     optionValues: { ...(v?.optionValues ?? {}) },
     barcode: v?.barcode ?? '',
     weightGrams: v?.weightGrams ?? undefined,
+    prices: v?.prices.length
+      ? v.prices.map((p) => ({ currency: p.currency, amount: p.amount, compareAtAmount: p.compareAtAmount ?? '' }))
+      : [{ currency: display.defaultCurrency, amount: '', compareAtAmount: '' }],
   });
   variantOpen.value = true;
 }
@@ -188,8 +194,17 @@ async function saveVariant() {
     weightGrams: variantForm.weightGrams ?? null,
   };
   try {
-    if (variantForm.id) await api.patch(`/variants/${variantForm.id}`, body);
-    else await api.post(`/products/${id}/variants`, { sku: variantForm.sku, ...body });
+    const v = variantForm.id
+      ? await api.patch(`/variants/${variantForm.id}`, body)
+      : await api.post(`/products/${id}/variants`, { sku: variantForm.sku, ...body });
+    variantForm.id = v.id;
+    if (can('pricing.write')) {
+      await api.put(`/variants/${v.id}/prices`, {
+        prices: variantForm.prices
+          .filter((p) => p.currency && p.amount !== '')
+          .map((p) => ({ currency: p.currency, amount: p.amount, compareAtAmount: p.compareAtAmount || null })),
+      });
+    }
     variantOpen.value = false;
     await load();
   } catch (e) {
@@ -432,6 +447,23 @@ onMounted(async () => {
             <el-table-column v-for="o in p.options" :key="o.name" :label="o.name" width="110">
               <template #default="{ row }">{{ row.optionValues[o.name] }}</template>
             </el-table-column>
+            <el-table-column :label="t('Price')" width="150">
+              <template #default="{ row }">
+                <div v-for="pr in row.prices" :key="pr.currency">
+                  {{ pr.currency }} {{ pr.amount }}
+                  <s v-if="pr.compareAtAmount" class="muted">{{ pr.compareAtAmount }}</s>
+                </div>
+                <span v-if="!row.prices.length" class="muted">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('Available')" width="100" align="right">
+              <template #default="{ row }">
+                <router-link v-if="row.inventory && can('inventory.read')" :to="`/inventory?q=${encodeURIComponent(row.sku)}`">
+                  {{ row.inventory.available }}
+                </router-link>
+                <span v-else>{{ row.inventory?.available ?? '—' }}</span>
+              </template>
+            </el-table-column>
             <el-table-column :label="t('Barcode')" prop="barcode" width="140" />
             <el-table-column :label="t('Weight (g)')" prop="weightGrams" width="100" />
             <el-table-column :label="t('Status')" width="100">
@@ -507,6 +539,20 @@ onMounted(async () => {
         <el-form-item :label="t('Title')"><el-input v-model="variantForm.title" :placeholder="t('Defaults to option values')" /></el-form-item>
         <el-form-item :label="t('Barcode')"><el-input v-model="variantForm.barcode" /></el-form-item>
         <el-form-item :label="t('Weight (g)')"><el-input-number v-model="variantForm.weightGrams" :min="0" /></el-form-item>
+        <el-form-item :label="t('Prices')">
+          <div style="width: 100%">
+            <div v-for="(pr, i) in variantForm.prices" :key="i" class="toolbar" style="margin-bottom: 6px">
+              <el-input v-model="pr.currency" maxlength="3" style="width: 70px" :disabled="!can('pricing.write')" />
+              <el-input v-model="pr.amount" :placeholder="t('Price')" style="width: 100px" :disabled="!can('pricing.write')" />
+              <el-input v-model="pr.compareAtAmount" :placeholder="t('Compare-at')" style="width: 100px" :disabled="!can('pricing.write')" />
+              <el-button v-if="can('pricing.write')" link type="danger" @click="variantForm.prices.splice(i, 1)">{{ t('Remove') }}</el-button>
+            </div>
+            <el-button v-if="can('pricing.write')" size="small" @click="variantForm.prices.push({ currency: '', amount: '', compareAtAmount: '' })">
+              + {{ t('Add currency') }}
+            </el-button>
+            <div class="muted">{{ t('Prices take effect immediately; they are not part of the publish cycle.') }}</div>
+          </div>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="variantOpen = false">{{ t('Cancel') }}</el-button>

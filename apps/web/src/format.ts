@@ -2,12 +2,13 @@ import { reactive } from 'vue';
 import { api } from './api';
 
 /** Storage is UTC; display uses the time zone from system settings. */
-export const display = reactive({ timezone: 'UTC' });
+export const display = reactive({ timezone: 'UTC', defaultCurrency: 'USD' });
 
 export async function loadDisplaySettings() {
   try {
-    const s = await api.get<{ timezone: string }>('/settings');
+    const s = await api.get<{ timezone: string; defaultCurrency: string }>('/settings');
     display.timezone = s.timezone;
+    display.defaultCurrency = s.defaultCurrency;
   } catch {
     /* keep default */
   }

@@ -16,6 +16,10 @@ import { TokensModule } from './tokens/tokens.module.js';
 import { UsersModule } from './users/users.module.js';
 import { UsersService } from './users/users.service.js';
 import { SYSTEM_ACTOR } from './auth/actor.js';
+import { APP_INTERCEPTOR } from '@nestjs/core';
+import { IdempotencyInterceptor } from './common/idempotency.interceptor.js';
+import { InventoryModule } from './inventory/inventory.module.js';
+import { PricingModule } from './pricing/pricing.module.js';
 
 /** On start: run migrations, seed preset roles, create the first super admin. */
 @Injectable()
@@ -140,8 +144,10 @@ export class SystemController {
     RolesModule,
     TokensModule,
     CatalogModule,
+    InventoryModule,
+    PricingModule,
   ],
   controllers: [SystemController],
-  providers: [Bootstrap],
+  providers: [Bootstrap, { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor }],
 })
 export class AppModule {}

@@ -1,5 +1,6 @@
 # 部署与发布
 
+> English version: [Deployment and Releases](deployment.en.md)（中文版为准）
 > 配套：[总体提案](proposal.md)、[架构与授权设计](architecture-auth.md)、[功能与实现说明](roadmap.md)
 
 ## 部署形态

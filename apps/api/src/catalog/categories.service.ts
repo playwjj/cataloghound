@@ -6,7 +6,7 @@ import { DATABASE, type Database } from '../db/database.js';
 import type { CategoriesTable } from '../db/schema.js';
 import { conflict, invalid, notFound } from '../common/errors.js';
 import { newId } from '../common/ids.js';
-import { toBool } from '../common/pagination.js';
+import { resolveSort, toBool } from '../common/pagination.js';
 import { toAttributeDef, type AttributeDef } from './attribute-values.js';
 import type { Executor } from '../audit/audit.service.js';
 
@@ -46,23 +46,43 @@ export class CategoriesService {
     private readonly audit: AuditService,
   ) {}
 
-  async list(q: { includeArchived?: boolean }) {
-    let query = this.db.selectFrom('categories').selectAll('categories');
-    if (!q.includeArchived) query = query.where('archived_at', 'is', null);
-    const rows = await query
-      .select((eb) =>
-        eb
-          .selectFrom('products')
-          .select(eb.fn.countAll<number>().as('n'))
-          .whereRef('products.category_id', '=', 'categories.id')
-          .where('products.archived_at', 'is', null)
-          .as('product_count'),
-      )
-      .orderBy('depth')
-      .orderBy('position')
-      .orderBy('name')
-      .execute();
-    return rows.map((r) => ({ ...view(r), productCount: Number(r.product_count ?? 0) }));
+  /** Paginated; the default order is the tree order (depth, position, name). */
+  async list(q: { page: number; pageSize: number; sort?: string; includeArchived?: boolean }) {
+    const filtered = () => {
+      let query = this.db.selectFrom('categories').selectAll('categories');
+      if (!q.includeArchived) query = query.where('archived_at', 'is', null);
+      return query;
+    };
+    let rows = filtered().select((eb) =>
+      eb
+        .selectFrom('products')
+        .select(eb.fn.countAll<number>().as('n'))
+        .whereRef('products.category_id', '=', 'categories.id')
+        .where('products.archived_at', 'is', null)
+        .as('product_count'),
+    );
+    if (q.sort) {
+      const s = resolveSort(
+        q.sort,
+        { name: 'name', code: 'code', position: 'position', createdAt: 'created_at', updatedAt: 'updated_at' },
+        { column: 'position', direction: 'asc' },
+      );
+      rows = rows.orderBy(s.column, s.direction).orderBy('id');
+    } else {
+      rows = rows.orderBy('depth').orderBy('position').orderBy('name');
+    }
+    const [page, count] = await Promise.all([
+      rows.limit(q.pageSize).offset((q.page - 1) * q.pageSize).execute(),
+      filtered()
+        .select((eb) => eb.fn.countAll<number>().as('n'))
+        .executeTakeFirstOrThrow(),
+    ]);
+    return {
+      data: page.map((r) => ({ ...view(r), productCount: Number(r.product_count ?? 0) })),
+      page: q.page,
+      pageSize: q.pageSize,
+      total: Number(count.n),
+    };
   }
 
   async get(id: string) {

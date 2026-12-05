@@ -103,7 +103,7 @@ function openCreate(parentId?: string) {
 }
 
 onMounted(async () => {
-  attributes.value = await api.get('/attributes');
+  attributes.value = await api.getAll('/attributes');
   reload();
 });
 </script>

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Inject, Module, Param, Patch, Query } from '@nestjs/common';
-import { ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiOkResponse, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
 import { can, CurrentActor, type Actor } from '../auth/actor.js';
@@ -9,6 +9,7 @@ import { ChannelsModule } from '../channels/channels.module.js';
 import { PageQuery } from '../common/pagination.js';
 import { DATABASE, type Database } from '../db/database.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
+import { ApiErrorResponses, CustomerView, OrderDetailView, OrderView, PageDto } from '../common/responses.js';
 import { CustomersService } from './customers.service.js';
 import { OrdersService } from './orders.service.js';
 
@@ -40,10 +41,11 @@ class UpdateCustomerDto {
   @IsString({ each: true })
   @MaxLength(64, { each: true })
   tags?: string[];
-  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(5000) note?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() @MaxLength(5000) note?: string | null;
 }
 
 @ApiTags('orders')
+@ApiErrorResponses()
 @Controller('orders')
 export class OrdersController {
   constructor(
@@ -54,12 +56,14 @@ export class OrdersController {
 
   @Get()
   @RequirePermissions('orders.read')
+  @ApiOkResponse({ type: PageDto(OrderView, 'OrderPage') })
   list(@Query() q: OrderQuery) {
     return this.orders.list(q);
   }
 
   @Get(':id')
   @RequirePermissions('orders.read')
+  @ApiOkResponse({ type: OrderDetailView })
   async get(@CurrentActor() actor: Actor, @Param('id') id: string) {
     const o = await this.orders.get(id);
     const c = await this.db.selectFrom('channel_connections').select(['platform', 'status', 'archived_at']).where('id', '=', o.connectionId).executeTakeFirst();
@@ -75,24 +79,28 @@ export class OrdersController {
 }
 
 @ApiTags('customers')
+@ApiErrorResponses()
 @Controller('customers')
 export class CustomersController {
   constructor(private readonly customers: CustomersService) {}
 
   @Get()
   @RequirePermissions('customers.read')
+  @ApiOkResponse({ type: PageDto(CustomerView, 'CustomerPage') })
   list(@Query() q: CustomerQuery) {
     return this.customers.list(q);
   }
 
   @Get(':id')
   @RequirePermissions('customers.read')
+  @ApiOkResponse({ type: CustomerView })
   get(@Param('id') id: string) {
     return this.customers.get(id);
   }
 
   @Patch(':id')
   @RequirePermissions('customers.write')
+  @ApiOkResponse({ type: CustomerView })
   update(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: UpdateCustomerDto) {
     return this.customers.update(actor, id, dto);
   }

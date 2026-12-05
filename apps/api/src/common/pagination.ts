@@ -32,6 +32,9 @@ export interface Page<T> {
   total: number;
 }
 
+/** For list endpoints that take no parameters: any query parameter is an error (forbidNonWhitelisted). */
+export class EmptyQuery {}
+
 /** Resolve ?sort against an allow-list mapping API field -> column. */
 export function resolveSort<C extends string>(
   sort: string | undefined,

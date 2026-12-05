@@ -1,16 +1,17 @@
 import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
-import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiCreatedResponse, ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsDefined, IsOptional, IsString, ValidateNested } from 'class-validator';
 import { CurrentActor, type Actor } from '../auth/actor.js';
 import { RequirePermissions } from '../auth/decorators.js';
 import { PageQuery } from '../common/pagination.js';
+import { ApiErrorResponses, BatchPricesResultView, PageDto, PriceView, SkuPriceView } from '../common/responses.js';
 import { PricesService } from './prices.service.js';
 
 class PriceDto {
   @ApiProperty({ example: 'USD' }) @IsString() currency: string;
   @ApiProperty({ example: '19.99', description: 'Decimal string (numbers accepted)' }) @IsDefined() amount: string;
-  @ApiPropertyOptional({ example: '29.99', nullable: true }) @IsOptional() compareAtAmount?: string | null;
+  @ApiPropertyOptional({ type: 'string', example: '29.99', nullable: true }) @IsOptional() compareAtAmount?: string | null;
 }
 
 class SetPricesDto {
@@ -40,12 +41,14 @@ class PriceListQuery extends PageQuery {
 }
 
 @ApiTags('prices')
+@ApiErrorResponses()
 @Controller()
 export class PricesController {
   constructor(private readonly prices: PricesService) {}
 
   @Get('prices')
   @RequirePermissions('catalog.read')
+  @ApiOkResponse({ type: PageDto(SkuPriceView, 'SkuPricePage') })
   list(@Query() q: PriceListQuery) {
     return this.prices.list(q);
   }
@@ -53,12 +56,14 @@ export class PricesController {
   /** Bulk upsert by SKU; all-or-nothing. */
   @Post('prices/batch')
   @RequirePermissions('pricing.write')
+  @ApiCreatedResponse({ type: BatchPricesResultView })
   batch(@CurrentActor() actor: Actor, @Body() dto: BatchPricesDto) {
     return this.prices.batchUpsert(actor, dto.items);
   }
 
   @Get('variants/:id/prices')
   @RequirePermissions('catalog.read')
+  @ApiOkResponse({ type: [PriceView] })
   get(@Param('id') id: string) {
     return this.prices.getForVariant(id);
   }
@@ -66,6 +71,7 @@ export class PricesController {
   /** Replace the variant's prices (currencies not listed are removed). */
   @Put('variants/:id/prices')
   @RequirePermissions('pricing.write')
+  @ApiOkResponse({ type: [PriceView] })
   set(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: SetPricesDto) {
     return this.prices.setForVariant(actor, id, dto.prices);
   }

@@ -127,7 +127,7 @@ async function registerWebhooks() {
 
 onMounted(async () => {
   await load();
-  locations.value = await api.get('/locations');
+  locations.value = await api.getAll('/locations');
   if (active.value) loadRemoteLocations();
 });
 </script>

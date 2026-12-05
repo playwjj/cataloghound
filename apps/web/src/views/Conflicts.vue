@@ -63,7 +63,7 @@ async function resolve(c: any, resolution: 'library' | 'channel') {
 }
 
 onMounted(async () => {
-  connections.value = await api.get('/channels/connections');
+  connections.value = await api.getAll('/channels/connections');
   load();
 });
 </script>

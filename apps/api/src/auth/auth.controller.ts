@@ -1,10 +1,11 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Req, Res } from '@nestjs/common';
-import { ApiProperty, ApiTags } from '@nestjs/swagger';
+import { ApiOkResponse, ApiProperty, ApiTags } from '@nestjs/swagger';
 import { IsString, MaxLength, MinLength } from 'class-validator';
 import type { Request, Response } from 'express';
 import { APP_CONFIG, type AppConfig } from '../config.js';
 import { clientIp, CurrentActor, type Actor } from './actor.js';
 import { AuthService, SESSION_COOKIE, type LoginResult } from './auth.service.js';
+import { LoginResponseView, MeView } from '../common/responses.js';
 import { TwoFactorService } from './two-factor.service.js';
 import { AllowPendingAccountSetup, Public } from './decorators.js';
 
@@ -58,6 +59,7 @@ export class AuthController {
   @Public()
   @Post('login')
   @HttpCode(200)
+  @ApiOkResponse({ type: LoginResponseView })
   async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const result = await this.auth.login(dto.username, dto.password, clientIp(req), req.headers['user-agent'] ?? null);
     return this.finish(result, res);
@@ -67,6 +69,7 @@ export class AuthController {
   @Public()
   @Post('login/second-factor')
   @HttpCode(200)
+  @ApiOkResponse({ type: LoginResponseView })
   async secondFactor(@Body() dto: SecondFactorDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const result = await this.auth.loginSecondFactor(dto.challenge, dto.code, clientIp(req), req.headers['user-agent'] ?? null);
     return this.finish(result, res);
@@ -130,6 +133,7 @@ export class AuthController {
 
   @AllowPendingAccountSetup()
   @Get('me')
+  @ApiOkResponse({ type: MeView })
   me(@CurrentActor() actor: Actor) {
     return this.auth.me(actor);
   }

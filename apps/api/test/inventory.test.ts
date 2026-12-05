@@ -75,7 +75,8 @@ describe('locations', () => {
     ids.sz = a.body.id;
     ids.la = b.body.id;
     const list = (await root.get('/v1/locations')).body;
-    assert.deepEqual(list.map((l: any) => l.code), ['SZ', 'LA']);
+    assert.deepEqual(list.data.map((l: any) => l.code), ['SZ', 'LA']);
+    assert.equal(list.total, 2);
   });
 });
 

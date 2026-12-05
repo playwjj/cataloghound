@@ -819,7 +819,7 @@ describe('import completeness (v1.3.0)', () => {
     const found = (await root.get('/v1/products?q=FULL-A')).body.data[0];
     const detail = (await root.get(`/v1/products/${found.id}`)).body;
     // Category: the path is created root-first and the product points at the leaf.
-    const cats = (await root.get('/v1/categories')).body as Array<{ id: string; name: string; parentId: string | null }>;
+    const cats = (await root.get('/v1/categories')).body.data as Array<{ id: string; name: string; parentId: string | null }>;
     const apparel = cats.find((c) => c.name === 'Apparel')!;
     const shirts = cats.find((c) => c.name === 'Shirts')!;
     assert.equal(shirts.parentId, apparel.id);
@@ -857,7 +857,7 @@ describe('import completeness (v1.3.0)', () => {
     await job('/sync/link', { importUnmatched: true });
     const again = (await root.get(`/v1/products/${found.id}`)).body;
     assert.equal(again.media.length, 2);
-    assert.equal((await root.get('/v1/categories')).body.length, catCount);
+    assert.equal((await root.get('/v1/categories')).body.total, catCount);
     assert.equal((await level('FULL-A'))!.onHand, 10);
     assert.equal((await root.get('/v1/inventory/movements?sku=FULL-A&action=receive')).body.total, 1);
   });
@@ -1008,7 +1008,7 @@ describe('link backfill (v1.3.1)', () => {
 
     const d1 = (await root.get(`/v1/products/${p1.body.id}`)).body;
     assert.equal(d1.category.name, 'Bags');
-    const cats = (await root.get('/v1/categories')).body as Array<{ id: string; name: string; parentId: string | null }>;
+    const cats = (await root.get('/v1/categories')).body.data as Array<{ id: string; name: string; parentId: string | null }>;
     const gear = cats.find((c) => c.name === 'Gear')!;
     assert.equal(cats.find((c) => c.name === 'Bags')!.parentId, gear.id);
     assert.equal(d1.media.length, 1);

@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
-import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiCreatedResponse, ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import {
   IsArray,
   IsBoolean,
@@ -14,6 +14,7 @@ import { CurrentActor, type Actor } from '../auth/actor.js';
 import { RequirePermissions } from '../auth/decorators.js';
 import { PageQuery } from '../common/pagination.js';
 import { TwoFactorService } from '../auth/two-factor.service.js';
+import { ApiErrorResponses, PageDto, UserView } from '../common/responses.js';
 import { UsersService } from './users.service.js';
 
 class UserListQuery extends PageQuery {
@@ -33,7 +34,7 @@ class CreateUserDto {
 
 class UpdateUserDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(128) displayName?: string;
-  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsEmail() email?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsEmail() email?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() isActive?: boolean;
   @ApiPropertyOptional({ type: [String] })
   @IsOptional()
@@ -47,6 +48,7 @@ class ResetPasswordDto {
 }
 
 @ApiTags('users')
+@ApiErrorResponses()
 @Controller('users')
 @RequirePermissions('users.manage')
 export class UsersController {
@@ -56,21 +58,25 @@ export class UsersController {
   ) {}
 
   @Get()
+  @ApiOkResponse({ type: PageDto(UserView, 'UserPage') })
   list(@Query() q: UserListQuery) {
     return this.users.list(q);
   }
 
   @Get(':id')
+  @ApiOkResponse({ type: UserView })
   get(@Param('id') id: string) {
     return this.users.get(id);
   }
 
   @Post()
+  @ApiCreatedResponse({ type: UserView })
   create(@CurrentActor() actor: Actor, @Body() dto: CreateUserDto) {
     return this.users.create(actor, dto);
   }
 
   @Patch(':id')
+  @ApiOkResponse({ type: UserView })
   update(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: UpdateUserDto) {
     return this.users.update(actor, id, dto);
   }

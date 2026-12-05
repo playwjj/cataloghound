@@ -9,7 +9,11 @@ const stats = ref<Record<string, number> | null>(null);
 const d = ref<any>(null);
 
 onMounted(async () => {
-  const [s, o] = await Promise.all([can('catalog.read') ? api.get('/stats') : Promise.resolve(null), api.get('/dashboard')]);
+  const [s, o] = await Promise.all([
+    can('catalog.read') ? api.get('/stats') : Promise.resolve(null),
+    // 403 when the user has no dashboard section at all: render counts only.
+    api.get('/dashboard').catch(() => null),
+  ]);
   stats.value = s;
   d.value = o;
 });

@@ -1,9 +1,11 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post } from '@nestjs/common';
-import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { ApiCreatedResponse, ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsArray, IsDate, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { CurrentActor, type Actor } from '../auth/actor.js';
 import { RequirePermissions } from '../auth/decorators.js';
+import { EmptyQuery } from '../common/pagination.js';
+import { ApiErrorResponses, CreatedTokenView, TokenView } from '../common/responses.js';
 import { TokensService } from './tokens.service.js';
 
 class CreateTokenDto {
@@ -16,17 +18,20 @@ class CreateTokenDto {
 }
 
 @ApiTags('api-tokens')
+@ApiErrorResponses()
 @Controller('api-tokens')
 @RequirePermissions('tokens.manage')
 export class TokensController {
   constructor(private readonly tokens: TokensService) {}
 
   @Get()
-  list() {
+  @ApiOkResponse({ type: [TokenView] })
+  list(@Query() _q: EmptyQuery) {
     return this.tokens.list();
   }
 
   @Post()
+  @ApiCreatedResponse({ type: CreatedTokenView })
   create(@CurrentActor() actor: Actor, @Body() dto: CreateTokenDto) {
     return this.tokens.create(actor, dto);
   }

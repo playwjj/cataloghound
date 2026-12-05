@@ -22,7 +22,7 @@ const form = reactive({
 });
 
 async function load() {
-  rows.value = await api.get('/attributes', { q: q.value, includeArchived: showArchived.value });
+  rows.value = await api.getAll('/attributes', { q: q.value, includeArchived: showArchived.value });
 }
 
 function openForm(a?: any) {

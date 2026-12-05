@@ -4,7 +4,7 @@ import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, MaxLength, MinLength
 import { CurrentActor, type Actor } from '../auth/actor.js';
 import { RequirePermissions } from '../auth/decorators.js';
 import { CatalogModule } from '../catalog/catalog.module.js';
-import { PageQuery } from '../common/pagination.js';
+import { EmptyQuery, PageQuery } from '../common/pagination.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
 import { OrdersModule } from '../orders/orders.module.js';
 import { PricingModule } from '../pricing/pricing.module.js';
@@ -46,13 +46,13 @@ export class OutboundWebhooksController {
 
   @Get('webhook-topics')
   @RequirePermissions('webhooks.manage')
-  topics() {
+  topics(@Query() _q: EmptyQuery) {
     return WEBHOOK_TOPICS;
   }
 
   @Get('webhook-subscriptions')
   @RequirePermissions('webhooks.manage')
-  list() {
+  list(@Query() _q: EmptyQuery) {
     return this.webhooks.list();
   }
 

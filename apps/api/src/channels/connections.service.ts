@@ -128,14 +128,30 @@ export class ConnectionsService {
     return c;
   }
 
-  async list(actor: Actor, q: { platform?: string; includeArchived?: boolean }) {
+  /** Paginated; visibility (canSee) is applied before paging, so total counts only what the caller may see. */
+  async list(actor: Actor, q: { page: number; pageSize: number; sort?: string; platform?: string; includeArchived?: boolean }) {
     let query = this.db.selectFrom('channel_connections').selectAll().orderBy('name');
     if (q.platform) query = query.where('platform', '=', q.platform);
     if (!q.includeArchived) query = query.where('archived_at', 'is', null);
     const rows = await query.execute();
     const out = [];
     for (const r of rows) if (await this.canSee(actor, r.id)) out.push(await this.view(r));
-    return out;
+    if (q.sort) {
+      const desc = q.sort.startsWith('-');
+      const key = (desc ? q.sort.slice(1) : q.sort) as 'name' | 'createdAt' | 'updatedAt';
+      if (key === 'name' || key === 'createdAt' || key === 'updatedAt') {
+        out.sort((a, b) => {
+          const d = String(a[key] ?? '').localeCompare(String(b[key] ?? ''));
+          return desc ? -d : d;
+        });
+      }
+    }
+    return {
+      data: out.slice((q.page - 1) * q.pageSize, q.page * q.pageSize),
+      page: q.page,
+      pageSize: q.pageSize,
+      total: out.length,
+    };
   }
 
   async get(actor: Actor, id: string) {

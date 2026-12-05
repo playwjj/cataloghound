@@ -6,6 +6,7 @@ import type { LocationsTable } from '../db/schema.js';
 import { conflict, notFound } from '../common/errors.js';
 import { newId } from '../common/ids.js';
 import { parseJson } from '../common/json.js';
+import { resolveSort } from '../common/pagination.js';
 
 export interface Address {
   line1?: string;
@@ -37,10 +38,31 @@ export class LocationsService {
     private readonly audit: AuditService,
   ) {}
 
-  async list(q: { includeArchived?: boolean }) {
-    let query = this.db.selectFrom('locations').selectAll();
-    if (!q.includeArchived) query = query.where('archived_at', 'is', null);
-    return (await query.orderBy('priority', 'desc').orderBy('code').execute()).map(view);
+  /** Paginated; the default order is allocation priority, then code. */
+  async list(q: { page: number; pageSize: number; sort?: string; includeArchived?: boolean }) {
+    const filtered = () => {
+      let query = this.db.selectFrom('locations').selectAll();
+      if (!q.includeArchived) query = query.where('archived_at', 'is', null);
+      return query;
+    };
+    let rows = filtered();
+    if (q.sort) {
+      const s = resolveSort(
+        q.sort,
+        { code: 'code', name: 'name', priority: 'priority', createdAt: 'created_at', updatedAt: 'updated_at' },
+        { column: 'code', direction: 'asc' },
+      );
+      rows = rows.orderBy(s.column, s.direction).orderBy('id');
+    } else {
+      rows = rows.orderBy('priority', 'desc').orderBy('code');
+    }
+    const [page, count] = await Promise.all([
+      rows.limit(q.pageSize).offset((q.page - 1) * q.pageSize).execute(),
+      filtered()
+        .select((eb) => eb.fn.countAll<number>().as('n'))
+        .executeTakeFirstOrThrow(),
+    ]);
+    return { data: page.map(view), page: q.page, pageSize: q.pageSize, total: Number(count.n) };
   }
 
   async get(id: string) {

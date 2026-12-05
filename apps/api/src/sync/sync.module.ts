@@ -13,7 +13,7 @@ import {
   Query,
   Req,
 } from '@nestjs/common';
-import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiCreatedResponse, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import type { Request } from 'express';
@@ -30,10 +30,12 @@ import { DATABASE, type Database } from '../db/database.js';
 import { ApiError, invalid, notFound } from '../common/errors.js';
 import { randomToken } from '../common/ids.js';
 import { PageQuery } from '../common/pagination.js';
+import { toIntValue } from '../common/transforms.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
 import { JobsService } from '../jobs/jobs.service.js';
 import { MetafieldsModule } from '../metafields/metafields.module.js';
 import { OrdersModule } from '../orders/orders.module.js';
+import { FulfillmentView } from '../common/responses.js';
 import { FulfillmentsService } from './fulfillments.service.js';
 import { PricingModule } from '../pricing/pricing.module.js';
 import { ConflictsService, RESOLUTIONS, type Resolution } from './conflicts.service.js';
@@ -55,13 +57,13 @@ class SyncSettingsDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() autoPushInventory?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() pullOrders?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) @Max(1440) orderPullMinutes?: number;
-  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() currency?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() currency?: string | null;
   @ApiPropertyOptional({ enum: ['active', 'draft'] }) @IsOptional() @IsIn(['active', 'draft']) productStatus?: 'active' | 'draft';
-  @ApiPropertyOptional({ description: 'internal location id -> channel location id' })
+  @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string' }, description: 'internal location id -> channel location id' })
   @IsOptional()
   @IsObject()
   locationMap?: Record<string, string>;
-  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() orderLocationId?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() orderLocationId?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() pushImages?: boolean;
 }
 
@@ -94,7 +96,11 @@ class ResolveDto {
 
 class FulfillmentLineDto {
   @ApiProperty() @IsString() lineItemId: string;
-  @ApiProperty() @IsInt() @Min(1) quantity: number;
+  @ApiProperty({ description: 'An integer string is accepted and converted' })
+  @Transform(toIntValue)
+  @IsInt()
+  @Min(1)
+  quantity: number;
 }
 
 class CreateFulfillmentDto {
@@ -358,6 +364,7 @@ export class FulfillmentsController {
 
   @Post(':id/fulfillments')
   @RequirePermissions('orders.fulfill')
+  @ApiCreatedResponse({ type: FulfillmentView })
   create(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: CreateFulfillmentDto) {
     return this.fulfillments.create(actor, id, dto);
   }

@@ -1,5 +1,5 @@
 import { Controller, Get, Inject, Injectable, Logger, Module, OnApplicationBootstrap } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { sql } from 'kysely';
 import { AuditModule } from './audit/audit.module.js';
 import { AuthModule } from './auth/auth.module.js';
@@ -18,6 +18,7 @@ import { UsersService } from './users/users.service.js';
 import { SYSTEM_ACTOR } from './auth/actor.js';
 import { validatePasswordStrength } from './auth/password.js';
 import { ApiError } from './common/errors.js';
+import { StatsView } from './common/responses.js';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { IdempotencyInterceptor } from './common/idempotency.interceptor.js';
 import { InventoryModule } from './inventory/inventory.module.js';
@@ -141,6 +142,7 @@ export class SystemController {
   /** Dashboard overview numbers. */
   @Get('stats')
   @RequirePermissions('catalog.read')
+  @ApiOkResponse({ type: StatsView })
   async stats() {
     const count = (q: Promise<{ n: number | string }>) => q.then((r) => Number(r.n));
     const [products, published, unpublished, skus, categories] = await Promise.all([

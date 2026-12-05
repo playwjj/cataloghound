@@ -98,7 +98,7 @@ async function startExport() {
 
 onMounted(async () => {
   if (can('catalog.read')) tree.value = buildTree(await loadCategories());
-  if (can('inventory.read')) locations.value = await api.get('/locations');
+  if (can('inventory.read')) locations.value = await api.getAll('/locations');
 });
 </script>
 

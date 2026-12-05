@@ -1,8 +1,10 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post } from '@nestjs/common';
-import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import { ApiCreatedResponse, ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { IsArray, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import { CurrentActor, type Actor } from '../auth/actor.js';
 import { RequirePermissions } from '../auth/decorators.js';
+import { EmptyQuery } from '../common/pagination.js';
+import { ApiErrorResponses, PermissionEntryView, RoleView } from '../common/responses.js';
 import { RolesService } from './roles.service.js';
 
 class CreateRoleDto {
@@ -23,36 +25,42 @@ class UpdateRoleDto {
 }
 
 @ApiTags('roles')
+@ApiErrorResponses()
 @Controller()
 export class RolesController {
   constructor(private readonly roles: RolesService) {}
 
   @Get('permissions')
-  catalog() {
+  @ApiOkResponse({ type: [PermissionEntryView] })
+  catalog(@Query() _q: EmptyQuery) {
     return this.roles.catalog();
   }
 
   /** Readable by user managers so they can assign roles. */
   @Get('roles')
   @RequirePermissions('users.manage')
-  list() {
+  @ApiOkResponse({ type: [RoleView] })
+  list(@Query() _q: EmptyQuery) {
     return this.roles.list();
   }
 
   @Get('roles/:id')
   @RequirePermissions('users.manage')
+  @ApiOkResponse({ type: RoleView })
   get(@Param('id') id: string) {
     return this.roles.get(id);
   }
 
   @Post('roles')
   @RequirePermissions('roles.manage')
+  @ApiCreatedResponse({ type: RoleView })
   create(@CurrentActor() actor: Actor, @Body() dto: CreateRoleDto) {
     return this.roles.create(actor, dto);
   }
 
   @Patch('roles/:id')
   @RequirePermissions('roles.manage')
+  @ApiOkResponse({ type: RoleView })
   update(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: UpdateRoleDto) {
     return this.roles.update(actor, id, dto);
   }

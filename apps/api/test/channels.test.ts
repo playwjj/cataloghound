@@ -145,14 +145,14 @@ describe('channel connections', () => {
   it('restricts connections to listed users and permissions', async () => {
     const syncer = await as('syncer');
     const syncer2 = await as('syncer2');
-    assert.equal((await syncer.get('/v1/channels/connections')).body.length, 1);
+    assert.equal((await syncer.get('/v1/channels/connections')).body.data.length, 1);
     // sync operators cannot manage connections
     assert.equal((await syncer.post(`/v1/channels/connections/${ids.conn}/test`)).status, 403);
     assert.equal((await syncer.patch(`/v1/channels/connections/${ids.conn}`, { name: 'x' })).status, 403);
 
     await root.patch(`/v1/channels/connections/${ids.conn}`, { userIds: [ids.syncer] });
-    assert.equal((await syncer.get('/v1/channels/connections')).body.length, 1);
-    assert.equal((await syncer2.get('/v1/channels/connections')).body.length, 0);
+    assert.equal((await syncer.get('/v1/channels/connections')).body.data.length, 1);
+    assert.equal((await syncer2.get('/v1/channels/connections')).body.data.length, 0);
     assert.equal((await syncer2.get(`/v1/channels/connections/${ids.conn}`)).status, 404);
     assert.deepEqual(
       (await root.get(`/v1/channels/connections/${ids.conn}`)).body.users.map((u: any) => u.username),
@@ -173,8 +173,8 @@ describe('channel connections', () => {
     assert.equal(archived.status, 200);
     assert.ok(archived.body.archivedAt);
     assert.equal(archived.body.hasCredentials, false);
-    assert.equal((await root.get('/v1/channels/connections')).body.length, 0);
-    assert.equal((await root.get('/v1/channels/connections?includeArchived=true')).body.length, 1);
+    assert.equal((await root.get('/v1/channels/connections')).body.data.length, 0);
+    assert.equal((await root.get('/v1/channels/connections?includeArchived=true')).body.data.length, 1);
     assert.equal((await root.post(`/v1/channels/connections/${ids.conn}/test`)).status, 422);
   });
 

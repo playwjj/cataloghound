@@ -38,6 +38,12 @@ export interface AppConfig {
   trustProxy: boolean | number | string[];
   /** Directory of the built admin console (served as static files). */
   webDir: string;
+  /**
+   * Serve /v1/docs and /v1/openapi.json without authentication. Default
+   * false: the document is the full API map, so it requires a session or
+   * an API token like the API itself.
+   */
+  apiDocsPublic: boolean;
   /** Initial super admin, created on first start when no user exists. */
   bootstrapAdmin: { username: string; password: string } | null;
 }
@@ -100,6 +106,7 @@ export function loadConfig(): AppConfig {
     mediaDir: env('MEDIA_DIR', './data/media'),
     filesDir: env('FILES_DIR', './data/files'),
     jobFileRetentionDays: Math.max(0, Number(env('JOB_FILE_RETENTION_DAYS', '30')) || 0),
+    apiDocsPublic: env('API_DOCS_PUBLIC', 'false') === 'true',
     workerEnabled: env('WORKER_ENABLED', 'true') !== 'false',
     workerConcurrency: Math.max(1, Number(env('WORKER_CONCURRENCY', '2'))),
     webDir: env('WEB_DIR', '../web/dist'),

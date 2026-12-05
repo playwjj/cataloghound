@@ -5,6 +5,7 @@ import { DATABASE, type Database } from '../db/database.js';
 import type { AttributesTable } from '../db/schema.js';
 import { conflict, invalid, notFound } from '../common/errors.js';
 import { newId } from '../common/ids.js';
+import { resolveSort } from '../common/pagination.js';
 import { validateDefinition, toAttributeDef, type AttributeOption, type AttributeRules } from './attribute-values.js';
 
 export interface AttributeInput {
@@ -34,15 +35,33 @@ export class AttributesService {
     private readonly audit: AuditService,
   ) {}
 
-  async list(q: { q?: string; includeArchived?: boolean }) {
-    let query = this.db.selectFrom('attributes').selectAll();
-    if (!q.includeArchived) query = query.where('archived_at', 'is', null);
-    if (q.q) {
-      const like = `%${q.q}%`;
-      query = query.where((eb) => eb.or([eb('code', 'like', like), eb('name', 'like', like)]));
-    }
-    const rows = await query.orderBy('code').execute();
-    return rows.map(view);
+  async list(q: { page: number; pageSize: number; sort?: string; q?: string; includeArchived?: boolean }) {
+    const filtered = () => {
+      let query = this.db.selectFrom('attributes').selectAll();
+      if (!q.includeArchived) query = query.where('archived_at', 'is', null);
+      if (q.q) {
+        const like = `%${q.q}%`;
+        query = query.where((eb) => eb.or([eb('code', 'like', like), eb('name', 'like', like)]));
+      }
+      return query;
+    };
+    const s = resolveSort(
+      q.sort,
+      { code: 'code', name: 'name', createdAt: 'created_at', updatedAt: 'updated_at' },
+      { column: 'code', direction: 'asc' },
+    );
+    const [rows, count] = await Promise.all([
+      filtered()
+        .orderBy(s.column, s.direction)
+        .orderBy('id')
+        .limit(q.pageSize)
+        .offset((q.page - 1) * q.pageSize)
+        .execute(),
+      filtered()
+        .select((eb) => eb.fn.countAll<number>().as('n'))
+        .executeTakeFirstOrThrow(),
+    ]);
+    return { data: rows.map(view), page: q.page, pageSize: q.pageSize, total: Number(count.n) };
   }
 
   async get(id: string) {

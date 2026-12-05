@@ -16,7 +16,7 @@ export interface CategoryNode extends Category {
 }
 
 export async function loadCategories(includeArchived = false): Promise<Category[]> {
-  return api.get<Category[]>('/categories', { includeArchived });
+  return api.getAll<Category>('/categories', { includeArchived });
 }
 
 export function buildTree(list: Category[]): CategoryNode[] {

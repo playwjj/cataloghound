@@ -80,7 +80,7 @@ onBeforeUnmount(() => timer && clearTimeout(timer));
 
 onMounted(async () => {
   await load();
-  if (can('inventory.read')) locations.value = await api.get('/locations', { includeArchived: true });
+  if (can('inventory.read')) locations.value = await api.getAll('/locations', { includeArchived: true });
 });
 </script>
 

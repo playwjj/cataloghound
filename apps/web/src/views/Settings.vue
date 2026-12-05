@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive } from 'vue';
+import { onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText } from '../api';
 import { display } from '../format';
@@ -13,6 +13,8 @@ const form = reactive({
   twoFactor: 'off' as 'off' | 'optional' | 'required',
 });
 const zones = (Intl as any).supportedValuesOf?.('timeZone') ?? ['UTC'];
+/** The settings response only carries the two-factor policy for settings managers. */
+const twoFactorKnown = ref(false);
 
 async function save() {
   if (form.twoFactor === 'required' && session.me?.twoFactor?.policy !== 'required' && !session.me?.twoFactor?.enabled) {
@@ -37,7 +39,11 @@ async function save() {
   }
 }
 
-onMounted(async () => Object.assign(form, await api.get('/settings')));
+onMounted(async () => {
+  const s = await api.get('/settings');
+  twoFactorKnown.value = 'twoFactor' in s;
+  Object.assign(form, s);
+});
 </script>
 
 <template>
@@ -56,7 +62,7 @@ onMounted(async () => Object.assign(form, await api.get('/settings')));
           <el-input-number v-model="form.completenessThreshold" :min="0" :max="100" /> <span class="muted">&nbsp;%</span>
         </el-form-item>
         <el-divider content-position="left">{{ t('Security') }}</el-divider>
-        <el-form-item :label="t('Two-factor sign-in')">
+        <el-form-item v-if="twoFactorKnown" :label="t('Two-factor sign-in')">
           <div>
             <el-radio-group v-model="form.twoFactor">
               <el-radio-button value="off">{{ t('Off') }}</el-radio-button>
@@ -70,6 +76,7 @@ onMounted(async () => Object.assign(form, await api.get('/settings')));
             </div>
           </div>
         </el-form-item>
+        <el-form-item v-else :label="t('Two-factor sign-in')"><span class="muted">{{ t('Managed by an administrator.') }}</span></el-form-item>
         <el-form-item v-if="can('settings.manage')"><el-button type="primary" @click="save">{{ t('Save') }}</el-button></el-form-item>
       </el-form>
     </el-card>

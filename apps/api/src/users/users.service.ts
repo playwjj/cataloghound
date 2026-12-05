@@ -78,7 +78,8 @@ export class UsersService {
   private async assertRoles(roleIds: string[]) {
     if (!roleIds.length) return;
     const found = await this.db.selectFrom('roles').select('id').where('id', 'in', roleIds).execute();
-    if (found.length !== new Set(roleIds).size) throw invalid('Unknown role id');
+    const unknown = [...new Set(roleIds)].filter((id) => !found.some((f) => f.id === id));
+    if (unknown.length) throw invalid('Unknown role id', { roleIds: unknown });
   }
 
   /** Assigning a super admin role requires being super admin. */

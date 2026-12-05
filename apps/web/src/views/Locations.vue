@@ -17,7 +17,7 @@ const form = reactive({
 });
 
 async function load() {
-  rows.value = await api.get('/locations', { includeArchived: showArchived.value });
+  rows.value = await api.getAll('/locations', { includeArchived: showArchived.value });
 }
 
 function openForm(l?: any) {

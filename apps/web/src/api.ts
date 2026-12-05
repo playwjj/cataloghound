@@ -44,6 +44,21 @@ export const api = {
       : '';
     return request<T>('GET', qs ? `${path}?${qs}` : path);
   },
+  /**
+   * Fetch every row of a paginated list endpoint ({ data, page, pageSize,
+   * total }) and return the rows as one array. For console dropdowns and
+   * trees that need the whole collection, not one page.
+   */
+  getAll: async <T = any>(path: string, query?: Record<string, unknown>): Promise<T[]> => {
+    const rows: T[] = [];
+    let page = 1;
+    for (;;) {
+      const res = await api.get<Page<T>>(path, { ...query, page, pageSize: 200 });
+      rows.push(...res.data);
+      if (rows.length >= res.total || res.data.length === 0) return rows;
+      page += 1;
+    }
+  },
   post: <T = any>(path: string, body: unknown = {}) => request<T>('POST', path, body),
   patch: <T = any>(path: string, body: unknown) => request<T>('PATCH', path, body),
   put: <T = any>(path: string, body: unknown) => request<T>('PUT', path, body),

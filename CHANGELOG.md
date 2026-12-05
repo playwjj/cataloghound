@@ -3,6 +3,17 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 1.4.0
+
+- Security: `GET /v1/settings` no longer hands the full settings to every signed-in caller. The full settings (including the global two-factor policy) now require the `settings.manage` permission; other authenticated callers - API tokens included - receive only the display subset (time zone, default currency, completeness threshold).
+- Security: `GET /v1/stats` and the dashboard now enforce the same permission: a caller without it gets 403 from both, instead of full statistics from one and an empty object from the other.
+- Security: files produced by export jobs can be downloaded only by the user who created the job or by an administrator; other operators no longer receive other users' export files.
+- OpenAPI accuracy: nullable string fields were systematically described as `{"type":"object"}` in `/v1/openapi.json` (the sync-settings currency was one visible case); they are now emitted as strings with `nullable: true`. Response schemas are declared for the main resources, the bearer scheme no longer claims JWT (API tokens are opaque `chk_...` strings), and the documentation endpoints (`/v1/openapi.json`, Swagger UI) require sign-in by default - set `API_DOCS_PUBLIC=true` to serve them without authentication.
+- Malformed JSON request bodies are rejected with 400 and a clean `invalid_json` error instead of a 422 validation error naming parser fragments; validation errors now consistently carry `details` (for example, unknown role ids on user create/update).
+- Breaking: list endpoints speak one language. Categories, locations, attributes and channel connections now return the standard paginated envelope (`data`, `page`, `pageSize`, `total`) with `page` / `pageSize` / `sort` parameters, like products and orders; small reference lists (roles, permissions, platforms, webhook topics and subscriptions, API tokens) stay bare arrays. Unknown query parameters are handled consistently within each family.
+- Scalar fields accept either of their two JSON spellings consistently: a price amount may be given as a string or a number, and a movement quantity as a number or an integer string.
+- Under the hood: this release is the API hardening batch rebased onto the v1.3.1 import completion work.
+
 ## 1.3.1
 
 - Shopify product pulls no longer compose one nested GraphQL query: variant media and inventory levels sat under the `variants(first: 250)` connection, the requested sizes multiplied, and the query cost 2048 against Shopify's 1000 single-query cap, failing product pulls on real stores (mock-based tests cannot see query cost). Variant images now come from the variant's scalar image field, and product media plus per-location stock are fetched through separate flat `nodes(ids:)` queries and merged before mapping - every query measures in the low hundreds at most.

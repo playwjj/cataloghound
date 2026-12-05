@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { Actor } from '../auth/actor.js';
+import { can, type Actor } from '../auth/actor.js';
 import { AuditService, diff } from '../audit/audit.service.js';
 import { DATABASE, type Database } from '../db/database.js';
 import { invalid } from '../common/errors.js';
@@ -54,6 +54,18 @@ export class SettingsService {
       if (r.key in out) (out as any)[r.key] = JSON.parse(r.value);
     }
     return out;
+  }
+
+  /**
+   * What a caller may read: the full settings with settings.manage, otherwise
+   * the display subset (time zone, currency, completeness threshold). The
+   * two-factor policy is a security setting and is not disclosed further.
+   */
+  async viewFor(actor: Actor): Promise<Settings | Omit<Settings, 'twoFactor'>> {
+    const all = await this.get();
+    if (can(actor, 'settings.manage')) return all;
+    const { timezone, defaultCurrency, completenessThreshold } = all;
+    return { timezone, defaultCurrency, completenessThreshold };
   }
 
   async update(actor: Actor, patch: Partial<Settings>): Promise<Settings> {

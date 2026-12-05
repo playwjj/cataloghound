@@ -46,7 +46,7 @@ const form = reactive({
 const platform = computed(() => platforms.value.find((p) => p.platform === form.platform));
 
 async function load() {
-  rows.value = await api.get('/channels/connections', { includeArchived: showArchived.value });
+  rows.value = await api.getAll('/channels/connections', { includeArchived: showArchived.value });
 }
 
 /** Tiny markdown subset for setup guides: **bold**, `code`, line breaks. Input is escaped first. */

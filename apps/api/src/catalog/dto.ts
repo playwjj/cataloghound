@@ -43,7 +43,7 @@ export class CreateAttributeDto {
   @ApiProperty() @IsString() @Matches(CODE) code: string;
   @ApiProperty() @IsString() @MinLength(1) @MaxLength(255) name: string;
   @ApiProperty({ enum: ATTRIBUTE_TYPES }) @IsIn(ATTRIBUTE_TYPES) type: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(32) unit?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() @MaxLength(32) unit?: string | null;
   @ApiPropertyOptional({ type: [AttributeOptionDto] })
   @IsOptional()
   @IsArray()
@@ -55,12 +55,12 @@ export class CreateAttributeDto {
   @ValidateNested()
   @Type(() => AttributeRulesDto)
   rules?: AttributeRulesDto;
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(1024) description?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() @MaxLength(1024) description?: string | null;
 }
 
 export class UpdateAttributeDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(255) name?: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(32) unit?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() @MaxLength(32) unit?: string | null;
   @ApiPropertyOptional({ type: [AttributeOptionDto] })
   @IsOptional()
   @IsArray()
@@ -72,10 +72,10 @@ export class UpdateAttributeDto {
   @ValidateNested()
   @Type(() => AttributeRulesDto)
   rules?: AttributeRulesDto;
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(1024) description?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() @MaxLength(1024) description?: string | null;
 }
 
-export class AttributeListQuery {
+export class AttributeListQuery extends PageQuery {
   @ApiPropertyOptional() @IsOptional() @IsString() q?: string;
   @ApiPropertyOptional() @IsOptional() @Transform(toBoolean) @IsBoolean() includeArchived?: boolean;
 }
@@ -85,20 +85,20 @@ export class AttributeListQuery {
 export class CreateCategoryDto {
   @ApiProperty() @IsString() @Matches(CODE) code: string;
   @ApiProperty() @IsString() @MinLength(1) @MaxLength(255) name: string;
-  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() parentId?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() parentId?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsInt() position?: number;
 }
 
 export class UpdateCategoryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(255) name?: string;
-  @ApiPropertyOptional({ nullable: true, description: 'Move under another parent; null = root' })
+  @ApiPropertyOptional({ type: 'string', nullable: true, description: 'Move under another parent; null = root' })
   @IsOptional()
   @IsString()
   parentId?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsInt() position?: number;
 }
 
-export class CategoryListQuery {
+export class CategoryListQuery extends PageQuery {
   @ApiPropertyOptional() @IsOptional() @Transform(toBoolean) @IsBoolean() includeArchived?: boolean;
 }
 
@@ -130,16 +130,16 @@ export class ProductOptionDto {
 export class CreateProductDto {
   @ApiProperty({ description: 'Internal product code, unique' }) @IsString() @Matches(CODE) code: string;
   @ApiProperty() @IsString() @MinLength(1) @MaxLength(255) name: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(128) brand?: string | null;
-  @ApiPropertyOptional() @IsOptional() @IsString() categoryId?: string | null;
-  @ApiPropertyOptional({ description: 'Rich text (HTML)' }) @IsOptional() @IsString() description?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() @MaxLength(128) brand?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() categoryId?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true, description: 'Rich text (HTML)' }) @IsOptional() @IsString() description?: string | null;
   @ApiPropertyOptional({ type: [ProductOptionDto] })
   @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => ProductOptionDto)
   options?: ProductOptionDto[];
-  @ApiPropertyOptional({ description: 'attribute code -> value' })
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'attribute code -> value' })
   @IsOptional()
   @IsObject()
   attributes?: Record<string, unknown>;
@@ -150,16 +150,16 @@ export class UpdateProductDto {
   @IsInt()
   lockVersion: number;
   @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(255) name?: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(128) brand?: string | null;
-  @ApiPropertyOptional() @IsOptional() @IsString() categoryId?: string | null;
-  @ApiPropertyOptional() @IsOptional() @IsString() description?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() @MaxLength(128) brand?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() categoryId?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() description?: string | null;
   @ApiPropertyOptional({ type: [ProductOptionDto] })
   @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => ProductOptionDto)
   options?: ProductOptionDto[];
-  @ApiPropertyOptional({ description: 'attribute code -> value; null clears' })
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'attribute code -> value; null clears' })
   @IsOptional()
   @IsObject()
   attributes?: Record<string, unknown>;
@@ -167,9 +167,12 @@ export class UpdateProductDto {
 
 export class BatchUpdateDto {
   @ApiProperty({ type: [String] }) @IsArray() @IsString({ each: true }) ids: string[];
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(128) brand?: string | null;
-  @ApiPropertyOptional() @IsOptional() @IsString() categoryId?: string | null;
-  @ApiPropertyOptional() @IsOptional() @IsObject() attributes?: Record<string, unknown>;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() @MaxLength(128) brand?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() categoryId?: string | null;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'Attribute values by code (free-form)' })
+  @IsOptional()
+  @IsObject()
+  attributes?: Record<string, unknown>;
 }
 
 export class PublishDto {
@@ -196,26 +199,26 @@ export class CreateVariantDto {
   @Matches(/^[A-Za-z0-9][A-Za-z0-9_.\-/]{0,63}$/)
   sku: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(255) title?: string;
-  @ApiPropertyOptional({ example: { Color: 'Red', Size: 'M' } })
+  @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string' }, example: { Color: 'Red', Size: 'M' } })
   @IsOptional()
   @IsObject()
   optionValues?: Record<string, string>;
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(64) barcode?: string | null;
-  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) weightGrams?: number | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() @MaxLength(64) barcode?: string | null;
+  @ApiPropertyOptional({ type: 'integer', nullable: true }) @IsOptional() @IsInt() @Min(0) weightGrams?: number | null;
   @ApiPropertyOptional() @IsOptional() @IsInt() position?: number;
 }
 
 export class UpdateVariantDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(255) title?: string;
-  @ApiPropertyOptional() @IsOptional() @IsObject() optionValues?: Record<string, string>;
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(64) barcode?: string | null;
-  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) weightGrams?: number | null;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string' } }) @IsOptional() @IsObject() optionValues?: Record<string, string>;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() @MaxLength(64) barcode?: string | null;
+  @ApiPropertyOptional({ type: 'integer', nullable: true }) @IsOptional() @IsInt() @Min(0) weightGrams?: number | null;
   @ApiPropertyOptional() @IsOptional() @IsInt() position?: number;
 }
 
 export class ProductMediaItemDto {
   @ApiProperty() @IsString() assetId: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() variantId?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() variantId?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() isPrimary?: boolean;
 }
 
@@ -232,5 +235,5 @@ export class MediaListQuery extends PageQuery {
 }
 
 export class UpdateMediaDto {
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(512) alt?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() @MaxLength(512) alt?: string | null;
 }

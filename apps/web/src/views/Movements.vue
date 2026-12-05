@@ -19,7 +19,7 @@ function search() {
 const locName = (id: string) => locations.value.find((l) => l.id === id)?.name ?? id;
 
 onMounted(async () => {
-  locations.value = await api.get('/locations', { includeArchived: true });
+  locations.value = await api.getAll('/locations', { includeArchived: true });
   load();
 });
 </script>

@@ -1,5 +1,5 @@
 import { Body, Controller, Module, OnModuleInit, Post, UploadedFile } from '@nestjs/common';
-import { ApiBody, ApiConsumes, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiConsumes, ApiCreatedResponse, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsIn, IsObject, IsOptional } from 'class-validator';
 import { can, CurrentActor, type Actor } from '../auth/actor.js';
@@ -7,6 +7,7 @@ import { CatalogModule } from '../catalog/catalog.module.js';
 import { ApiError, invalid } from '../common/errors.js';
 import { IdempotentUpload } from '../common/idempotency.interceptor.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
+import { JobView } from '../common/responses.js';
 import { JobsService } from '../jobs/jobs.service.js';
 import { PricingModule } from '../pricing/pricing.module.js';
 import { HttpStatus } from '@nestjs/common';
@@ -51,6 +52,8 @@ class ImportDto {
 class ExportDto {
   @ApiProperty({ enum: ENTITIES }) @IsIn(ENTITIES) entity!: Entity;
   @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: { type: 'string' },
     description: 'products: {status, categoryId}; inventory: {locationId}; prices: {currency}',
   })
   @IsOptional()
@@ -71,6 +74,7 @@ export class TransferController {
   constructor(private readonly jobs: JobsService) {}
 
   @Post('imports')
+  @ApiCreatedResponse({ type: JobView })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {
@@ -104,6 +108,7 @@ export class TransferController {
   }
 
   @Post('exports')
+  @ApiCreatedResponse({ type: JobView })
   async export(@CurrentActor() actor: Actor, @Body() dto: ExportDto) {
     requirePermission(actor, READ_PERMISSION[dto.entity]);
     const filters: Record<string, string> = {};

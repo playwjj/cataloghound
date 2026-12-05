@@ -32,7 +32,7 @@ function fulfillmentTag(s: string) {
 }
 
 onMounted(async () => {
-  connections.value = await api.get('/channels/connections', { includeArchived: true }).catch(() => []);
+  connections.value = await api.getAll('/channels/connections', { includeArchived: true }).catch(() => []);
   load();
 });
 </script>

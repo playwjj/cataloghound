@@ -52,7 +52,7 @@ async function runVerify() {
 const locName = (id: string) => locations.value.find((l) => l.id === id)?.name ?? id;
 
 onMounted(async () => {
-  locations.value = await api.get('/locations');
+  locations.value = await api.getAll('/locations');
   await load();
   if (route.query.q) openSku(route.query.q as string).catch(() => {});
 });

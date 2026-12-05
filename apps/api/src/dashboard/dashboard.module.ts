@@ -1,7 +1,9 @@
-import { Controller, Get, Inject, Module } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { Controller, Get, HttpStatus, Inject, Module } from '@nestjs/common';
+import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { sql } from 'kysely';
 import { can, CurrentActor, type Actor } from '../auth/actor.js';
+import { ApiError } from '../common/errors.js';
+import { ApiErrorResponses, DashboardView } from '../common/responses.js';
 import { ChannelsModule } from '../channels/channels.module.js';
 import { ConnectionsService } from '../channels/connections.service.js';
 import { APP_CONFIG, secretKeyWarning, type AppConfig } from '../config.js';
@@ -32,6 +34,7 @@ function addMoney(a: string, b: string) {
  * when the caller may see that area.
  */
 @ApiTags('system')
+@ApiErrorResponses()
 @Controller('dashboard')
 export class DashboardController {
   constructor(
@@ -43,6 +46,7 @@ export class DashboardController {
   ) {}
 
   @Get()
+  @ApiOkResponse({ type: DashboardView })
   async overview(@CurrentActor() actor: Actor) {
     const out: Record<string, unknown> = {};
     if (can(actor, 'inventory.read')) out.inventory = await this.inventory();
@@ -54,6 +58,13 @@ export class DashboardController {
       const warnings: string[] = [];
       if (secretKeyWarning(this.cfg.secretKey)) warnings.push('secret_key_placeholder');
       out.system = { warnings };
+    }
+    // Like /stats (catalog.read), the overview answers 403 when the caller
+    // holds none of the permissions its sections need — never an empty 200.
+    if (Object.keys(out).length === 0) {
+      throw new ApiError(HttpStatus.FORBIDDEN, 'forbidden', 'Missing permission', {
+        missing: ['inventory.read', 'orders.read', 'customers.read', 'sync.operate', 'channels.manage', 'webhooks.manage', 'settings.manage'],
+      });
     }
     return out;
   }

@@ -196,6 +196,11 @@ export class JobsService {
 
   async file(actor: Actor, id: string) {
     const j = await this.row(actor, id);
+    // Export files can carry the whole library, so downloading one is tighter
+    // than seeing the job: only the creator or an admin-level user
+    // (users.manage) may, even though sync operators and auditors can see
+    // the job itself. 404, as for jobs the caller cannot see at all.
+    if (j.created_by_id !== actor.id && !can(actor, 'users.manage')) throw notFound('Job output file');
     if (!j.file_key || !j.file_key.startsWith('exports/')) throw notFound('Job output file');
     return { path: this.filePath(j.file_key), filename: j.file_key.split('/').pop()!.replace(/^[0-9A-Z]{26}-/, '') };
   }

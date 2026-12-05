@@ -381,6 +381,7 @@ export class SyncJobs {
         }
         if (productIds.length === 1) {
           const n = await this.productSync.link(run, productIds[0]!, remote, ours);
+          await this.backfillLinked(run, productIds[0]!, remote, ours);
           // Remember the channel values as the agreed base: the next push only sends what we change.
           await this.seedState(run, productIds[0]!, remote, ours);
           await this.seedStock(run, remote, ours);
@@ -427,23 +428,53 @@ export class SyncJobs {
     await this.base.saveState(run.connection.id, 'product', productId, { fields, pins: {} });
   }
 
+  /**
+   * Resolve the library category for a channel product: the channel
+   * taxonomy path when there is one (Shopify taxonomy category,
+   * WooCommerce category chain), find-or-created level by level; otherwise
+   * the channel's free-text product type as a single level. Collections
+   * are merchandising, never a category.
+   */
+  private async resolveCategoryId(run: SyncRun, remote: RemoteProduct): Promise<string | undefined> {
+    const actor = { ...SYSTEM_ACTOR, name: `sync: ${run.connection.name}` };
+    const path = (remote.categoryPath ?? []).map((s) => s.trim()).filter(Boolean);
+    const names = path.length ? path : remote.productType ? [remote.productType] : null;
+    if (!names) return undefined;
+    try {
+      return (await this.categories.ensurePath(actor, names)).id;
+    } catch (e) {
+      await run.ctx.log('warn', `${remote.title}: category "${names.join(' > ')}" not applied: ${message(e)}`);
+      return undefined;
+    }
+  }
+
+  /**
+   * Fill in what linking leaves behind for an already-linked product: the
+   * category and the images the channel holds, each only where the library
+   * product has none of its own yet (importMedia already guards the media
+   * side). Stock seeding on link is separate (seedStock). A backfill
+   * failure is logged, never fatal to the link run.
+   */
+  private async backfillLinked(run: SyncRun, productId: string, remote: RemoteProduct, ours: Array<{ id: string; sku: string }>) {
+    const row = await this.db.selectFrom('products').select(['category_id']).where('id', '=', productId).executeTakeFirst();
+    if (row && !row.category_id) {
+      const categoryId = await this.resolveCategoryId(run, remote);
+      if (categoryId) {
+        const actor = { ...SYSTEM_ACTOR, name: `sync: ${run.connection.name}` };
+        try {
+          await this.products.update(actor, productId, null, { categoryId });
+        } catch (e) {
+          await run.ctx.log('warn', `${remote.title}: category backfill failed: ${message(e)}`);
+        }
+      }
+    }
+    await this.importMedia(run, productId, remote, ours);
+  }
+
   /** Create a draft product from a platform product and link it. */
   private async importRemote(run: SyncRun, remote: RemoteProduct) {
     const actor = { ...SYSTEM_ACTOR, name: `sync: ${run.connection.name}` };
-    // Category: the channel taxonomy path when there is one (Shopify
-    // taxonomy category, WooCommerce category chain); otherwise the
-    // channel's free-text product type as a single level. Collections are
-    // merchandising, never a category.
-    let categoryId: string | undefined;
-    const path = (remote.categoryPath ?? []).map((s) => s.trim()).filter(Boolean);
-    const names = path.length ? path : remote.productType ? [remote.productType] : null;
-    if (names) {
-      try {
-        categoryId = (await this.categories.ensurePath(actor, names)).id;
-      } catch (e) {
-        await run.ctx.log('warn', `${remote.title}: category "${names.join(' > ')}" not applied: ${message(e)}`);
-      }
-    }
+    const categoryId = await this.resolveCategoryId(run, remote);
     const base = (remote.variants[0]?.sku || remote.externalId).toUpperCase().replace(/[^A-Z0-9._-]/g, '-').slice(0, 50);
     let code = base;
     for (let n = 2; await this.db.selectFrom('products').select('id').where('code', '=', code).executeTakeFirst(); n++) {

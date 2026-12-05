@@ -3,6 +3,11 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 1.3.1
+
+- Shopify product pulls no longer compose one nested GraphQL query: variant media and inventory levels sat under the `variants(first: 250)` connection, the requested sizes multiplied, and the query cost 2048 against Shopify's 1000 single-query cap, failing product pulls on real stores (mock-based tests cannot see query cost). Variant images now come from the variant's scalar image field, and product media plus per-location stock are fetched through separate flat `nodes(ids:)` queries and merged before mapping - every query measures in the low hundreds at most.
+- Linking an existing store now backfills the category and the images for already-linked products that have none in the library yet; previously only newly imported products received them, so products linked before 1.3.0 kept an empty category and no images.
+
 ## 1.3.0
 
 - Channel imports now bring product images with them: images are downloaded into the media library in channel order (first image primary, variant assignments kept where the channel provides them), deduplicated by content, and a failed download is logged and skipped instead of failing the import.

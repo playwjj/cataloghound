@@ -4,9 +4,9 @@ import { after, before, describe, it } from 'node:test';
 import type { INestApplication } from '@nestjs/common';
 import { Client, resetDatabase, startApp, testEnv, waitJob } from './helpers.js';
 import { AdapterRegistry } from '../src/channels/adapters.js';
-import type { ChannelOrder } from '../src/channels/model.js';
+import type { ChannelOrder, RemoteProduct } from '../src/channels/model.js';
 import { FAKE_SECRET as SECRET, fakeAdapter, store } from './fake-channel.js';
-import { productSetInput, ShopifyClient, toChannelOrder, verifyShopifyWebhook } from '../src/channels/shopify.js';
+import { PRODUCT_FIELDS, productSetInput, ShopifyClient, toChannelOrder, VARIANT_FIELDS, verifyShopifyWebhook } from '../src/channels/shopify.js';
 import { toWooOrder, verifyWooWebhook, WooClient, wooPrices } from '../src/channels/woocommerce.js';
 import { decideField } from '../src/sync/product-sync.js';
 import { lineTargets } from '../src/orders/orders.service.js';
@@ -224,8 +224,26 @@ describe('sync rules (unit)', () => {
 // ------------------------------------------------------------ integration
 
 describe('channel adapters map import data (unit)', () => {
+  it('shopify: the main product query nests no connections under variants (query cost)', () => {
+    // Regression guard for the v1.3.0 blow-up: connections nested under
+    // variants(first: 250) multiply the requested sizes - the composed
+    // query measured cost 2048 against Shopify's 1000 cap on a real store,
+    // while mock-based tests stayed green. Variant fields stay scalar-only
+    // (the image is a single object, not a connection); product media and
+    // per-location stock arrive through separate nodes(ids:) queries.
+    assert.ok(!VARIANT_FIELDS.includes('('), 'variant fields must not open any connection');
+    const variantBlock = PRODUCT_FIELDS.slice(PRODUCT_FIELDS.indexOf('variants('));
+    assert.ok(!variantBlock.includes('media('), 'no media connection under variants');
+    assert.ok(!variantBlock.includes('inventoryLevels('), 'no inventory levels under variants');
+    assert.ok(!PRODUCT_FIELDS.includes('media('), 'product media is fetched separately, not in the main query');
+  });
+
   it('shopify: taxonomy path, media with variant links, per-location stock', async () => {
-    const payload = {
+    // The adapter now issues three queries per page: the main product
+    // query (no media, no levels), then flat nodes(ids:) queries for
+    // product media and for inventory levels. The stub dispatches on the
+    // query text, like the real API would shape its answers.
+    const mainPayload = {
       data: {
         products: {
           pageInfo: { hasNextPage: false, endCursor: null },
@@ -239,12 +257,6 @@ describe('channel adapters map import data (unit)', () => {
               status: 'ACTIVE',
               category: { fullName: 'Apparel & Accessories > Clothing > Shirts & Tops' },
               options: [],
-              media: {
-                nodes: [
-                  { id: 'gid://shopify/MediaImage/1', alt: 'front', image: { url: 'https://cdn.example/tee.jpg' } },
-                  { id: 'gid://shopify/MediaImage/2', alt: null, image: { url: 'https://cdn.example/tee-red.jpg' } },
-                ],
-              },
               variants: {
                 nodes: [
                   {
@@ -255,18 +267,25 @@ describe('channel adapters map import data (unit)', () => {
                     compareAtPrice: null,
                     barcode: null,
                     selectedOptions: [{ name: 'Color', value: 'Red' }],
-                    media: { nodes: [{ id: 'gid://shopify/MediaImage/2' }] },
+                    image: { id: 'gid://shopify/ProductImage/2', url: 'https://cdn.example/tee-red.jpg' },
                     inventoryItem: {
                       id: 'gid://shopify/InventoryItem/1',
                       measurement: { weight: { value: 200, unit: 'GRAMS' } },
-                      inventoryLevels: {
-                        nodes: [
-                          {
-                            location: { id: 'gid://shopify/Location/1' },
-                            quantities: [{ name: 'available', quantity: 9 }],
-                          },
-                        ],
-                      },
+                    },
+                  },
+                  {
+                    id: 'gid://shopify/ProductVariant/2',
+                    sku: 'TEE-BLUE',
+                    title: 'Blue',
+                    price: '11.00',
+                    compareAtPrice: null,
+                    barcode: null,
+                    selectedOptions: [{ name: 'Color', value: 'Blue' }],
+                    // Not part of the product media below: appended as its own image.
+                    image: { id: 'gid://shopify/ProductImage/3', url: 'https://cdn.example/tee-blue.jpg' },
+                    inventoryItem: {
+                      id: 'gid://shopify/InventoryItem/2',
+                      measurement: { weight: { value: 210, unit: 'GRAMS' } },
                     },
                   },
                 ],
@@ -276,20 +295,64 @@ describe('channel adapters map import data (unit)', () => {
         },
       },
     };
+    const mediaPayload = {
+      data: {
+        nodes: [
+          {
+            id: 'gid://shopify/Product/1',
+            media: {
+              nodes: [
+                { id: 'gid://shopify/MediaImage/1', alt: 'front', image: { url: 'https://cdn.example/tee.jpg' } },
+                { id: 'gid://shopify/MediaImage/2', alt: null, image: { url: 'https://cdn.example/tee-red.jpg' } },
+              ],
+            },
+          },
+        ],
+      },
+    };
+    const levelsPayload = {
+      data: {
+        nodes: [
+          {
+            id: 'gid://shopify/InventoryItem/1',
+            inventoryLevels: {
+              nodes: [{ location: { id: 'gid://shopify/Location/1' }, quantities: [{ name: 'available', quantity: 9 }] }],
+            },
+          },
+          {
+            id: 'gid://shopify/InventoryItem/2',
+            inventoryLevels: {
+              nodes: [{ location: { id: 'gid://shopify/Location/1' }, quantities: [{ name: 'available', quantity: 4 }] }],
+            },
+          },
+        ],
+      },
+    };
+    const respond = (payload: unknown) => ({ ok: true, status: 200, json: async () => payload, text: async () => '' });
+    const fetchStub = async (_url: string, init: { body: string }) => {
+      const { query } = JSON.parse(init.body) as { query: string };
+      if (query.includes('media(first')) return respond(mediaPayload);
+      if (query.includes('inventoryLevels')) return respond(levelsPayload);
+      return respond(mainPayload);
+    };
     const client = new ShopifyClient(
       { connectionId: 'c1', settings: { shopDomain: 'demo.myshopify.com' }, credentials: { accessToken: 'tok' } },
       {
-        fetch: (async () => ({ ok: true, status: 200, json: async () => payload, text: async () => '' })) as any,
+        fetch: fetchStub as any,
         log: () => {},
       },
     );
     const { products } = await client.listProducts(null);
     const p = products[0]!;
     assert.deepEqual(p.categoryPath, ['Apparel & Accessories', 'Clothing', 'Shirts & Tops']);
-    assert.equal(p.images!.length, 2);
+    assert.equal(p.images!.length, 3);
     assert.deepEqual(p.images![0]!.variantExternalIds, []);
+    // The variant image is a ProductImage id, the media a MediaImage id:
+    // the assignment is matched by URL.
     assert.deepEqual(p.images![1]!.variantExternalIds, ['gid://shopify/ProductVariant/1']);
+    assert.deepEqual(p.images![2]!.variantExternalIds, ['gid://shopify/ProductVariant/2']);
     assert.deepEqual(p.variants[0]!.stock, [{ locationExternalId: 'gid://shopify/Location/1', quantity: 9 }]);
+    assert.deepEqual(p.variants[1]!.stock, [{ locationExternalId: 'gid://shopify/Location/1', quantity: 4 }]);
   });
 
   it('woo: category parent chain, variation image merge, default-location stock', async () => {
@@ -876,5 +939,91 @@ describe('import completeness (v1.3.0)', () => {
     const found = (await root.get('/v1/products?q=TYPE-1')).body.data[0];
     const detail = (await root.get(`/v1/products/${found.id}`)).body;
     assert.equal(detail.category.name, 'Hoodies');
+  });
+});
+
+describe('link backfill (v1.3.1)', () => {
+  it('fills category and images for linked products that have none, and leaves its own alone', async () => {
+    const { MediaService } = await import('../src/catalog/media.service.js');
+    const svc = app.get(MediaService);
+    const form = new FormData();
+    form.append('file', new Blob([Buffer.from('89504e470d0a1a0a44444444', 'hex')], { type: 'image/png' }), 'backfill.png');
+    const up = await root.req('POST', '/v1/media', form);
+    assert.equal(up.status, 201, JSON.stringify(up.body));
+    const pic = up.body as { id: string };
+    const picUrl = svc.signedUrl(pic.id, 'backfill.png')!.replace('https://pim.example.test', base);
+
+    // BACK-1: a library product with neither category nor media.
+    const p1 = await root.post('/v1/products', {
+      code: 'BACKP1',
+      name: 'Backfill one',
+      options: [{ name: 'Kind', values: ['A'] }],
+    });
+    await root.post(`/v1/products/${p1.body.id}/variants`, { sku: 'BACK-1', optionValues: { Kind: 'A' } });
+    // BACK-2: a library product with a category of its own.
+    const own = await root.post('/v1/categories', { code: 'OWN-CAT', name: 'OwnCat' });
+    assert.equal(own.status, 201, JSON.stringify(own.body));
+    const p2 = await root.post('/v1/products', {
+      code: 'BACKP2',
+      name: 'Backfill two',
+      categoryId: own.body.id,
+      options: [{ name: 'Kind', values: ['A'] }],
+    });
+    await root.post(`/v1/products/${p2.body.id}/variants`, { sku: 'BACK-2', optionValues: { Kind: 'A' } });
+
+    const remote = (externalId: string, sku: string, extra: Partial<RemoteProduct>): RemoteProduct => ({
+      externalId,
+      title: sku,
+      descriptionHtml: '',
+      vendor: '',
+      productType: '',
+      status: 'active',
+      options: [{ name: 'Kind', values: ['A'] }],
+      variants: [
+        {
+          externalId: `V-${sku}`,
+          inventoryItemExternalId: `II-${sku}`,
+          sku,
+          title: 'A',
+          optionValues: { Kind: 'A' },
+          price: '5.00',
+          compareAtPrice: null,
+          barcode: null,
+          weightGrams: null,
+        },
+      ],
+      ...extra,
+    });
+    store.products.set(
+      'P-BACK1',
+      remote('P-BACK1', 'BACK-1', {
+        categoryPath: ['Gear', 'Bags'],
+        images: [{ externalId: 'IMG-B1', url: picUrl, alt: null, variantExternalIds: ['V-BACK-1'] }],
+      }),
+    );
+    store.products.set('P-BACK2', remote('P-BACK2', 'BACK-2', { categoryPath: ['Other'] }));
+
+    const j = await job('/sync/link', {});
+    assert.ok(j.result.linked >= 2, JSON.stringify(j.result));
+
+    const d1 = (await root.get(`/v1/products/${p1.body.id}`)).body;
+    assert.equal(d1.category.name, 'Bags');
+    const cats = (await root.get('/v1/categories')).body as Array<{ id: string; name: string; parentId: string | null }>;
+    const gear = cats.find((c) => c.name === 'Gear')!;
+    assert.equal(cats.find((c) => c.name === 'Bags')!.parentId, gear.id);
+    assert.equal(d1.media.length, 1);
+    assert.equal(d1.media[0].assetId, pic.id);
+    const back1 = d1.variants.find((v: any) => v.sku === 'BACK-1');
+    assert.equal(d1.media[0].variantId, back1.id);
+
+    // A category the library already has is not the channel's to overwrite.
+    const d2 = (await root.get(`/v1/products/${p2.body.id}`)).body;
+    assert.equal(d2.category.name, 'OwnCat');
+
+    // A second link run changes nothing.
+    await job('/sync/link', {});
+    const again = (await root.get(`/v1/products/${p1.body.id}`)).body;
+    assert.equal(again.media.length, 1);
+    assert.equal(again.category.name, 'Bags');
   });
 });

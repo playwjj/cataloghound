@@ -30,16 +30,26 @@ const tokenCache = new Map<string, { token: string; expiresAt: number }>();
 
 const WEIGHT_TO_GRAMS: Record<string, number> = { GRAMS: 1, KILOGRAMS: 1000, OUNCES: 28.349523125, POUNDS: 453.59237 };
 
-const VARIANT_FIELDS = `id sku title price compareAtPrice barcode
+/**
+ * Query-cost discipline (Shopify caps a single query at cost 1000): the main
+ * product query must not nest connections under `variants(first: 250)` -
+ * variant media and inventory levels there multiply the requested sizes and
+ * the composed query measured cost 2048 on a real store. Variant images use
+ * the scalar `image` field; product media and per-location stock are fetched
+ * afterwards through flat `nodes(ids:)` queries (see enrich below), which
+ * measure in the tens. Measured on a real store (2026-12-05): product list
+ * page 302, single product 50, media batch ~17, levels batch ~21.
+ */
+export const VARIANT_FIELDS = `id sku title price compareAtPrice barcode
   selectedOptions { name value }
-  media(first: 10) { nodes { id } }
-  inventoryItem { id measurement { weight { value unit } }
-    inventoryLevels(first: 25) { nodes { location { id } quantities(names: ["available"]) { name quantity } } } }`;
-const PRODUCT_FIELDS = `id title descriptionHtml vendor productType status
+  image { id url }
+  inventoryItem { id measurement { weight { value unit } } }`;
+export const PRODUCT_FIELDS = `id title descriptionHtml vendor productType status
   category { fullName }
   options { name optionValues { name } }
-  media(first: 50) { nodes { id alt ... on MediaImage { image { url } } } }
   variants(first: 250) { nodes { ${VARIANT_FIELDS} } }`;
+const MEDIA_FIELDS = `media(first: 50) { nodes { id alt ... on MediaImage { image { url } } } }`;
+const LEVELS_FIELDS = `inventoryLevels(first: 25) { nodes { location { id } quantities(names: ["available"]) { name quantity } } }`;
 
 const ADDRESS_FIELDS = 'name firstName lastName company address1 address2 city province provinceCode zip countryCodeV2 phone';
 
@@ -68,14 +78,30 @@ function q(value: string) {
 
 const money = (v: { shopMoney?: { amount?: string } } | null | undefined) => v?.shopMoney?.amount ?? '0';
 
+/** CDN URLs identify the same image across the media and variant-image views. */
+const imageKey = (url: string) => url.split('?')[0]!;
+
 export function toRemoteProduct(p: any): RemoteProduct {
-  // Media id -> the variants it is assigned to (variant images).
+  // Media id -> the variants it is assigned to (variant images). A variant's
+  // own image is a ProductImage while product media are MediaImage nodes -
+  // different id spaces - so assignments are matched by image URL. A variant
+  // image that is not part of the product media (the channel is
+  // authoritative, so be safe) is appended as an image of its own.
+  const mediaIdByUrl = new Map<string, string>();
+  for (const m of p.media?.nodes ?? []) {
+    if (m.image?.url) mediaIdByUrl.set(imageKey(m.image.url), m.id);
+  }
   const mediaVariants = new Map<string, string[]>();
+  const orphanImages: Array<{ id: string; url: string; variantId: string }> = [];
   for (const v of p.variants?.nodes ?? []) {
-    for (const m of v.media?.nodes ?? []) {
-      const list = mediaVariants.get(m.id) ?? [];
+    if (!v.image?.url) continue;
+    const mediaId = mediaIdByUrl.get(imageKey(v.image.url));
+    if (mediaId) {
+      const list = mediaVariants.get(mediaId) ?? [];
       list.push(v.id);
-      mediaVariants.set(m.id, list);
+      mediaVariants.set(mediaId, list);
+    } else {
+      orphanImages.push({ id: v.image.id, url: v.image.url, variantId: v.id });
     }
   }
   return {
@@ -117,14 +143,17 @@ export function toRemoteProduct(p: any): RemoteProduct {
           : {}),
       };
     }),
-    images: (p.media?.nodes ?? [])
-      .filter((m: any) => m.image?.url)
-      .map((m: any) => ({
-        externalId: m.id,
-        url: m.image.url as string,
-        alt: m.alt ?? null,
-        variantExternalIds: mediaVariants.get(m.id) ?? [],
-      })),
+    images: [
+      ...(p.media?.nodes ?? [])
+        .filter((m: any) => m.image?.url)
+        .map((m: any) => ({
+          externalId: m.id,
+          url: m.image.url as string,
+          alt: m.alt ?? null,
+          variantExternalIds: mediaVariants.get(m.id) ?? [],
+        })),
+      ...orphanImages.map((o) => ({ externalId: o.id, url: o.url, alt: null, variantExternalIds: [o.variantId] })),
+    ],
     // The taxonomy category's full name is the path, root first ("A > B > C").
     ...(typeof p.category?.fullName === 'string' && p.category.fullName
       ? { categoryPath: p.category.fullName.split('>').map((s: string) => s.trim()).filter(Boolean) }
@@ -307,13 +336,53 @@ export class ShopifyClient implements ChannelClient {
     return d.locations.nodes.filter((l: any) => l.isActive !== false).map((l: any) => ({ id: l.id, name: l.name }));
   }
 
+  /**
+   * Attach what the main product query deliberately leaves out (see the
+   * cost note at PRODUCT_FIELDS): product media and per-location variant
+   * stock, fetched with flat `nodes(ids:)` queries and merged into the raw
+   * product payloads so toRemoteProduct sees the same shape as before.
+   */
+  private async enrich(raw: any[]): Promise<RemoteProduct[]> {
+    if (!raw.length) return [];
+    await Promise.all([this.attachMedia(raw), this.attachStock(raw)]);
+    return raw.map(toRemoteProduct);
+  }
+
+  private async attachMedia(products: any[]) {
+    for (let i = 0; i < products.length; i += 100) {
+      const chunk = products.slice(i, i + 100);
+      const d = await this.gql(`query($ids: [ID!]!) { nodes(ids: $ids) { ... on Product { id ${MEDIA_FIELDS} } } }`, {
+        ids: chunk.map((p) => p.id),
+      });
+      const byId = new Map((d.nodes ?? []).filter(Boolean).map((n: any) => [n.id, n.media]));
+      for (const p of chunk) if (byId.has(p.id)) p.media = byId.get(p.id);
+    }
+  }
+
+  private async attachStock(products: any[]) {
+    const variants = products.flatMap((p) => p.variants?.nodes ?? []);
+    const itemIds = [...new Set(variants.map((v: any) => v.inventoryItem?.id).filter(Boolean))] as string[];
+    const levelsByItem = new Map<string, unknown>();
+    for (let i = 0; i < itemIds.length; i += 100) {
+      const d = await this.gql(
+        `query($ids: [ID!]!) { nodes(ids: $ids) { ... on InventoryItem { id ${LEVELS_FIELDS} } } }`,
+        { ids: itemIds.slice(i, i + 100) },
+      );
+      for (const n of d.nodes ?? []) if (n?.id) levelsByItem.set(n.id, n.inventoryLevels);
+    }
+    for (const v of variants) {
+      const levels = v.inventoryItem?.id ? levelsByItem.get(v.inventoryItem.id) : undefined;
+      if (levels) v.inventoryItem.inventoryLevels = levels;
+    }
+  }
+
   async fetchProduct(externalId: string) {
     const d = await this.gql(`query($id: ID!) { product(id: $id) { ${PRODUCT_FIELDS} } }`, { id: externalId });
-    return d.product ? toRemoteProduct(d.product) : null;
+    return d.product ? (await this.enrich([d.product]))[0]! : null;
   }
 
   async findProductsBySku(skus: string[]) {
-    const found = new Map<string, RemoteProduct>();
+    const found = new Map<string, any>();
     for (let i = 0; i < skus.length; i += 25) {
       const query = skus
         .slice(i, i + 25)
@@ -323,9 +392,9 @@ export class ShopifyClient implements ChannelClient {
         `query($q: String!) { productVariants(first: 250, query: $q) { nodes { sku product { ${PRODUCT_FIELDS} } } } }`,
         { q: query },
       );
-      for (const v of d.productVariants.nodes) if (v.product) found.set(v.product.id, toRemoteProduct(v.product));
+      for (const v of d.productVariants.nodes) if (v.product) found.set(v.product.id, v.product);
     }
-    return [...found.values()];
+    return this.enrich([...found.values()]);
   }
 
   async listProducts(cursor: string | null) {
@@ -334,7 +403,7 @@ export class ShopifyClient implements ChannelClient {
       { after: cursor },
     );
     return {
-      products: d.products.nodes.map(toRemoteProduct),
+      products: await this.enrich(d.products.nodes),
       next: d.products.pageInfo.hasNextPage ? d.products.pageInfo.endCursor : null,
     };
   }

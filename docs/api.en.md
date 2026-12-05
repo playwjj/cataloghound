@@ -1,0 +1,350 @@
+# API Guide
+
+> English version. The [Chinese original](api.md) is canonical.
+> Companion docs: [Proposal](proposal.md), [Architecture and Authorisation](architecture-auth.md), [Deployment and Releases](deployment.en.md), [Outbound Webhooks](webhooks.md)
+
+CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v1.4.x (verified on v1.4.1).
+
+## 1. Overview
+
+- Base path: every endpoint lives under `/v1`, e.g. `https://<your-domain>/v1/products`. Requests and responses are JSON (file uploads use `multipart/form-data`; file downloads excepted).
+- Online OpenAPI: every instance serves its own machine-readable spec and browsing UI —
+  - `GET /v1/openapi.json`: the full OpenAPI 3.0 document;
+  - `GET /v1/docs`: Swagger UI.
+  - Both **require sign-in by default** (session cookie or API token); anonymous access returns 401. Set the environment variable `API_DOCS_PUBLIC=true` to make them public again (e.g. for debugging on a private network).
+- Field-level detail is not repeated here: parameters, request bodies and response shapes (including response schemas for the main resources) are all in the OpenAPI document. This guide provides the grouped index in section 8.
+
+## 2. Authentication
+
+Two kinds of identity; use either:
+
+### Session cookie (browser / admin console)
+
+`POST /v1/auth/login` with username and password sets a session cookie (`ch_session`, HttpOnly + Secure + SameSite=Strict — use HTTPS). The response body carries `expiresAt` (sessions last 12 hours). If the account has two-factor authentication enabled, follow up with `POST /v1/auth/login/second-factor` to submit the code.
+
+Forced password change: a newly created administrator, or one whose password was reset, carries the `mustChangePassword` flag. Until the password is changed, every call except the password endpoint returns `403` (code `password_change_required`). Call `PUT /v1/auth/password` first.
+
+### API tokens (programmatic access)
+
+- A token is an opaque random string shaped like `chk_...` (not a JWT); the server stores only a hash. Send it as `Authorization: Bearer chk_...`.
+- Create tokens in the console or via `POST /v1/api-tokens` (requires `tokens.manage`). **The full token is shown exactly once, in the creation response**; afterwards only its prefix is visible. If you lose it, revoke it (`DELETE /v1/api-tokens/{id}`) and create a new one.
+- A token's permissions are the set of permission points chosen at creation, and must be a **subset of the creator's own permissions**. An optional `expiresAt` makes the token expire automatically.
+- Tokens and session users pass through the same permission checks; everything below about permissions applies to both.
+
+### Reading the permission annotations in OpenAPI
+
+Each operation in the spec carries one of two extension fields:
+
+- `x-required-permissions: ["catalog.read", ...]`: the caller must hold all listed permission points;
+- `x-public: true`: a public endpoint (login, health check, signed media links, inbound webhooks) — no sign-in needed;
+- Neither field: any signed-in caller may use it, but a few endpoints run additional checks in the handler — those special cases are named one by one in section 3, which is authoritative for them.
+
+## 3. Permission Model at a Glance
+
+Authorisation is layered: identity (user or token) → role / permission set → **permission points**. There are 20 permission points in total:
+
+| Permission | Meaning |
+|---|---|
+| `catalog.read` | View the product library |
+| `catalog.write` | Edit products, variants and media |
+| `catalog.publish` | Publish product versions |
+| `catalog.structure` | Manage categories, attributes and templates |
+| `inventory.read` | View inventory, the ledger and locations |
+| `inventory.write` | Record inventory movements (receive, count, ship…) |
+| `inventory.locations` | Manage locations (warehouses) |
+| `pricing.write` | Edit prices |
+| `sync.operate` | Trigger sync jobs and resolve conflicts |
+| `orders.read` | View orders pulled from channels |
+| `orders.fulfill` | Mark orders fulfilled and send tracking to the channel |
+| `customers.read` | View customers and their contact details |
+| `customers.write` | Edit customer tags and notes |
+| `webhooks.manage` | Manage outbound webhooks |
+| `channels.manage` | Manage channel connections and credentials |
+| `users.manage` | Manage administrators |
+| `roles.manage` | Manage roles and permissions |
+| `tokens.manage` | Manage API tokens |
+| `audit.read` | View the audit log |
+| `settings.manage` | Manage system settings |
+
+Six preset roles (custom roles and combinations can be defined in the console):
+
+| Role | Permissions |
+|---|---|
+| `super_admin` | Everything (`*`) |
+| `admin` | All 19 except `roles.manage` (role management is reserved to super_admin) |
+| `editor` | catalog.read / catalog.write / catalog.publish / pricing.write / inventory.read |
+| `warehouse` | catalog.read / inventory.read / inventory.write / orders.read / orders.fulfill |
+| `sync_operator` | catalog.read / inventory.read / orders.read / orders.fulfill / customers.read / sync.operate |
+| `readonly` | catalog.read / inventory.read / orders.read |
+
+Insufficient permission always returns `403`, with `details.missing` listing the missing permission points.
+
+### Special endpoints (not governed by a single permission point)
+
+- `GET /v1/settings`: holders of `settings.manage` get the **full** settings (including the global two-factor policy); every other authenticated caller gets only the display subset `{timezone, defaultCurrency, completenessThreshold}`. Writing settings (`PUT`) always requires `settings.manage`.
+- `GET /v1/dashboard`: gated per section — each data section needs its matching read permission (inventory.read / orders.read / customers.read / sync.operate / channels.manage / webhooks.manage / settings.manage) and you only receive the sections you may see. If you can see no section at all, the response is `403` (with `details.missing` listing all section permissions) — never an empty 200 shell.
+- Reading channel connections (list, detail, mappings, remote locations): either `channels.manage` **or** `sync.operate`. Writing and connection tests require `channels.manage`. Triggering sync (the sync/* endpoints) requires `sync.operate`.
+- The sync conflict list (`GET /v1/sync/conflicts`): `sync.operate` or `channels.manage`. `GET /v1/sync/summary` only needs sign-in, but its counts are always zero without one of those two permissions.
+- Jobs are **data-scoped**: a job is visible (list, detail, logs) only to its creator and to holders of `sync.operate` or `audit.read`; jobs you cannot see return 404 as if they did not exist. Downloading a job's output file (export CSVs, import receipts, …) is stricter: only the creator or a holder of `users.manage`; everyone else gets 404. Cancelling or retrying a job: the creator or a holder of `sync.operate`.
+- Imports and exports (`POST /v1/imports`, `/v1/exports`) check per entity: imports need the entity's write permission (products `catalog.write`, inventory `inventory.write`, prices `pricing.write`); exports need the read permission (products `catalog.read`, inventory `inventory.read`, prices `catalog.read`).
+
+## 4. Pagination and List Conventions
+
+All list endpoints follow exactly one of two conventions:
+
+### The paginated envelope family
+
+The response shape is always:
+
+```json
+{ "data": [ ... ], "page": 1, "pageSize": 20, "total": 137 }
+```
+
+Query parameters are always `page` (default 1), `pageSize` (default 20, maximum 200) and `sort` (a field name; prefix with `-` for descending, e.g. `sort=-updatedAt`; a field outside the endpoint's allow-list falls back to the default order rather than erroring), plus each endpoint's own filters (see the OpenAPI document).
+
+Endpoints: `GET /v1/products`, `/v1/categories`, `/v1/attributes`, `/v1/locations`, `/v1/media`, `/v1/users`, `/v1/audit-logs`, `/v1/prices`, `/v1/inventory/levels`, `/v1/inventory/movements`, `/v1/orders`, `/v1/customers`, `/v1/jobs`, `/v1/sync/conflicts`, `/v1/channels/connections`.
+
+### The bare-array family (small reference data)
+
+The response is a plain JSON array — no envelope, no total, no pagination parameters. Endpoints: `GET /v1/roles`, `/v1/permissions`, `/v1/api-tokens`, `/v1/channels/platforms`, `/v1/webhook-topics`, `/v1/webhook-subscriptions`.
+
+### Common rule
+
+Both families reject **unknown query parameters with 422** (`validation_failed`; details name the offending parameter, e.g. `property limit should not exist`) — a mistyped parameter is never silently ignored, so send exactly the parameters listed in the OpenAPI document. Request bodies are whitelist-validated the same way; unknown fields return 422.
+
+## 5. Error Contract
+
+Every error response uses the same envelope:
+
+```json
+{ "error": { "code": "validation_failed", "message": "Request validation failed", "details": [ "quantity must be an integer" ] } }
+```
+
+`details` may be absent. It comes in two shapes: **validation errors use a string array** (one message per field); **domain errors use an object** (e.g. `{ "missing": ["catalog.write"] }` on 403, `{ "lines": [...] }` for inventory checks). Branch on `code` when parsing; never assume one fixed shape for `details`.
+
+| Status | Code (typical) | When |
+|---|---|---|
+| 400 | `invalid_json` | The body is not valid JSON, or a non-JSON Content-Type was sent to a JSON route |
+| 401 | `unauthorized` | Not signed in / session expired / token invalid |
+| 403 | `forbidden` | Insufficient permission (`details.missing` names the missing points); also `password_change_required` while a forced password change is outstanding |
+| 404 | `not_found` | The resource does not exist — including "exists but not visible to you" cases (e.g. someone else's job), so existence is never leaked |
+| 409 | `idempotency_in_progress`, … | State conflict: a request with the same idempotency key is still in progress |
+| 413 | `payload_too_large` | Body too large (e.g. an import file over 20 MB) |
+| 422 | `validation_failed` | Field validation failed; related codes include `idempotency_key_reused` (key reused for a different request) and domain codes such as `inventory_rejected` |
+| 429 | `too_many_requests` | Repeated failed logins trigger rate limiting; the message states how many seconds to wait |
+
+## 6. Idempotency and Concurrency
+
+- **Every authenticated write** (POST / PUT / PATCH / DELETE) may carry an `Idempotency-Key` header (max 128 characters; longer returns 422). The server records the first execution's outcome per (caller, key) for 24 hours:
+  - Same key + same body on retry → the first response is replayed verbatim (same status and body) with an `Idempotent-Replayed: true` response header; the handler does not run again;
+  - Same key + different body → `422 idempotency_key_reused`;
+  - Same key while the first request is still running → `409 idempotency_in_progress`;
+  - A 5xx outcome is not recorded — the key is released and a retry is safe. 4xx outcomes are recorded and replayed.
+- **File uploads** accept `Idempotency-Key` too, and the file itself (name, type and a hash of its bytes) is part of the request fingerprint — reusing a key with a different file counts as a different request.
+- **Media uploads deduplicate by content**: uploading identical bytes to `POST /v1/media` again returns the existing asset (the response carries `deduplicated: true`) instead of creating a copy.
+- Recording inventory movements (`POST /v1/inventory/movements`) is the only way to change stock; always send an `Idempotency-Key` there so a network retry cannot double-post.
+
+## 7. Scalar Conventions
+
+- **Money**: price fields (`amount`, `compareAtAmount`, …) are decimal strings such as `"19.90"`; the server also accepts JSON numbers (`19.9`) — the two forms are equivalent. Responses always use strings.
+- **Quantities**: quantity fields on inventory movements and fulfilments accept integers and integer strings (`"7"` is fine; `"7.5"` returns 422).
+- **Currency**: `currency` is an ISO 4217 string such as `"USD"` or `"SGD"` (the OpenAPI document once mislabelled it as an object; fixed in v1.4.x to string).
+- **Booleans and times**: native JSON booleans; timestamps are ISO 8601 UTC strings.
+
+## 8. Endpoint Index by Group
+
+Method + path + purpose + required permission. "Signed in" means any authenticated identity (session or token). For field-level detail, consult the online OpenAPI document.
+
+### Authentication and Sessions
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `POST /v1/auth/login` | Log in with username + password; sets the session cookie | Public |
+| `POST /v1/auth/login/second-factor` | Login step two: submit the two-factor code | Public |
+| `POST /v1/auth/logout` | Log out | Signed in |
+| `GET /v1/auth/me` | Current identity and permissions | Signed in |
+| `PUT /v1/auth/password` | Change your own password (also the forced-change path) | Signed in |
+| `GET /v1/auth/sessions` | Your sign-in sessions / devices | Signed in |
+| `DELETE /v1/auth/sessions` | Revoke your other sessions | Signed in |
+| `DELETE /v1/auth/sessions/{id}` | Revoke one session | Signed in |
+| `GET /v1/auth/two-factor` | Your two-factor status | Signed in |
+| `POST /v1/auth/two-factor/setup` | Start two-factor enrolment | Signed in |
+| `POST /v1/auth/two-factor/enable` | Confirm and enable two-factor | Signed in |
+| `DELETE /v1/auth/two-factor` | Remove your two-factor enrolment | Signed in |
+
+### Users, Roles and Tokens
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `GET /v1/users` | Administrator list (paginated envelope) | users.manage |
+| `POST /v1/users` | Create an administrator | users.manage |
+| `GET /v1/users/{id}` | Administrator detail | users.manage |
+| `PATCH /v1/users/{id}` | Edit an administrator (roles, active flag, …) | users.manage |
+| `PUT /v1/users/{id}/password` | Reset a user's password | users.manage |
+| `DELETE /v1/users/{id}/two-factor` | Clear a user's two-factor enrolment | users.manage |
+| `GET /v1/roles` | Role list (bare array) | users.manage |
+| `POST /v1/roles` | Create a custom role | roles.manage |
+| `GET /v1/roles/{id}` | Role detail | users.manage |
+| `PATCH /v1/roles/{id}` | Edit a role's permission set | roles.manage |
+| `DELETE /v1/roles/{id}` | Delete a role | roles.manage |
+| `GET /v1/permissions` | All permission points (bare array) | Signed in |
+| `GET /v1/api-tokens` | Token list (bare array, prefixes only) | tokens.manage |
+| `POST /v1/api-tokens` | Create a token (full string returned this once only) | tokens.manage |
+| `DELETE /v1/api-tokens/{id}` | Revoke a token | tokens.manage |
+
+### Settings and Overview
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `GET /v1/settings` | Read settings (full or display subset — see section 3) | Signed in (full needs settings.manage) |
+| `PUT /v1/settings` | Update settings | settings.manage |
+| `GET /v1/stats` | Library statistics (products / SKUs / published counts, …) | catalog.read |
+| `GET /v1/dashboard` | Dashboard sections (subset per section permission) | Signed in + any section permission |
+| `GET /v1/health` | Health check | Public |
+
+### Categories and Attributes
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `GET /v1/categories` | Category tree list (paginated envelope) | catalog.read |
+| `POST /v1/categories` | Create a category | catalog.structure |
+| `GET /v1/categories/{id}` | Category detail | catalog.read |
+| `PATCH /v1/categories/{id}` | Edit a category | catalog.structure |
+| `POST /v1/categories/{id}/archive` / `/restore` | Archive / restore a category | catalog.structure |
+| `GET /v1/categories/{id}/attributes` | Attribute definitions bound to the category | catalog.read |
+| `PUT /v1/categories/{id}/attributes` | Set the category's attribute bindings | catalog.structure |
+| `GET /v1/categories/{id}/template` | The category's effective attribute template | catalog.read |
+| `GET /v1/attributes` | Attribute definitions (paginated envelope) | catalog.read |
+| `POST /v1/attributes` | Create an attribute definition | catalog.structure |
+| `GET /v1/attributes/{id}` | Attribute detail | catalog.read |
+| `PATCH /v1/attributes/{id}` | Edit an attribute | catalog.structure |
+| `POST /v1/attributes/{id}/archive` / `/restore` | Archive / restore an attribute | catalog.structure |
+
+### Products, Variants and Media
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `GET /v1/products` | Product list (paginated envelope; filter by status/category/brand, …) | catalog.read |
+| `POST /v1/products` | Create a product | catalog.write |
+| `POST /v1/products/batch-update` | Batch-update product fields | catalog.write |
+| `GET /v1/products/{id}` | Product detail (variants, media, stock totals) | catalog.read |
+| `PATCH /v1/products/{id}` | Edit a product | catalog.write |
+| `POST /v1/products/{id}/archive` / `/restore` | Archive / restore a product | catalog.write |
+| `POST /v1/products/{id}/publish` | Publish (creates the published snapshot) | catalog.publish |
+| `GET /v1/products/{id}/published` | The current published snapshot | catalog.read |
+| `GET /v1/products/{id}/versions` | Published version list | catalog.read |
+| `GET /v1/products/{id}/versions/{no}` | One version's snapshot | catalog.read |
+| `PUT /v1/products/{id}/media` | Set the product's media set and variant links | catalog.write |
+| `GET /v1/products/{id}/channels` | The product's channel mappings and sync state | catalog.read |
+| `POST /v1/products/{id}/variants` | Add a variant to a product | catalog.write |
+| `GET /v1/variants/{id}` | Variant detail | catalog.read |
+| `PATCH /v1/variants/{id}` | Edit a variant | catalog.write |
+| `POST /v1/variants/{id}/archive` / `/restore` | Archive / restore a variant | catalog.write |
+| `GET /v1/variants/by-sku/{sku}` | Look up a variant by SKU | catalog.read |
+| `GET /v1/variants/{id}/prices` | Variant prices | catalog.read |
+| `PUT /v1/variants/{id}/prices` | Set variant prices | pricing.write |
+| `GET /v1/media` | Media library list (paginated envelope) | catalog.read |
+| `POST /v1/media` | Upload media (deduplicated by content hash) | catalog.write |
+| `GET /v1/media/{id}` | Media asset detail | catalog.read |
+| `PATCH /v1/media/{id}` | Edit media (filename/caption, …) | catalog.write |
+| `GET /v1/media/{id}/file` | Download the original file | catalog.read |
+| `GET /v1/media/{id}/public`, `/public/{filename}` | Signed public image links (for channel storefronts to fetch) | Public (signature-checked) |
+| `GET /v1/metafields` | Read metafields (by owner object) | catalog.read |
+| `PUT /v1/metafields` | Set a metafield | catalog.write |
+| `DELETE /v1/metafields/{id}` | Delete a metafield | catalog.write |
+
+### Inventory and Prices
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `GET /v1/locations` | Location list (paginated envelope) | inventory.read |
+| `POST /v1/locations` | Create a location | inventory.locations |
+| `GET /v1/locations/{id}` | Location detail | inventory.read |
+| `PATCH /v1/locations/{id}` | Edit a location | inventory.locations |
+| `POST /v1/locations/{id}/archive` / `/restore` | Archive / restore a location | inventory.locations |
+| `GET /v1/inventory/levels` | Stock levels per location (paginated envelope) | inventory.read |
+| `POST /v1/inventory/movements` | Record a stock movement (the only way to change stock) | inventory.write |
+| `GET /v1/inventory/movements` | The stock ledger (paginated envelope) | inventory.read |
+| `GET /v1/inventory/movements/{id}` | One movement's detail | inventory.read |
+| `GET /v1/inventory/skus/{sku}` | Stock lookup by SKU | inventory.read |
+| `PATCH /v1/inventory/items/{id}` | Update a single inventory item | inventory.write |
+| `GET /v1/inventory/verify` | Ledger consistency check | inventory.read |
+| `GET /v1/prices` | Price list (paginated envelope) | catalog.read |
+| `POST /v1/prices/batch` | Batch price setting | pricing.write |
+
+### Orders and Customers
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `GET /v1/orders` | Order list (paginated envelope) | orders.read |
+| `GET /v1/orders/{id}` | Order detail | orders.read |
+| `POST /v1/orders/{id}/fulfillments` | Fulfil and write tracking back to the channel | orders.fulfill |
+| `GET /v1/customers` | Customer list (paginated envelope) | customers.read |
+| `GET /v1/customers/{id}` | Customer detail | customers.read |
+| `PATCH /v1/customers/{id}` | Edit customer tags/notes | customers.write |
+
+### Channels and Sync
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `GET /v1/channels/platforms` | Supported platforms (bare array) | Signed in |
+| `GET /v1/channels/connections` | Connection list (paginated envelope; credentials masked) | channels.manage or sync.operate |
+| `POST /v1/channels/connections` | Create a connection | channels.manage |
+| `GET /v1/channels/connections/{id}` | Connection detail | channels.manage or sync.operate |
+| `PATCH /v1/channels/connections/{id}` | Edit a connection (credentials, location mapping, …) | channels.manage |
+| `DELETE /v1/channels/connections/{id}` | Delete a connection | channels.manage |
+| `POST /v1/channels/connections/{id}/enable` / `/disable` | Enable / disable a connection | channels.manage |
+| `POST /v1/channels/connections/{id}/test` | Test a connection | channels.manage |
+| `GET /v1/channels/connections/{id}/mappings` | The connection's external-ID mappings | channels.manage or sync.operate |
+| `GET /v1/channels/connections/{id}/remote-locations` | Locations on the channel side | channels.manage or sync.operate |
+| `PUT /v1/channels/connections/{id}/sync-settings` | Update sync settings (currency, switches, …) | channels.manage |
+| `POST /v1/channels/connections/{id}/webhooks` | Register order webhooks on the channel (needs PUBLIC_URL) | channels.manage |
+| `POST /v1/channels/connections/{id}/sync/products` | Push products (async job) | sync.operate |
+| `POST /v1/channels/connections/{id}/sync/inventory` | Push inventory (async job) | sync.operate |
+| `POST /v1/channels/connections/{id}/sync/orders` | Pull orders (async job) | sync.operate |
+| `POST /v1/channels/connections/{id}/sync/link` | Pull and link/import products (async job) | sync.operate |
+| `GET /v1/sync/conflicts` | Sync conflict queue (paginated envelope) | sync.operate or channels.manage |
+| `POST /v1/sync/conflicts/{id}/resolve` | Resolve one conflict | sync.operate |
+| `GET /v1/sync/summary` | Sync overview counts | Signed in (zero without the permissions above) |
+
+### Jobs, Import and Export
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `GET /v1/jobs` | Job list (paginated envelope, data-scoped) | Signed in (see section 3) |
+| `GET /v1/jobs/{id}` | Job detail | Same as above |
+| `GET /v1/jobs/{id}/logs` | Job logs | Same as above |
+| `GET /v1/jobs/{id}/file` | Download a job's output file | Creator or users.manage |
+| `POST /v1/jobs/{id}/cancel` | Cancel a job | Creator or sync.operate |
+| `POST /v1/jobs/{id}/retry` | Retry a job | Creator or sync.operate |
+| `POST /v1/imports` | CSV import (multipart, async job; supports dryRun) | Per-entity write permission |
+| `POST /v1/exports` | CSV export (async job) | Per-entity read permission |
+
+### Outbound Webhooks and Audit
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `GET /v1/webhook-topics` | Subscribable events (bare array) | webhooks.manage |
+| `GET /v1/webhook-subscriptions` | Subscription list (bare array) | webhooks.manage |
+| `POST /v1/webhook-subscriptions` | Create a subscription | webhooks.manage |
+| `GET /v1/webhook-subscriptions/{id}` | Subscription detail | webhooks.manage |
+| `PATCH /v1/webhook-subscriptions/{id}` | Edit a subscription | webhooks.manage |
+| `DELETE /v1/webhook-subscriptions/{id}` | Delete a subscription | webhooks.manage |
+| `POST /v1/webhook-subscriptions/{id}/rotate-secret` | Rotate the signing secret | webhooks.manage |
+| `POST /v1/webhook-subscriptions/{id}/test` | Send a test delivery | webhooks.manage |
+| `GET /v1/webhook-subscriptions/{id}/deliveries` | The subscription's deliveries | webhooks.manage |
+| `GET /v1/webhook-deliveries/{id}` | One delivery's detail | webhooks.manage |
+| `POST /v1/webhook-deliveries/{id}/redeliver` | Redeliver one delivery | webhooks.manage |
+| `GET /v1/audit-logs` | Audit log (paginated envelope) | audit.read |
+| `POST /v1/webhooks/channels/{id}` | Inbound channel order webhooks (platform signature verified) | Public (signature-checked) |
+
+For outbound webhook events, signing and retry rules, see [webhooks.md](webhooks.md).
+
+## 9. Change Notes (v1.4.x — Existing Integrators, Read This)
+
+v1.4.0 introduced two **breaking changes** (that tag produced no images; the changes actually shipped with v1.4.1):
+
+1. **Four list endpoints moved to the paginated envelope**: `GET /v1/categories`, `/v1/locations`, `/v1/attributes` and `/v1/channels/connections` now return `{data, page, pageSize, total}` instead of a bare array, and accept `page`/`pageSize`/`sort`. Clients parsing these four as bare arrays must be updated; all other list endpoints are unchanged (see the two families in section 4).
+2. **The documentation endpoints require sign-in by default**: anonymous access to `GET /v1/openapi.json` and `/v1/docs` changed from 200 to 401; a session cookie or API token still works. To make them public again, the server operator sets `API_DOCS_PUBLIC=true`.
+
+The same release added non-breaking improvements: response schemas and per-operation `x-required-permissions` annotations across the main resources in the OpenAPI document; corrected type annotations for nullable string fields (previously mislabelled as objects); malformed JSON bodies now return 400 `invalid_json`; and inventory quantity fields now accept integer strings.

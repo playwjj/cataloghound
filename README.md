@@ -28,6 +28,7 @@ Design docs (Chinese):
 - [Data model](docs/data-model.md)
 - [Architecture and authorization](docs/architecture-auth.md)
 - [Deployment & releasing](docs/deployment.en.md)
+- [API guide](docs/api.en.md)
 - [Feature reference](docs/roadmap.md)
 
 ## Quick start

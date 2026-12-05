@@ -1,0 +1,350 @@
+# API 接入指南
+
+> English version: [API Guide](api.en.md)（中文版为准）
+> 配套：[总体提案](proposal.md)、[架构与授权设计](architecture-auth.md)、[部署与发布](deployment.md)、[出站 Webhook](webhooks.md)
+
+CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同一套 REST API，第三方系统（自研商城、ERP、脚本）也用这套 API 对接。本文是给人看的接入说明——认证、权限、分页、错误与幂等口径都在这里定死；逐端点的请求/响应字段以实例自带的在线 OpenAPI 为准。本文口径对应 v1.4.x（v1.4.1 实测）。
+
+## 1. 概览
+
+- 基础路径：所有接口都在 `/v1` 下，地址形如 `https://<你的域名>/v1/products`。请求与响应均为 JSON（文件上传走 `multipart/form-data`，文件下载除外）。
+- 在线 OpenAPI：实例自带机器可读规范与浏览界面——
+  - `GET /v1/openapi.json`：OpenAPI 3.0 规范全文；
+  - `GET /v1/docs`：Swagger UI。
+  - 这两个地址**默认需要登录**（会话 Cookie 或 API 令牌均可），匿名访问回 401。把环境变量 `API_DOCS_PUBLIC=true` 可恢复公开访问（例如内网调试时）。
+- 字段细节不在本文重复：每个操作的参数、请求体与响应结构（含主要资源的响应 schema）都在 OpenAPI 里，本文只给分组索引（见第 8 节）。
+
+## 2. 认证
+
+两种身份，二选一：
+
+### 会话 Cookie（浏览器/管理台）
+
+`POST /v1/auth/login` 以用户名+密码登录，成功后服务端下发会话 Cookie（`ch_session`，HttpOnly + Secure + SameSite=Strict，请走 HTTPS），响应体给出 `expiresAt`（会话有效期 12 小时）。账号开了两步验证时，登录第一步之后还要调 `POST /v1/auth/login/second-factor` 提交验证码。
+
+注意强制改密：新建管理员或被重置密码后，账号带 `mustChangePassword` 标记，除改密接口外一切调用回 `403`（code 为 `password_change_required`），先调 `PUT /v1/auth/password` 改密才能继续。
+
+### API 令牌（程序对接）
+
+- 令牌是不透明随机串，形如 `chk_...`（不是 JWT），服务端只存哈希。请求时放在请求头：`Authorization: Bearer chk_...`。
+- 在管理台或经 `POST /v1/api-tokens` 创建（需 `tokens.manage` 权限）。**完整令牌只在创建响应里出现一次**，之后只能看到前缀；丢了就吊销重建（`DELETE /v1/api-tokens/{id}`）。
+- 令牌的权限 = 创建时选定的权限点集合，且**只能是创建者本人权限的子集**；可设到期时间（`expiresAt`），到期自动失效。
+- 令牌与会话用户受同一套权限校验约束，下文「权限」对两者一体适用。
+
+### 读 OpenAPI 里的权限标注
+
+规范里每个操作带两个扩展字段之一：
+
+- `x-required-permissions: ["catalog.read", ...]`：调用方必须持有列出的全部权限点；
+- `x-public: true`：公开端点（如登录、健康检查、签名媒体链接、入站 Webhook），不需要登录；
+- 两者都没有的操作：登录即可调用，但个别端点在处理器内另有校验——这类特殊端点在第 3 节逐个点名，以那里的口径为准。
+
+## 3. 权限模型速览
+
+授权是四层里的 API 层：身份（用户或令牌）→ 角色/权限集合 → **权限点**。全站共 20 个权限点：
+
+| 权限点 | 含义 |
+|---|---|
+| `catalog.read` | 查看产品库 |
+| `catalog.write` | 编辑商品、变体与媒体 |
+| `catalog.publish` | 发布商品版本 |
+| `catalog.structure` | 管理类目、属性与模板 |
+| `inventory.read` | 查看库存、台账与仓位 |
+| `inventory.write` | 记库存流水（入库、盘点、出库等） |
+| `inventory.locations` | 管理仓位 |
+| `pricing.write` | 编辑价格 |
+| `sync.operate` | 触发同步任务、处理同步冲突 |
+| `orders.read` | 查看从渠道拉回的订单 |
+| `orders.fulfill` | 标记发货并把运单回传渠道 |
+| `customers.read` | 查看客户及其联系方式 |
+| `customers.write` | 编辑客户标签与备注 |
+| `webhooks.manage` | 管理出站 Webhook |
+| `channels.manage` | 管理渠道连接与凭证 |
+| `users.manage` | 管理管理员账号 |
+| `roles.manage` | 管理角色与权限 |
+| `tokens.manage` | 管理 API 令牌 |
+| `audit.read` | 查看审计日志 |
+| `settings.manage` | 管理系统设置 |
+
+预置六个角色（可在管理台自定义角色、调整组合）：
+
+| 角色 | 权限 |
+|---|---|
+| `super_admin` | 全部（`*`） |
+| `admin` | 除 `roles.manage` 外的全部 19 个（角色管理保留给 super_admin） |
+| `editor` | catalog.read / catalog.write / catalog.publish / pricing.write / inventory.read |
+| `warehouse` | catalog.read / inventory.read / inventory.write / orders.read / orders.fulfill |
+| `sync_operator` | catalog.read / inventory.read / orders.read / orders.fulfill / customers.read / sync.operate |
+| `readonly` | catalog.read / inventory.read / orders.read |
+
+权限不足统一回 `403`，`details.missing` 列出所缺权限点。
+
+### 特殊端点（不按单一权限点走）
+
+- `GET /v1/settings`：持 `settings.manage` 回**全量**设置（含全局两步验证策略）；其余任何已认证身份只回展示子集 `{timezone, defaultCurrency, completenessThreshold}`。写设置（`PUT`）始终要 `settings.manage`。
+- `GET /v1/dashboard`：按分区设门——每个数据分区要对应的读权限（inventory.read / orders.read / customers.read / sync.operate / channels.manage / webhooks.manage / settings.manage），只回你有权看的分区；一个分区都无权时回 `403`（`details.missing` 列出全部分区权限），不再回空壳 200。
+- 渠道连接的**读**（列表、详情、映射、渠道地点）：`channels.manage` 或 `sync.operate` 任一即可；写与测试连接只许 `channels.manage`。触发同步（sync/* 端点）只许 `sync.operate`。
+- 同步冲突列表（`GET /v1/sync/conflicts`）：`sync.operate` 或 `channels.manage`；`GET /v1/sync/summary` 登录即可，但没有上述两个权限时计数恒为 0。
+- 任务（jobs）按**数据范围**：任务只对创建者本人、以及持 `sync.operate` 或 `audit.read` 的身份可见（列表、详情、日志）；看不见的任务一律按不存在回 404。任务产出文件（导出 CSV、导入回执等）的下载更严：仅创建者本人或持 `users.manage` 的管理员，其余身份回 404。取消/重试任务：创建者本人或持 `sync.operate`。
+- 导入/导出（`POST /v1/imports`、`/v1/exports`）按实体校验：导入要该实体的写权限（商品 `catalog.write`、库存 `inventory.write`、价格 `pricing.write`），导出要读权限（商品 `catalog.read`、库存 `inventory.read`、价格 `catalog.read`）。
+
+## 4. 分页与列表口径
+
+全站列表只有两套口径：
+
+### 分页信封族
+
+响应形状统一为：
+
+```json
+{ "data": [ ... ], "page": 1, "pageSize": 20, "total": 137 }
+```
+
+查询参数统一为 `page`（默认 1）、`pageSize`（默认 20，最大 200）、`sort`（字段名，前缀 `-` 表示降序，如 `sort=-updatedAt`；不在该端点白名单内的字段回落默认排序，不报错），外加各端点自己的筛选参数（见 OpenAPI）。
+
+端点：`GET /v1/products`、`/v1/categories`、`/v1/attributes`、`/v1/locations`、`/v1/media`、`/v1/users`、`/v1/audit-logs`、`/v1/prices`、`/v1/inventory/levels`、`/v1/inventory/movements`、`/v1/orders`、`/v1/customers`、`/v1/jobs`、`/v1/sync/conflicts`、`/v1/channels/connections`。
+
+### 裸数组族（小型参考数据）
+
+响应就是 JSON 数组，没有信封、没有 total，也不接受分页参数。端点：`GET /v1/roles`、`/v1/permissions`、`/v1/api-tokens`、`/v1/channels/platforms`、`/v1/webhook-topics`、`/v1/webhook-subscriptions`。
+
+### 通则
+
+两族对**未知查询参数一律回 422**（`validation_failed`，details 会点名多余参数，如 `property limit should not exist`）——传错参数名不会被静默忽略，客户端请按 OpenAPI 的参数表传参。请求体同理启用字段白名单，未知字段回 422。
+
+## 5. 错误契约
+
+所有错误响应是同一个信封：
+
+```json
+{ "error": { "code": "validation_failed", "message": "Request validation failed", "details": [ "quantity must be an integer" ] } }
+```
+
+`details` 可缺省。它的形态有两种：**校验类错误是字符串数组**（逐条字段消息）；**领域类错误是对象**（如 403 的 `{ "missing": ["catalog.write"] }`、库存校验的 `{ "lines": [...] }`）。客户端解析时按 code 分流，不要假设 details 恒为一种形态。
+
+| 状态码 | code（常见值） | 何时 |
+|---|---|---|
+| 400 | `invalid_json` | 请求体不是合法 JSON，或给 JSON 路由发了表单等其他 Content-Type |
+| 401 | `unauthorized` | 未登录 / 会话过期 / 令牌无效 |
+| 403 | `forbidden` | 权限不足（`details.missing` 列明所缺权限点）；另有强制改密未完成时的 `password_change_required` |
+| 404 | `not_found` | 资源不存在——包括「存在但对你不可见」的情形（如他人的任务），不泄漏存在性 |
+| 409 | `idempotency_in_progress` 等 | 状态冲突：同一幂等键的请求还在处理中 |
+| 413 | `payload_too_large` | 请求体过大（如导入文件超过 20 MB） |
+| 422 | `validation_failed` | 字段校验失败；同类还有 `idempotency_key_reused`（幂等键被用于不同请求）、`inventory_rejected` 等领域校验码 |
+| 429 | `too_many_requests` | 登录连续失败触发限流，message 给出需等待的秒数 |
+
+## 6. 幂等与并发
+
+- **所有已认证的写请求**（POST / PUT / PATCH / DELETE）都可带 `Idempotency-Key` 请求头（最长 128 字符，超长回 422）。服务端按「调用者 + 键」记录首次执行结果 24 小时：
+  - 同键 + 同请求体重试 → 直接重放首次响应（状态码与响应体一致），响应头带 `Idempotent-Replayed: true`，处理器不会重复执行；
+  - 同键 + 不同请求体 → `422 idempotency_key_reused`；
+  - 首次请求还在处理中又来同键请求 → `409 idempotency_in_progress`；
+  - 首次结果是 5xx 时不落记录，键被释放，可安全重试；4xx 结果会落记录并重放。
+- **文件上传**同样支持 `Idempotency-Key`，且文件内容（文件名、类型与字节的哈希）计入请求指纹——同键换文件会被判为不同请求。
+- **媒体上传按内容去重**：`POST /v1/media` 对相同字节的文件重复上传，直接返回已有资产（响应带 `deduplicated: true`），不产生副本。
+- 库存记账（`POST /v1/inventory/movements`）是改库存的唯一入口，强烈建议带 `Idempotency-Key`，网络重试不会重复入账。
+
+## 7. 标量口径
+
+- **金额**：价格类字段（amount、compareAtAmount 等）是十进制字符串，如 `"19.90"`；服务端也接受 JSON 数字（`19.9`），两种写法等价。回读恒为字符串。
+- **数量**：库存流水与发货的数量字段接受整数，也接受整数型字符串（`"7"` 可以，`"7.5"` 回 422）。
+- **币种**：`currency` 是 ISO 4217 字符串，如 `"USD"`、`"SGD"`（曾被 OpenAPI 误标为 object，v1.4.x 已修正为 string）。
+- **布尔与时间**：JSON 原生布尔；时间一律 ISO 8601 UTC 字符串。
+
+## 8. 端点分组索引
+
+方法 + 路径 + 用途 + 所需权限。「登录」= 任一已认证身份（会话或令牌）；细节查在线 OpenAPI。
+
+### 认证与会话
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `POST /v1/auth/login` | 用户名+密码登录，下发会话 Cookie | 公开 |
+| `POST /v1/auth/login/second-factor` | 登录第二步：提交两步验证码 | 公开 |
+| `POST /v1/auth/logout` | 登出 | 登录 |
+| `GET /v1/auth/me` | 当前身份与权限 | 登录 |
+| `PUT /v1/auth/password` | 改自己的密码（强制改密走这里） | 登录 |
+| `GET /v1/auth/sessions` | 我的登录会话/设备 | 登录 |
+| `DELETE /v1/auth/sessions` | 注销我的其他会话 | 登录 |
+| `DELETE /v1/auth/sessions/{id}` | 注销指定会话 | 登录 |
+| `GET /v1/auth/two-factor` | 我的两步验证状态 | 登录 |
+| `POST /v1/auth/two-factor/setup` | 开始绑定两步验证 | 登录 |
+| `POST /v1/auth/two-factor/enable` | 确认启用两步验证 | 登录 |
+| `DELETE /v1/auth/two-factor` | 解绑我的两步验证 | 登录 |
+
+### 用户、角色与令牌
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `GET /v1/users` | 管理员列表（分页信封） | users.manage |
+| `POST /v1/users` | 新建管理员 | users.manage |
+| `GET /v1/users/{id}` | 管理员详情 | users.manage |
+| `PATCH /v1/users/{id}` | 改管理员（角色、启停等） | users.manage |
+| `PUT /v1/users/{id}/password` | 重置指定用户密码 | users.manage |
+| `DELETE /v1/users/{id}/two-factor` | 清除指定用户的两步验证 | users.manage |
+| `GET /v1/roles` | 角色列表（裸数组） | users.manage |
+| `POST /v1/roles` | 新建自定义角色 | roles.manage |
+| `GET /v1/roles/{id}` | 角色详情 | users.manage |
+| `PATCH /v1/roles/{id}` | 改角色权限组合 | roles.manage |
+| `DELETE /v1/roles/{id}` | 删角色 | roles.manage |
+| `GET /v1/permissions` | 全部权限点清单（裸数组） | 登录 |
+| `GET /v1/api-tokens` | 令牌列表（裸数组，只含前缀） | tokens.manage |
+| `POST /v1/api-tokens` | 建令牌（完整串只回这一次） | tokens.manage |
+| `DELETE /v1/api-tokens/{id}` | 吊销令牌 | tokens.manage |
+
+### 设置与总览
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `GET /v1/settings` | 读设置（全量或展示子集，见第 3 节） | 登录（全量要 settings.manage） |
+| `PUT /v1/settings` | 改设置 | settings.manage |
+| `GET /v1/stats` | 库统计（商品/SKU/发布数等） | catalog.read |
+| `GET /v1/dashboard` | 仪表盘分区数据（按分区权限回子集） | 登录 + 任一分区权限 |
+| `GET /v1/health` | 健康检查 | 公开 |
+
+### 类目与属性
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `GET /v1/categories` | 类目树列表（分页信封） | catalog.read |
+| `POST /v1/categories` | 建类目 | catalog.structure |
+| `GET /v1/categories/{id}` | 类目详情 | catalog.read |
+| `PATCH /v1/categories/{id}` | 改类目 | catalog.structure |
+| `POST /v1/categories/{id}/archive` / `/restore` | 归档 / 恢复类目 | catalog.structure |
+| `GET /v1/categories/{id}/attributes` | 类目绑定的属性定义 | catalog.read |
+| `PUT /v1/categories/{id}/attributes` | 设置类目属性绑定 | catalog.structure |
+| `GET /v1/categories/{id}/template` | 类目生效的属性模板 | catalog.read |
+| `GET /v1/attributes` | 属性定义列表（分页信封） | catalog.read |
+| `POST /v1/attributes` | 建属性定义 | catalog.structure |
+| `GET /v1/attributes/{id}` | 属性详情 | catalog.read |
+| `PATCH /v1/attributes/{id}` | 改属性 | catalog.structure |
+| `POST /v1/attributes/{id}/archive` / `/restore` | 归档 / 恢复属性 | catalog.structure |
+
+### 商品、变体与媒体
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `GET /v1/products` | 商品列表（分页信封，可按状态/类目/品牌等筛） | catalog.read |
+| `POST /v1/products` | 建商品 | catalog.write |
+| `POST /v1/products/batch-update` | 批量更新商品字段 | catalog.write |
+| `GET /v1/products/{id}` | 商品详情（含变体、媒体、库存汇总） | catalog.read |
+| `PATCH /v1/products/{id}` | 改商品 | catalog.write |
+| `POST /v1/products/{id}/archive` / `/restore` | 归档 / 恢复商品 | catalog.write |
+| `POST /v1/products/{id}/publish` | 发布（生成已发布快照） | catalog.publish |
+| `GET /v1/products/{id}/published` | 当前已发布快照 | catalog.read |
+| `GET /v1/products/{id}/versions` | 发布版本列表 | catalog.read |
+| `GET /v1/products/{id}/versions/{no}` | 指定版本快照 | catalog.read |
+| `PUT /v1/products/{id}/media` | 设置商品图片集与变体关联 | catalog.write |
+| `GET /v1/products/{id}/channels` | 商品在各渠道的映射与同步状态 | catalog.read |
+| `POST /v1/products/{id}/variants` | 给商品加变体 | catalog.write |
+| `GET /v1/variants/{id}` | 变体详情 | catalog.read |
+| `PATCH /v1/variants/{id}` | 改变体 | catalog.write |
+| `POST /v1/variants/{id}/archive` / `/restore` | 归档 / 恢复变体 | catalog.write |
+| `GET /v1/variants/by-sku/{sku}` | 按 SKU 查变体 | catalog.read |
+| `GET /v1/variants/{id}/prices` | 变体价格 | catalog.read |
+| `PUT /v1/variants/{id}/prices` | 设变体价格 | pricing.write |
+| `GET /v1/media` | 媒体库列表（分页信封） | catalog.read |
+| `POST /v1/media` | 上传媒体（内容哈希去重） | catalog.write |
+| `GET /v1/media/{id}` | 媒体资产详情 | catalog.read |
+| `PATCH /v1/media/{id}` | 改媒体（如文件名/说明） | catalog.write |
+| `GET /v1/media/{id}/file` | 下载媒体原文件 | catalog.read |
+| `GET /v1/media/{id}/public`、`/public/{filename}` | 带签名参数的公开图片链接（给渠道店铺取图） | 公开（验签） |
+| `GET /v1/metafields` | 查元字段（按归属对象） | catalog.read |
+| `PUT /v1/metafields` | 设置元字段 | catalog.write |
+| `DELETE /v1/metafields/{id}` | 删元字段 | catalog.write |
+
+### 库存与价格
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `GET /v1/locations` | 仓位列表（分页信封） | inventory.read |
+| `POST /v1/locations` | 建仓位 | inventory.locations |
+| `GET /v1/locations/{id}` | 仓位详情 | inventory.read |
+| `PATCH /v1/locations/{id}` | 改仓位 | inventory.locations |
+| `POST /v1/locations/{id}/archive` / `/restore` | 归档 / 恢复仓位 | inventory.locations |
+| `GET /v1/inventory/levels` | 各仓位库存量（分页信封） | inventory.read |
+| `POST /v1/inventory/movements` | 记一笔库存流水（改库存的唯一入口） | inventory.write |
+| `GET /v1/inventory/movements` | 库存台账（分页信封） | inventory.read |
+| `GET /v1/inventory/movements/{id}` | 单笔流水详情 | inventory.read |
+| `GET /v1/inventory/skus/{sku}` | 按 SKU 查库存 | inventory.read |
+| `PATCH /v1/inventory/items/{id}` | 更新单个库存项 | inventory.write |
+| `GET /v1/inventory/verify` | 账本一致性校验 | inventory.read |
+| `GET /v1/prices` | 价格列表（分页信封） | catalog.read |
+| `POST /v1/prices/batch` | 批量设价 | pricing.write |
+
+### 订单与客户
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `GET /v1/orders` | 订单列表（分页信封） | orders.read |
+| `GET /v1/orders/{id}` | 订单详情 | orders.read |
+| `POST /v1/orders/{id}/fulfillments` | 发货并回传渠道 | orders.fulfill |
+| `GET /v1/customers` | 客户列表（分页信封） | customers.read |
+| `GET /v1/customers/{id}` | 客户详情 | customers.read |
+| `PATCH /v1/customers/{id}` | 改客户标签/备注 | customers.write |
+
+### 渠道与同步
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `GET /v1/channels/platforms` | 支持的平台清单（裸数组） | 登录 |
+| `GET /v1/channels/connections` | 连接列表（分页信封，凭证只露掩码） | channels.manage 或 sync.operate |
+| `POST /v1/channels/connections` | 建连接 | channels.manage |
+| `GET /v1/channels/connections/{id}` | 连接详情 | channels.manage 或 sync.operate |
+| `PATCH /v1/channels/connections/{id}` | 改连接（凭证、地点映射等） | channels.manage |
+| `DELETE /v1/channels/connections/{id}` | 删连接 | channels.manage |
+| `POST /v1/channels/connections/{id}/enable` / `/disable` | 启用 / 停用连接 | channels.manage |
+| `POST /v1/channels/connections/{id}/test` | 测试连接 | channels.manage |
+| `GET /v1/channels/connections/{id}/mappings` | 连接的外部 ID 映射 | channels.manage 或 sync.operate |
+| `GET /v1/channels/connections/{id}/remote-locations` | 渠道侧地点列表 | channels.manage 或 sync.operate |
+| `PUT /v1/channels/connections/{id}/sync-settings` | 改同步设置（币种、开关等） | channels.manage |
+| `POST /v1/channels/connections/{id}/webhooks` | 在渠道注册订单 Webhook（需 PUBLIC_URL） | channels.manage |
+| `POST /v1/channels/connections/{id}/sync/products` | 推送商品（异步任务） | sync.operate |
+| `POST /v1/channels/connections/{id}/sync/inventory` | 推送库存（异步任务） | sync.operate |
+| `POST /v1/channels/connections/{id}/sync/orders` | 拉取订单（异步任务） | sync.operate |
+| `POST /v1/channels/connections/{id}/sync/link` | 拉取并关联/导入商品（异步任务） | sync.operate |
+| `GET /v1/sync/conflicts` | 同步冲突队列（分页信封） | sync.operate 或 channels.manage |
+| `POST /v1/sync/conflicts/{id}/resolve` | 裁决一条冲突 | sync.operate |
+| `GET /v1/sync/summary` | 同步概况计数 | 登录（无权限时计数为 0） |
+
+### 任务与导入导出
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `GET /v1/jobs` | 任务列表（分页信封，按数据范围过滤） | 登录（见第 3 节） |
+| `GET /v1/jobs/{id}` | 任务详情 | 同上 |
+| `GET /v1/jobs/{id}/logs` | 任务日志 | 同上 |
+| `GET /v1/jobs/{id}/file` | 下载任务产出文件 | 创建者或 users.manage |
+| `POST /v1/jobs/{id}/cancel` | 取消任务 | 创建者或 sync.operate |
+| `POST /v1/jobs/{id}/retry` | 重试任务 | 创建者或 sync.operate |
+| `POST /v1/imports` | CSV 导入（multipart，异步任务；可 dryRun） | 按实体写权限 |
+| `POST /v1/exports` | CSV 导出（异步任务） | 按实体读权限 |
+
+### 出站 Webhook 与审计
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `GET /v1/webhook-topics` | 可订阅事件清单（裸数组） | webhooks.manage |
+| `GET /v1/webhook-subscriptions` | 订阅列表（裸数组） | webhooks.manage |
+| `POST /v1/webhook-subscriptions` | 建订阅 | webhooks.manage |
+| `GET /v1/webhook-subscriptions/{id}` | 订阅详情 | webhooks.manage |
+| `PATCH /v1/webhook-subscriptions/{id}` | 改订阅 | webhooks.manage |
+| `DELETE /v1/webhook-subscriptions/{id}` | 删订阅 | webhooks.manage |
+| `POST /v1/webhook-subscriptions/{id}/rotate-secret` | 轮换签名密钥 | webhooks.manage |
+| `POST /v1/webhook-subscriptions/{id}/test` | 发一条测试投递 | webhooks.manage |
+| `GET /v1/webhook-subscriptions/{id}/deliveries` | 该订阅的投递记录 | webhooks.manage |
+| `GET /v1/webhook-deliveries/{id}` | 单条投递详情 | webhooks.manage |
+| `POST /v1/webhook-deliveries/{id}/redeliver` | 重投一条投递 | webhooks.manage |
+| `GET /v1/audit-logs` | 审计日志（分页信封） | audit.read |
+| `POST /v1/webhooks/channels/{id}` | 渠道订单 Webhook 入站口（平台签名校验） | 公开（验签） |
+
+出站 Webhook 的事件、签名与重试规则见 [webhooks.md](webhooks.md)。
+
+## 9. 变更提示（v1.4.x，老集成方必读）
+
+v1.4.0 起有两处**破坏性变更**（该版本 tag 未产出镜像，实际随 v1.4.1 发布）：
+
+1. **四类列表改分页信封**：`GET /v1/categories`、`/v1/locations`、`/v1/attributes`、`/v1/channels/connections` 的响应从裸数组改为 `{data, page, pageSize, total}`，并接受 `page`/`pageSize`/`sort`。按裸数组解析这四个端点的客户端必须改；其余列表端点口径不变（见第 4 节两族清单）。
+2. **文档端点默认需登录**：`GET /v1/openapi.json` 与 `/v1/docs` 匿名访问从 200 改为 401；带会话 Cookie 或 API 令牌照常可读。确实需要公开时，服务端设 `API_DOCS_PUBLIC=true`。
+
+同版本另有几处兼容性改进（不破坏）：OpenAPI 补齐主要资源的响应 schema 与每端点的 `x-required-permissions` 标注、可空字符串字段的类型标注修正（此前误标为 object）；畸形 JSON 请求体改回 400 `invalid_json`；库存数量字段开始接受整数型字符串。

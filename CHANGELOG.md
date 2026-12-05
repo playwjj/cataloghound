@@ -3,6 +3,11 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 1.4.1
+
+- Fix: the release smoke test expected the API documentation endpoints to answer anonymous requests with 200; since 1.4.0 they require sign-in by default, so the smoke test now asserts the new contract (anonymous 401, signed-in 200). No application code changed.
+- Note: the v1.4.0 tag produced no artifacts - its release workflow stopped at the stale smoke-test assertion - so the 1.4.0 changes below ship in this release instead.
+
 ## 1.4.0
 
 - Security: `GET /v1/settings` no longer hands the full settings to every signed-in caller. The full settings (including the global two-factor policy) now require the `settings.manage` permission; other authenticated callers - API tokens included - receive only the display subset (time zone, default currency, completeness threshold).

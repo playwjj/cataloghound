@@ -74,7 +74,8 @@ headers=$(curl -fsS -D - -o "$WORK/index.html" "$BASE/")
 grep -q '<div id="app">' "$WORK/index.html" || fail "console page not served"
 grep -qi "^content-security-policy: default-src 'self'" <<<"$headers" || fail "no CSP on the console"
 grep -qi '^x-content-type-options: nosniff' <<<"$headers" || fail "no nosniff header"
-[ "$(code "$BASE/v1/docs")" = 200 ] || fail "API docs not served"
+[ "$(code "$BASE/v1/docs")" = 401 ] || fail "API docs served to anonymous callers"
+[ "$(code -b "$JAR" "$BASE/v1/docs")" = 200 ] || fail "API docs not served to signed-in users"
 
 echo "== restart on the same data"
 compose restart api >/dev/null

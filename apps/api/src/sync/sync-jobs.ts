@@ -113,9 +113,13 @@ export class SyncJobs {
    * first so sales on the channel are booked before we overwrite its stock.
    * Shopify sets are compare-and-set against the last pushed value: if the
    * channel moved meanwhile, we re-read and set again (the library is authoritative).
-   * Items whose stock has never moved at a mapped location are skipped: they
-   * were linked or imported from the channel, the library holds no stock of
-   * its own for them, and pushing its zero would wipe the channel's stock.
+   * Items whose stock has never been established at a mapped location are
+   * skipped: they were linked or imported from the channel, the library
+   * holds no stock of its own for them, and pushing its zero would wipe the
+   * channel's stock. Only movements that set or correct on_hand lift the
+   * skip (see the ledger query below); order-lifecycle movements (commit,
+   * release, ship) do not - an imported item that merely sold once carries
+   * a commit on its ledger but still no on_hand of the library's own.
    */
   private async pushInventory(run: SyncRun) {
     const payload = run.ctx.job.payload as PushInventoryPayload;
@@ -181,12 +185,24 @@ export class SyncJobs {
     const last = new Map(state.map((s) => [`${s.inventory_item_id}|${s.external_location_id}`, s.quantity]));
     const externalLocations = [...new Set(Object.values(map))];
 
+    // The skip is lifted only by movements that establish on-hand
+    // knowledge: receive and transfer put stock on hand, adjust and count
+    // set or correct it directly. Order-lifecycle movements (commit,
+    // release, ship), holds and incoming expectations never prove the
+    // library holds stock of its own. (discard needs no listing: it can
+    // only write off stock a hold took out of available, which traces
+    // back to one of the listed actions.)
     const ledgerRows = await this.db
       .selectFrom('inventory_ledger')
-      .select(['inventory_item_id', 'location_id'])
-      .where('inventory_item_id', 'in', items.map((i) => i.item_id))
-      .where('location_id', 'in', internalLocations)
-      .groupBy(['inventory_item_id', 'location_id'])
+      .innerJoin('inventory_movements', 'inventory_movements.id', 'inventory_ledger.movement_id')
+      .select([
+        'inventory_ledger.inventory_item_id as inventory_item_id',
+        'inventory_ledger.location_id as location_id',
+      ])
+      .where('inventory_ledger.inventory_item_id', 'in', items.map((i) => i.item_id))
+      .where('inventory_ledger.location_id', 'in', internalLocations)
+      .where('inventory_movements.action', 'in', ['receive', 'adjust', 'count', 'transfer'])
+      .groupBy(['inventory_ledger.inventory_item_id', 'inventory_ledger.location_id'])
       .execute();
     const moved = new Set(ledgerRows.map((r) => `${r.inventory_item_id}|${r.location_id}`));
     const internalByExternal = new Map<string, string[]>();
@@ -232,7 +248,7 @@ export class SyncJobs {
     if (skipped) {
       await run.ctx.log(
         'warn',
-        `Skipped ${skipped} stock update(s) for items with no stock movements at a mapped location (channel stock kept): ${skippedSkus.join(', ')}`,
+        `Skipped ${skipped} stock update(s) for items with no on-hand stock history at a mapped location (channel stock kept): ${skippedSkus.join(', ')}`,
       );
     }
     await run.ctx.progress(0, sets.length);

@@ -541,4 +541,30 @@ describe('inventory push guard', () => {
     await job('/sync/inventory');
     assert.equal(store.levels.get(`${mugItem()}|L1`), 0, 'a stocked-then-emptied item still pushes zero');
   });
+
+  it('keeps protecting an imported item that only has order commits', async () => {
+    // CAP-RED was imported from the channel (see 'linking an existing
+    // store') and the library holds no stock of its own for it. Selling it
+    // on the channel books a commit - an order-lifecycle movement that
+    // must not lift the protection, or the push below zeroes the channel
+    // (the v1.2.2 boundary found in live testing).
+    const capItem = () => store.bySku('CAP-RED')!.variants[0]!.inventoryItemExternalId!;
+    store.levels.set(`${capItem()}|L1`, 48);
+    store.orders.push(order([{ sku: 'CAP-RED', qty: 1 }]));
+    await job('/sync/orders');
+    const booked = await level('CAP-RED');
+    assert.deepEqual([booked.available, booked.committed, booked.onHand], [-1, 1, 0], 'the sale booked a commit only');
+
+    const j = await job('/sync/inventory');
+    assert.equal(store.levels.get(`${capItem()}|L1`), 48, 'channel stock survives: a commit is not stock knowledge');
+    assert.ok(j.result.skipped >= 1, JSON.stringify(j.result));
+    const logs = (await root.get(`/v1/jobs/${j.id}/logs`)).body.map((l: any) => l.message).join('\n');
+    assert.match(logs, /Skipped \d+ stock update\(s\).*CAP-RED/);
+
+    // A receive establishes on-hand knowledge and lifts the protection:
+    // 7 received with 1 committed leaves 6 available, which is pushed.
+    await root.post('/v1/inventory/movements', { action: 'receive', lines: [{ sku: 'CAP-RED', locationId: ids.loc, quantity: 7 }] });
+    await job('/sync/inventory');
+    assert.equal(store.levels.get(`${capItem()}|L1`), 6);
+  });
 });

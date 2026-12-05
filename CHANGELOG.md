@@ -3,6 +3,10 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 1.2.3
+
+- Inventory push guard narrowed: an item linked or imported from a channel stays protected until the library holds on-hand stock knowledge of its own - only movements that set or correct on-hand (receive, adjust, count, transfer) lift the protection. Order-lifecycle movements (commit, release, ship) no longer lift it, so an imported item that has merely sold on the channel is no longer pushed as zero.
+
 ## 1.2.2
 
 - Inventory push no longer wipes channel stock for items that were linked or imported from a channel and have never had a stock movement in the library: those items are skipped (and the skip is logged with their SKUs) until their first movement. Items that were stocked and sold out still push their zero.

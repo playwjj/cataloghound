@@ -32,9 +32,13 @@ const WEIGHT_TO_GRAMS: Record<string, number> = { GRAMS: 1, KILOGRAMS: 1000, OUN
 
 const VARIANT_FIELDS = `id sku title price compareAtPrice barcode
   selectedOptions { name value }
-  inventoryItem { id measurement { weight { value unit } } }`;
+  media(first: 10) { nodes { id } }
+  inventoryItem { id measurement { weight { value unit } }
+    inventoryLevels(first: 25) { nodes { location { id } quantities(names: ["available"]) { name quantity } } } }`;
 const PRODUCT_FIELDS = `id title descriptionHtml vendor productType status
+  category { fullName }
   options { name optionValues { name } }
+  media(first: 50) { nodes { id alt ... on MediaImage { image { url } } } }
   variants(first: 250) { nodes { ${VARIANT_FIELDS} } }`;
 
 const ADDRESS_FIELDS = 'name firstName lastName company address1 address2 city province provinceCode zip countryCodeV2 phone';
@@ -64,7 +68,16 @@ function q(value: string) {
 
 const money = (v: { shopMoney?: { amount?: string } } | null | undefined) => v?.shopMoney?.amount ?? '0';
 
-function toRemoteProduct(p: any): RemoteProduct {
+export function toRemoteProduct(p: any): RemoteProduct {
+  // Media id -> the variants it is assigned to (variant images).
+  const mediaVariants = new Map<string, string[]>();
+  for (const v of p.variants?.nodes ?? []) {
+    for (const m of v.media?.nodes ?? []) {
+      const list = mediaVariants.get(m.id) ?? [];
+      list.push(v.id);
+      mediaVariants.set(m.id, list);
+    }
+  }
   return {
     externalId: p.id,
     title: p.title ?? '',
@@ -77,6 +90,7 @@ function toRemoteProduct(p: any): RemoteProduct {
       .map((o: any) => ({ name: o.name, values: (o.optionValues ?? []).map((v: any) => v.name) })),
     variants: (p.variants?.nodes ?? []).map((v: any) => {
       const w = v.inventoryItem?.measurement?.weight;
+      const levels = v.inventoryItem?.inventoryLevels?.nodes;
       return {
         externalId: v.id,
         inventoryItemExternalId: v.inventoryItem?.id ?? null,
@@ -91,8 +105,30 @@ function toRemoteProduct(p: any): RemoteProduct {
         compareAtPrice: v.compareAtPrice ?? null,
         barcode: v.barcode || null,
         weightGrams: w && WEIGHT_TO_GRAMS[w.unit] ? Math.round(Number(w.value) * WEIGHT_TO_GRAMS[w.unit]!) : null,
+        ...(levels
+          ? {
+              stock: levels
+                .filter((l: any) => l.location?.id)
+                .map((l: any) => ({
+                  locationExternalId: l.location.id as string,
+                  quantity: Number((l.quantities ?? []).find((x: any) => x.name === 'available')?.quantity ?? 0),
+                })),
+            }
+          : {}),
       };
     }),
+    images: (p.media?.nodes ?? [])
+      .filter((m: any) => m.image?.url)
+      .map((m: any) => ({
+        externalId: m.id,
+        url: m.image.url as string,
+        alt: m.alt ?? null,
+        variantExternalIds: mediaVariants.get(m.id) ?? [],
+      })),
+    // The taxonomy category's full name is the path, root first ("A > B > C").
+    ...(typeof p.category?.fullName === 'string' && p.category.fullName
+      ? { categoryPath: p.category.fullName.split('>').map((s: string) => s.trim()).filter(Boolean) }
+      : {}),
   };
 }
 

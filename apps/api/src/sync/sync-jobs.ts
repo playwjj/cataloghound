@@ -1,9 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { SYSTEM_ACTOR } from '../auth/actor.js';
+import { CategoriesService } from '../catalog/categories.service.js';
+import { MediaService, MAX_UPLOAD_BYTES } from '../catalog/media.service.js';
 import { ProductsService } from '../catalog/products.service.js';
 import { MappingsService } from '../channels/mappings.service.js';
 import type { InventorySet, RemoteProduct } from '../channels/model.js';
 import { ApiError } from '../common/errors.js';
+import { InventoryService } from '../inventory/inventory.service.js';
 import { PermanentJobError, type JobHandler } from '../jobs/jobs.types.js';
 import { OrdersService } from '../orders/orders.service.js';
 import { PricesService } from '../pricing/prices.service.js';
@@ -48,6 +51,9 @@ export class SyncJobs {
     private readonly mappings: MappingsService,
     private readonly products: ProductsService,
     private readonly prices: PricesService,
+    private readonly media: MediaService,
+    private readonly categories: CategoriesService,
+    private readonly inventory: InventoryService,
   ) {}
 
   private get db() {
@@ -377,6 +383,7 @@ export class SyncJobs {
           const n = await this.productSync.link(run, productIds[0]!, remote, ours);
           // Remember the channel values as the agreed base: the next push only sends what we change.
           await this.seedState(run, productIds[0]!, remote, ours);
+          await this.seedStock(run, remote, ours);
           linked++;
           if (n < remote.variants.length) {
             await run.ctx.log('warn', `${remote.title}: ${remote.variants.length - n} channel variants have no matching SKU`);
@@ -423,6 +430,20 @@ export class SyncJobs {
   /** Create a draft product from a platform product and link it. */
   private async importRemote(run: SyncRun, remote: RemoteProduct) {
     const actor = { ...SYSTEM_ACTOR, name: `sync: ${run.connection.name}` };
+    // Category: the channel taxonomy path when there is one (Shopify
+    // taxonomy category, WooCommerce category chain); otherwise the
+    // channel's free-text product type as a single level. Collections are
+    // merchandising, never a category.
+    let categoryId: string | undefined;
+    const path = (remote.categoryPath ?? []).map((s) => s.trim()).filter(Boolean);
+    const names = path.length ? path : remote.productType ? [remote.productType] : null;
+    if (names) {
+      try {
+        categoryId = (await this.categories.ensurePath(actor, names)).id;
+      } catch (e) {
+        await run.ctx.log('warn', `${remote.title}: category "${names.join(' > ')}" not applied: ${message(e)}`);
+      }
+    }
     const base = (remote.variants[0]?.sku || remote.externalId).toUpperCase().replace(/[^A-Z0-9._-]/g, '-').slice(0, 50);
     let code = base;
     for (let n = 2; await this.db.selectFrom('products').select('id').where('code', '=', code).executeTakeFirst(); n++) {
@@ -437,6 +458,7 @@ export class SyncJobs {
           brand: remote.vendor || undefined,
           description: remote.descriptionHtml || undefined,
           options: remote.options,
+          categoryId,
         },
         trx,
       );
@@ -460,6 +482,127 @@ export class SyncJobs {
       if (items.length) await this.prices.batchUpsert(actor, items);
     }
     await this.productSync.link(run, created.productId, remote, created.variants);
+    await this.importMedia(run, created.productId, remote, created.variants);
+    await this.seedStock(run, remote, created.variants);
     await this.seedState(run, created.productId, remote, created.variants);
+  }
+
+  /**
+   * Download a channel product's images into the media library and attach
+   * them in channel order (the first is primary), with variant assignments
+   * where the channel provides them. Only fills a product that has no media
+   * of its own yet, and downloads are deduplicated by checksum inside the
+   * media service, so re-imports never duplicate files. A failed download
+   * is logged and skipped - it must not fail the import.
+   */
+  private async importMedia(run: SyncRun, productId: string, remote: RemoteProduct, variants: Array<{ id: string; sku: string }>) {
+    const images = remote.images ?? [];
+    if (!images.length) return;
+    const existing = await this.db.selectFrom('product_media').select('asset_id').where('product_id', '=', productId).execute();
+    if (existing.length) return;
+    const actor = { ...SYSTEM_ACTOR, name: `sync: ${run.connection.name}` };
+    const skuByExternal = new Map(remote.variants.map((v) => [v.externalId, v.sku]));
+    const internalBySku = new Map(variants.map((v) => [v.sku, v.id]));
+    const items: Array<{ assetId: string; variantId?: string | null; isPrimary?: boolean }> = [];
+    for (const image of images) {
+      try {
+        const res = await fetch(image.url, { signal: AbortSignal.timeout(20_000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const mime = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+        const buffer = Buffer.from(await res.arrayBuffer());
+        if (buffer.length > MAX_UPLOAD_BYTES) throw new Error(`image is larger than ${MAX_UPLOAD_BYTES} bytes`);
+        const filename = image.url.split('?')[0]!.split('/').pop() || image.externalId;
+        const asset = await this.media.upload(
+          actor,
+          { originalname: filename, mimetype: mime, size: buffer.length, buffer },
+          image.alt ?? undefined,
+        );
+        const variantId =
+          image.variantExternalIds.map((ext) => internalBySku.get(skuByExternal.get(ext) ?? '')).find(Boolean) ?? null;
+        items.push({ assetId: asset.id, variantId, isPrimary: items.length === 0 });
+      } catch (e) {
+        await run.ctx.log('warn', `${remote.title}: image ${image.externalId} skipped: ${message(e)}`);
+      }
+    }
+    if (items.length) await this.products.setMedia(actor, productId, items);
+  }
+
+  /**
+   * Seed library stock from the channel when a product is imported or
+   * linked: each variant's channel quantity at a mapped location is
+   * received (reason "import") into the one internal location mapped to
+   * it - but only where the library has no on-hand history of its own yet
+   * (the same action set that lifts the inventory-push guard), so repeated
+   * imports / links never double-seed. Channel locations with no mapping,
+   * or an ambiguous one-to-many mapping, are not seeded; the push guard
+   * keeps protecting those.
+   */
+  private async seedStock(run: SyncRun, remote: RemoteProduct, variants: Array<{ id: string; sku: string }>) {
+    const map = run.settings.locationMap;
+    if (!variants.length || !Object.keys(map).length) return;
+    const internalByExternal = new Map<string, string[]>();
+    for (const [internal, external] of Object.entries(map)) {
+      const list = internalByExternal.get(external) ?? [];
+      list.push(internal);
+      internalByExternal.set(external, list);
+    }
+    const items = await this.db
+      .selectFrom('inventory_items')
+      .select(['id', 'variant_id'])
+      .where('variant_id', 'in', variants.map((v) => v.id))
+      .execute();
+    if (!items.length) return;
+    const itemByVariant = new Map(items.map((r) => [r.variant_id, r.id]));
+    const ledgerRows = await this.db
+      .selectFrom('inventory_ledger')
+      .innerJoin('inventory_movements', 'inventory_movements.id', 'inventory_ledger.movement_id')
+      .select(['inventory_ledger.inventory_item_id as inventory_item_id', 'inventory_ledger.location_id as location_id'])
+      .where('inventory_ledger.inventory_item_id', 'in', items.map((r) => r.id))
+      .where('inventory_movements.action', 'in', ['receive', 'adjust', 'count', 'transfer'])
+      .groupBy(['inventory_ledger.inventory_item_id', 'inventory_ledger.location_id'])
+      .execute();
+    const established = new Set(ledgerRows.map((r) => `${r.inventory_item_id}|${r.location_id}`));
+
+    const remoteBySku = new Map(remote.variants.map((v) => [v.sku, v]));
+    const lines: Array<{ inventoryItemId: string; locationId: string; quantity: number }> = [];
+    const planned = new Set<string>();
+    const seededSkus: string[] = [];
+    for (const v of variants) {
+      const item = itemByVariant.get(v.id);
+      const rv = remoteBySku.get(v.sku);
+      if (!item || !rv?.stock) continue;
+      for (const s of rv.stock) {
+        if (!Number.isInteger(s.quantity) || s.quantity <= 0) continue;
+        const internals = internalByExternal.get(s.locationExternalId) ?? [];
+        if (internals.length > 1) {
+          await run.ctx.log(
+            'warn',
+            `${v.sku}: channel location ${s.locationExternalId} maps to ${internals.length} library locations; opening stock not seeded`,
+          );
+          continue;
+        }
+        const locationId = internals[0];
+        if (!locationId) continue;
+        const key = `${item}|${locationId}`;
+        if (established.has(key) || planned.has(key)) continue;
+        planned.add(key);
+        lines.push({ inventoryItemId: item, locationId, quantity: s.quantity });
+        if (!seededSkus.includes(v.sku)) seededSkus.push(v.sku);
+      }
+    }
+    if (!lines.length) return;
+    const actor = { ...SYSTEM_ACTOR, name: `sync: ${run.connection.name}` };
+    try {
+      await this.inventory.move(actor, {
+        action: 'receive',
+        reason: 'import',
+        reference: { type: 'channel_connection', id: run.connection.id },
+        note: `Opening stock seeded from ${run.connection.name}`,
+        lines,
+      });
+      await run.ctx.log('info', `${remote.title}: seeded opening stock for ${seededSkus.join(', ')}`);
+    } catch (e) {
+      await run.ctx.log('error', `${remote.title}: opening stock seeding failed: ${message(e)}`);
+    }
   }
 }

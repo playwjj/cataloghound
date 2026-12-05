@@ -38,6 +38,7 @@ export type Action = keyof typeof ACTIONS;
 
 export const REASONS = [
   'received',
+  'import',
   'purchase_order',
   'returned',
   'correction',

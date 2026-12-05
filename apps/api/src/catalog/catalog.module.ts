@@ -23,6 +23,6 @@ import { ProductsService } from './products.service.js';
     MediaController,
   ],
   providers: [AttributesService, CategoriesService, ProductsService, MediaService],
-  exports: [ProductsService, MediaService],
+  exports: [ProductsService, MediaService, CategoriesService],
 })
 export class CatalogModule {}

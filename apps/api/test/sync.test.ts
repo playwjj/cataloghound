@@ -6,8 +6,8 @@ import { Client, resetDatabase, startApp, testEnv, waitJob } from './helpers.js'
 import { AdapterRegistry } from '../src/channels/adapters.js';
 import type { ChannelOrder } from '../src/channels/model.js';
 import { FAKE_SECRET as SECRET, fakeAdapter, store } from './fake-channel.js';
-import { productSetInput, toChannelOrder, verifyShopifyWebhook } from '../src/channels/shopify.js';
-import { toWooOrder, verifyWooWebhook, wooPrices } from '../src/channels/woocommerce.js';
+import { productSetInput, ShopifyClient, toChannelOrder, verifyShopifyWebhook } from '../src/channels/shopify.js';
+import { toWooOrder, verifyWooWebhook, WooClient, wooPrices } from '../src/channels/woocommerce.js';
 import { decideField } from '../src/sync/product-sync.js';
 import { lineTargets } from '../src/orders/orders.service.js';
 import { SyncDispatcher } from '../src/sync/dispatcher.js';
@@ -222,6 +222,132 @@ describe('sync rules (unit)', () => {
 });
 
 // ------------------------------------------------------------ integration
+
+describe('channel adapters map import data (unit)', () => {
+  it('shopify: taxonomy path, media with variant links, per-location stock', async () => {
+    const payload = {
+      data: {
+        products: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: [
+            {
+              id: 'gid://shopify/Product/1',
+              title: 'Tee',
+              descriptionHtml: '',
+              vendor: 'Hound',
+              productType: 'Shirts',
+              status: 'ACTIVE',
+              category: { fullName: 'Apparel & Accessories > Clothing > Shirts & Tops' },
+              options: [],
+              media: {
+                nodes: [
+                  { id: 'gid://shopify/MediaImage/1', alt: 'front', image: { url: 'https://cdn.example/tee.jpg' } },
+                  { id: 'gid://shopify/MediaImage/2', alt: null, image: { url: 'https://cdn.example/tee-red.jpg' } },
+                ],
+              },
+              variants: {
+                nodes: [
+                  {
+                    id: 'gid://shopify/ProductVariant/1',
+                    sku: 'TEE-RED',
+                    title: 'Red',
+                    price: '10.00',
+                    compareAtPrice: null,
+                    barcode: null,
+                    selectedOptions: [{ name: 'Color', value: 'Red' }],
+                    media: { nodes: [{ id: 'gid://shopify/MediaImage/2' }] },
+                    inventoryItem: {
+                      id: 'gid://shopify/InventoryItem/1',
+                      measurement: { weight: { value: 200, unit: 'GRAMS' } },
+                      inventoryLevels: {
+                        nodes: [
+                          {
+                            location: { id: 'gid://shopify/Location/1' },
+                            quantities: [{ name: 'available', quantity: 9 }],
+                          },
+                        ],
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    };
+    const client = new ShopifyClient(
+      { connectionId: 'c1', settings: { shopDomain: 'demo.myshopify.com' }, credentials: { accessToken: 'tok' } },
+      {
+        fetch: (async () => ({ ok: true, status: 200, json: async () => payload, text: async () => '' })) as any,
+        log: () => {},
+      },
+    );
+    const { products } = await client.listProducts(null);
+    const p = products[0]!;
+    assert.deepEqual(p.categoryPath, ['Apparel & Accessories', 'Clothing', 'Shirts & Tops']);
+    assert.equal(p.images!.length, 2);
+    assert.deepEqual(p.images![0]!.variantExternalIds, []);
+    assert.deepEqual(p.images![1]!.variantExternalIds, ['gid://shopify/ProductVariant/1']);
+    assert.deepEqual(p.variants[0]!.stock, [{ locationExternalId: 'gid://shopify/Location/1', quantity: 9 }]);
+  });
+
+  it('woo: category parent chain, variation image merge, default-location stock', async () => {
+    const respond = (data: unknown) => ({
+      ok: true,
+      status: 200,
+      json: async () => data,
+      text: async () => JSON.stringify(data),
+    });
+    const fetchStub = async (url: string) => {
+      const u = String(url);
+      if (u.includes('/products/categories/11')) return respond({ id: 11, name: 'Clothing', parent: 10 });
+      if (u.includes('/products/categories/10')) return respond({ id: 10, name: 'Apparel', parent: 0 });
+      if (u.includes('/products/55/variations'))
+        return respond([
+          {
+            id: 56,
+            sku: 'WOO-HOOD-S',
+            attributes: [{ name: 'Size', option: 'S' }],
+            regular_price: '59.00',
+            sale_price: '',
+            weight: '0.5',
+            stock_quantity: 20,
+            image: { id: 72, src: 'https://woo.example/hoodie-s.jpg', alt: '' },
+          },
+        ]);
+      if (u.includes('/products?'))
+        return respond([
+          {
+            id: 55,
+            name: 'Hoodie',
+            description: '',
+            status: 'publish',
+            type: 'variable',
+            sku: '',
+            attributes: [{ name: 'Size', variation: true, options: ['S'] }],
+            categories: [{ id: 11, name: 'Clothing', slug: 'clothing' }],
+            images: [{ id: 71, src: 'https://woo.example/hoodie.jpg', alt: 'hoodie' }],
+          },
+        ]);
+      throw new Error(`unexpected fetch ${u}`);
+    };
+    const client = new WooClient(
+      { connectionId: 'c2', settings: { siteUrl: 'https://woo.example' }, credentials: { consumerKey: 'ck', consumerSecret: 'cs' } },
+      { fetch: fetchStub as any, log: () => {} },
+    );
+    const { products } = await client.listProducts(null);
+    const p = products[0]!;
+    assert.deepEqual(p.categoryPath, ['Apparel', 'Clothing']);
+    assert.equal(p.images!.length, 2);
+    assert.equal(p.images![0]!.externalId, '71');
+    assert.deepEqual(p.images![0]!.variantExternalIds, []);
+    assert.equal(p.images![1]!.externalId, '72');
+    assert.deepEqual(p.images![1]!.variantExternalIds, ['56']);
+    assert.deepEqual(p.variants[0]!.stock, [{ locationExternalId: 'default', quantity: 20 }]);
+    assert.equal(p.variants[0]!.weightGrams, 500);
+  });
+});
 
 describe('product push', () => {
   it('lists channel locations and validates sync settings', async () => {
@@ -566,5 +692,189 @@ describe('inventory push guard', () => {
     await root.post('/v1/inventory/movements', { action: 'receive', lines: [{ sku: 'CAP-RED', locationId: ids.loc, quantity: 7 }] });
     await job('/sync/inventory');
     assert.equal(store.levels.get(`${capItem()}|L1`), 6);
+  });
+});
+
+describe('import completeness (v1.3.0)', () => {
+  it('imports images, category and opening stock; a re-import changes nothing', async () => {
+    const { MediaService } = await import('../src/catalog/media.service.js');
+    const svc = app.get(MediaService);
+    const upload = async (bytes: string, name: string) => {
+      const form = new FormData();
+      form.append('file', new Blob([Buffer.from(bytes, 'hex')], { type: 'image/png' }), name);
+      const m = await root.req('POST', '/v1/media', form);
+      assert.equal(m.status, 201, JSON.stringify(m.body));
+      return m.body as { id: string };
+    };
+    const front = await upload('89504e470d0a1a0a22222222', 'front.png');
+    const side = await upload('89504e470d0a1a0a33333333', 'side.png');
+    const urlOf = (id: string, name: string) => svc.signedUrl(id, name)!.replace('https://pim.example.test', base);
+    store.products.set('P-FULL', {
+      externalId: 'P-FULL',
+      title: 'Full Import Tee',
+      descriptionHtml: '<p>full</p>',
+      vendor: 'Brand',
+      productType: '',
+      status: 'active',
+      options: [{ name: 'Color', values: ['Red', 'Blue'] }],
+      categoryPath: ['Apparel', 'Shirts'],
+      images: [
+        { externalId: 'IMG-1', url: urlOf(front.id, 'front.png'), alt: 'front', variantExternalIds: [] },
+        { externalId: 'IMG-2', url: urlOf(side.id, 'side.png'), alt: null, variantExternalIds: ['V-FULL-B'] },
+        { externalId: 'IMG-BAD', url: 'http://127.0.0.1:1/broken.png', alt: null, variantExternalIds: [] },
+      ],
+      variants: [
+        {
+          externalId: 'V-FULL-A',
+          inventoryItemExternalId: 'II-FULL-A',
+          sku: 'FULL-A',
+          title: 'Red',
+          optionValues: { Color: 'Red' },
+          price: '20.00',
+          compareAtPrice: null,
+          barcode: null,
+          weightGrams: 100,
+          stock: [{ locationExternalId: 'L1', quantity: 12 }],
+        },
+        {
+          externalId: 'V-FULL-B',
+          inventoryItemExternalId: 'II-FULL-B',
+          sku: 'FULL-B',
+          title: 'Blue',
+          optionValues: { Color: 'Blue' },
+          price: '22.00',
+          compareAtPrice: null,
+          barcode: null,
+          weightGrams: 100,
+          stock: [{ locationExternalId: 'L1', quantity: 7 }],
+        },
+      ],
+    });
+    const j = await job('/sync/link', { importUnmatched: true });
+    assert.ok(j.result.imported >= 1, JSON.stringify(j.result));
+
+    const found = (await root.get('/v1/products?q=FULL-A')).body.data[0];
+    const detail = (await root.get(`/v1/products/${found.id}`)).body;
+    // Category: the path is created root-first and the product points at the leaf.
+    const cats = (await root.get('/v1/categories')).body as Array<{ id: string; name: string; parentId: string | null }>;
+    const apparel = cats.find((c) => c.name === 'Apparel')!;
+    const shirts = cats.find((c) => c.name === 'Shirts')!;
+    assert.equal(shirts.parentId, apparel.id);
+    assert.equal(detail.category.id, shirts.id);
+    // Media: the broken download is skipped; the two good images land in
+    // channel order, deduplicated onto the already-uploaded assets.
+    assert.equal(detail.media.length, 2);
+    assert.equal(detail.media[0].assetId, front.id);
+    assert.equal(detail.media[0].isPrimary, true);
+    assert.equal(detail.media[1].assetId, side.id);
+    const blue = detail.variants.find((v: any) => v.sku === 'FULL-B');
+    assert.equal(detail.media[1].variantId, blue.id);
+    // Opening stock is seeded as a receive with reason "import".
+    const la = await level('FULL-A');
+    assert.deepEqual([la!.available, la!.onHand], [12, 12]);
+    const lb = await level('FULL-B');
+    assert.deepEqual([lb!.available, lb!.onHand], [7, 7]);
+    const moves = (await root.get('/v1/inventory/movements?sku=FULL-A&action=receive')).body;
+    assert.equal(moves.total, 1);
+    assert.equal(moves.data[0].reason, 'import');
+
+    // Seeded stock behaves like normal stock: an order commits, then ships.
+    store.orders.push(order([{ sku: 'FULL-A', qty: 2 }]));
+    await job('/sync/orders');
+    const ship = await root.post('/v1/inventory/movements', {
+      action: 'ship',
+      lines: [{ sku: 'FULL-A', locationId: ids.loc, quantity: 2 }],
+    });
+    assert.equal(ship.status, 201, JSON.stringify(ship.body));
+    const after = await level('FULL-A');
+    assert.deepEqual([after!.available, after!.committed, after!.onHand], [10, 0, 10]);
+
+    // Re-running the link job must not duplicate images, categories or stock.
+    const catCount = cats.length;
+    await job('/sync/link', { importUnmatched: true });
+    const again = (await root.get(`/v1/products/${found.id}`)).body;
+    assert.equal(again.media.length, 2);
+    assert.equal((await root.get('/v1/categories')).body.length, catCount);
+    assert.equal((await level('FULL-A'))!.onHand, 10);
+    assert.equal((await root.get('/v1/inventory/movements?sku=FULL-A&action=receive')).body.total, 1);
+  });
+
+  it('seeds stock on link, but only at mapped locations', async () => {
+    const p = await root.post('/v1/products', {
+      code: 'LINKP',
+      name: 'Link product',
+      options: [{ name: 'Kind', values: ['A', 'B'] }],
+    });
+    await root.post(`/v1/products/${p.body.id}/variants`, { sku: 'LINK-1', optionValues: { Kind: 'A' } });
+    await root.post(`/v1/products/${p.body.id}/variants`, { sku: 'LINK-2', optionValues: { Kind: 'B' } });
+    store.products.set('P-LINK', {
+      externalId: 'P-LINK',
+      title: 'Link product',
+      descriptionHtml: '',
+      vendor: '',
+      productType: '',
+      status: 'active',
+      options: [{ name: 'Kind', values: ['A', 'B'] }],
+      variants: [
+        {
+          externalId: 'V-LINK-1',
+          inventoryItemExternalId: 'II-LINK-1',
+          sku: 'LINK-1',
+          title: 'A',
+          optionValues: { Kind: 'A' },
+          price: '5.00',
+          compareAtPrice: null,
+          barcode: null,
+          weightGrams: null,
+          stock: [{ locationExternalId: 'L1', quantity: 20 }],
+        },
+        {
+          externalId: 'V-LINK-2',
+          inventoryItemExternalId: 'II-LINK-2',
+          sku: 'LINK-2',
+          title: 'B',
+          optionValues: { Kind: 'B' },
+          price: '5.00',
+          compareAtPrice: null,
+          barcode: null,
+          weightGrams: null,
+          stock: [{ locationExternalId: 'L2', quantity: 30 }],
+        },
+      ],
+    });
+    await job('/sync/link', {});
+    const l1 = await level('LINK-1');
+    assert.deepEqual([l1!.available, l1!.onHand], [20, 20]);
+    const l2 = await level('LINK-2');
+    assert.equal(l2?.onHand ?? 0, 0, 'L2 has no location mapping: nothing seeded');
+  });
+
+  it('falls back to the product type when there is no category path', async () => {
+    store.products.set('P-TYPE', {
+      externalId: 'P-TYPE',
+      title: 'Typed product',
+      descriptionHtml: '',
+      vendor: '',
+      productType: 'Hoodies',
+      status: 'active',
+      options: [],
+      variants: [
+        {
+          externalId: 'V-TYPE-1',
+          inventoryItemExternalId: 'II-TYPE-1',
+          sku: 'TYPE-1',
+          title: '',
+          optionValues: {},
+          price: '9.00',
+          compareAtPrice: null,
+          barcode: null,
+          weightGrams: null,
+        },
+      ],
+    });
+    await job('/sync/link', { importUnmatched: true });
+    const found = (await root.get('/v1/products?q=TYPE-1')).body.data[0];
+    const detail = (await root.get(`/v1/products/${found.id}`)).body;
+    assert.equal(detail.category.name, 'Hoodies');
   });
 });

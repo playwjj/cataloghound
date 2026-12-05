@@ -170,7 +170,65 @@ export class WooClient implements ChannelClient {
     return [WOO_LOCATION];
   }
 
+  private categoryCache = new Map<string, any>();
+
+  private async categoryById(id: string) {
+    if (!this.categoryCache.has(id)) {
+      this.categoryCache.set(id, await this.call('GET', `products/categories/${encodeURIComponent(id)}`).catch(() => null));
+    }
+    return this.categoryCache.get(id);
+  }
+
+  /** Root-to-leaf names of the product's first category, walking the parent chain. */
+  private async categoryPath(p: any): Promise<string[] | undefined> {
+    const first = (p.categories ?? [])[0];
+    if (!first?.id) return undefined;
+    try {
+      const names: string[] = [];
+      const seen = new Set<string>();
+      let cur: any = (await this.categoryById(String(first.id))) ?? first;
+      while (cur && !seen.has(String(cur.id))) {
+        seen.add(String(cur.id));
+        names.unshift(String(cur.name ?? ''));
+        if (!cur.parent) break;
+        cur = await this.categoryById(String(cur.parent));
+      }
+      const path = names.map((n) => n.trim()).filter(Boolean);
+      return path.length ? path : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Product gallery in channel order; variation images join (or extend) it with their assignment. */
+  private imagesFor(p: any, variations: any[]): RemoteProduct['images'] {
+    const byId = new Map<string, { externalId: string; url: string; alt: string | null; variantExternalIds: string[] }>();
+    for (const img of p.images ?? []) {
+      if (!img?.src) continue;
+      byId.set(String(img.id), { externalId: String(img.id), url: img.src, alt: img.alt || null, variantExternalIds: [] });
+    }
+    for (const v of variations) {
+      const img = v.image;
+      if (!img?.src) continue;
+      const key = String(img.id);
+      const existing = byId.get(key);
+      if (existing) {
+        if (!existing.variantExternalIds.includes(String(v.id))) existing.variantExternalIds.push(String(v.id));
+      } else {
+        byId.set(key, { externalId: key, url: img.src, alt: img.alt || null, variantExternalIds: [String(v.id)] });
+      }
+    }
+    return [...byId.values()];
+  }
+
+  /** Woo keeps one stock figure; null quantity means stock is not managed there. */
+  private stockOf(x: any) {
+    if (x.stock_quantity === null || x.stock_quantity === undefined) return undefined;
+    return [{ locationExternalId: WOO_LOCATION.id, quantity: Number(x.stock_quantity) }];
+  }
+
   private async remote(p: any): Promise<RemoteProduct> {
+    const path = await this.categoryPath(p);
     const base = {
       externalId: String(p.id),
       title: p.name ?? '',
@@ -181,10 +239,13 @@ export class WooClient implements ChannelClient {
       options: (p.attributes ?? [])
         .filter((a: any) => a.variation)
         .map((a: any) => ({ name: a.name, values: a.options ?? [] })),
+      ...(path ? { categoryPath: path } : {}),
     };
     if (p.type !== 'variable') {
+      const stock = this.stockOf(p);
       return {
         ...base,
+        images: this.imagesFor(p, []),
         variants: [
           {
             externalId: String(p.id),
@@ -195,6 +256,7 @@ export class WooClient implements ChannelClient {
             ...fromWooPrices(p),
             barcode: p.global_unique_id || null,
             weightGrams: this.grams(p.weight),
+            ...(stock ? { stock } : {}),
           },
         ],
       };
@@ -207,16 +269,21 @@ export class WooClient implements ChannelClient {
     }
     return {
       ...base,
-      variants: variations.map((v) => ({
-        externalId: String(v.id),
-        inventoryItemExternalId: String(v.id),
-        sku: v.sku ?? '',
-        title: (v.attributes ?? []).map((a: any) => a.option).join(' / '),
-        optionValues: Object.fromEntries((v.attributes ?? []).map((a: any) => [a.name, a.option])),
-        ...fromWooPrices(v),
-        barcode: v.global_unique_id || null,
-        weightGrams: this.grams(v.weight),
-      })),
+      images: this.imagesFor(p, variations),
+      variants: variations.map((v) => {
+        const stock = this.stockOf(v);
+        return {
+          externalId: String(v.id),
+          inventoryItemExternalId: String(v.id),
+          sku: v.sku ?? '',
+          title: (v.attributes ?? []).map((a: any) => a.option).join(' / '),
+          optionValues: Object.fromEntries((v.attributes ?? []).map((a: any) => [a.name, a.option])),
+          ...fromWooPrices(v),
+          barcode: v.global_unique_id || null,
+          weightGrams: this.grams(v.weight),
+          ...(stock ? { stock } : {}),
+        };
+      }),
     };
   }
 

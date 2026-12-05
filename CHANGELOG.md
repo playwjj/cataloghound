@@ -3,6 +3,12 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 1.3.0
+
+- Channel imports now bring product images with them: images are downloaded into the media library in channel order (first image primary, variant assignments kept where the channel provides them), deduplicated by content, and a failed download is logged and skipped instead of failing the import.
+- Channel imports now set the product category: Shopify's taxonomy category path (falling back to the product type) and WooCommerce's category chain are mapped onto the library's category tree, find-or-created by name path. Collections are never used as categories.
+- Importing or linking a product now seeds its opening stock: the channel quantity at each mapped location is received into the library (reason "import") wherever the library has no on-hand history of its own yet, so seeded items are managed normally from then on - the inventory-push guard lifts and order shipments can book their ship movements. Locations without an unambiguous mapping are not seeded.
+
 ## 1.2.3
 
 - Inventory push guard narrowed: an item linked or imported from a channel stays protected until the library holds on-hand stock knowledge of its own - only movements that set or correct on-hand (receive, adjust, count, transfer) lift the protection. Order-lifecycle movements (commit, release, ship) no longer lift it, so an imported item that has merely sold on the channel is no longer pushed as zero.

@@ -42,6 +42,21 @@ export interface ChannelProduct {
   metafields?: ChannelMetafield[];
 }
 
+/** A product image as the channel holds it (used when importing). */
+export interface RemoteImage {
+  externalId: string;
+  url: string;
+  alt: string | null;
+  /** Channel variant ids this image is assigned to (variant images), when the channel says so. */
+  variantExternalIds: string[];
+}
+
+/** Available quantity of one variant at one channel location (used to seed stock on import / link). */
+export interface RemoteStock {
+  locationExternalId: string;
+  quantity: number;
+}
+
 /** What a platform currently holds for a product (fields we compare). */
 export interface RemoteProduct {
   externalId: string;
@@ -60,8 +75,18 @@ export interface RemoteProduct {
     compareAtPrice: string | null;
     barcode: string | null;
     weightGrams: number | null;
+    /** Stock per channel location, when the adapter can read it. */
+    stock?: RemoteStock[];
   }>;
   options: Array<{ name: string; values: string[] }>;
+  /** Channel images in display order, when the adapter can read them (import only). */
+  images?: RemoteImage[];
+  /**
+   * Category names from the root down to the leaf, from the channel's own
+   * taxonomy (Shopify taxonomy category, WooCommerce category chain).
+   * Undefined / empty when the channel gives none; import falls back to productType.
+   */
+  categoryPath?: string[];
 }
 
 export interface UpsertResult {

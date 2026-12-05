@@ -97,6 +97,46 @@ export class CategoriesService {
     return this.get(id);
   }
 
+  /**
+   * Find-or-create a category by a root-to-leaf name path (channel import):
+   * each segment matches an existing category by name under the same parent,
+   * or is created with a slug code. Returns the leaf category.
+   */
+  async ensurePath(actor: Actor, names: string[]) {
+    let parentId: string | null = null;
+    let leaf: Awaited<ReturnType<CategoriesService['get']>> | null = null;
+    for (const raw of names) {
+      const name = raw.trim();
+      if (!name) continue;
+      const found = await this.db
+        .selectFrom('categories')
+        .selectAll()
+        .where('name', '=', name)
+        .where('archived_at', 'is', null)
+        .$if(parentId === null, (qb) => qb.where('parent_id', 'is', null))
+        .$if(parentId !== null, (qb) => qb.where('parent_id', '=', parentId!))
+        .executeTakeFirst();
+      if (found) {
+        leaf = view(found);
+      } else {
+        const base =
+          name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 60) || 'category';
+        let code = base;
+        for (let n = 2; await this.db.selectFrom('categories').select('id').where('code', '=', code).executeTakeFirst(); n++) {
+          code = `${base}-${n}`;
+        }
+        leaf = await this.create(actor, { code, name, parentId });
+      }
+      parentId = leaf.id;
+    }
+    if (!leaf) throw invalid('Category path is empty');
+    return leaf;
+  }
+
   async update(
     actor: Actor,
     id: string,

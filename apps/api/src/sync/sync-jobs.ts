@@ -113,6 +113,9 @@ export class SyncJobs {
    * first so sales on the channel are booked before we overwrite its stock.
    * Shopify sets are compare-and-set against the last pushed value: if the
    * channel moved meanwhile, we re-read and set again (the library is authoritative).
+   * Items whose stock has never moved at a mapped location are skipped: they
+   * were linked or imported from the channel, the library holds no stock of
+   * its own for them, and pushing its zero would wipe the channel's stock.
    */
   private async pushInventory(run: SyncRun) {
     const payload = run.ctx.job.payload as PushInventoryPayload;
@@ -127,7 +130,7 @@ export class SyncJobs {
     const internalLocations = Object.keys(map);
     if (!internalLocations.length) {
       await run.ctx.log('warn', 'No locations are mapped in the sync settings; nothing to push');
-      return { pushed: 0, unchanged: 0, failed: 0 };
+      return { pushed: 0, unchanged: 0, skipped: 0, failed: 0 };
     }
     let itemQuery = this.db
       .selectFrom('channel_mappings as im')
@@ -157,11 +160,11 @@ export class SyncJobs {
       .where('im.object_type', '=', 'inventory_item');
     if (!payload.all) {
       const ids = [...new Set(payload.inventoryItemIds ?? [])];
-      if (!ids.length) return { pushed: 0, unchanged: 0, failed: 0 };
+      if (!ids.length) return { pushed: 0, unchanged: 0, skipped: 0, failed: 0 };
       itemQuery = itemQuery.where('inventory_items.id', 'in', ids);
     }
     const items = (await itemQuery.execute()).filter((r) => r.tracked);
-    if (!items.length) return { pushed: 0, unchanged: 0, failed: 0 };
+    if (!items.length) return { pushed: 0, unchanged: 0, skipped: 0, failed: 0 };
 
     const levels = await this.db
       .selectFrom('inventory_levels')
@@ -178,10 +181,33 @@ export class SyncJobs {
     const last = new Map(state.map((s) => [`${s.inventory_item_id}|${s.external_location_id}`, s.quantity]));
     const externalLocations = [...new Set(Object.values(map))];
 
+    const ledgerRows = await this.db
+      .selectFrom('inventory_ledger')
+      .select(['inventory_item_id', 'location_id'])
+      .where('inventory_item_id', 'in', items.map((i) => i.item_id))
+      .where('location_id', 'in', internalLocations)
+      .groupBy(['inventory_item_id', 'location_id'])
+      .execute();
+    const moved = new Set(ledgerRows.map((r) => `${r.inventory_item_id}|${r.location_id}`));
+    const internalByExternal = new Map<string, string[]>();
+    for (const [internal, external] of Object.entries(map)) {
+      const list = internalByExternal.get(external) ?? [];
+      list.push(internal);
+      internalByExternal.set(external, list);
+    }
+
     const sets: Array<InventorySet & { itemId: string; sku: string }> = [];
     let unchanged = 0;
+    let skipped = 0;
+    const skippedSkus: string[] = [];
     for (const it of items) {
       for (const ext of externalLocations) {
+        const hasMovements = (internalByExternal.get(ext) ?? []).some((loc) => moved.has(`${it.item_id}|${loc}`));
+        if (!hasMovements) {
+          skipped++;
+          if (!skippedSkus.includes(it.sku)) skippedSkus.push(it.sku);
+          continue;
+        }
         const qty = levels
           .filter((l) => l.inventory_item_id === it.item_id && map[l.location_id] === ext)
           .reduce((sum, l) => sum + Number(l.available), 0);
@@ -202,6 +228,12 @@ export class SyncJobs {
           changeFrom: prev ?? null,
         });
       }
+    }
+    if (skipped) {
+      await run.ctx.log(
+        'warn',
+        `Skipped ${skipped} stock update(s) for items with no stock movements at a mapped location (channel stock kept): ${skippedSkus.join(', ')}`,
+      );
     }
     await run.ctx.progress(0, sets.length);
     let pushed = 0;
@@ -254,9 +286,9 @@ export class SyncJobs {
       }
       await run.ctx.progress(Math.min(sets.length, i + chunk.length));
     }
-    await run.ctx.log(failed ? 'warn' : 'info', `Stock pushed ${pushed}, unchanged ${unchanged}, failed ${failed}`);
+    await run.ctx.log(failed ? 'warn' : 'info', `Stock pushed ${pushed}, unchanged ${unchanged}, skipped ${skipped}, failed ${failed}`);
     if (failed && !pushed) throw new Error(`All ${failed} stock updates failed`);
-    return { pushed, unchanged, failed };
+    return { pushed, unchanged, skipped, failed };
   }
 
   // -------------------------------------------------------------- orders

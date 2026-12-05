@@ -14,6 +14,16 @@ import type { Page } from '../common/pagination.js';
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const ALLOWED_MIME = /^(image\/(png|jpeg|gif|webp|avif|svg\+xml)|application\/pdf)$/;
 
+/**
+ * Make an uploaded file name safe to carry in a public URL path: keep only
+ * the base name and URL-safe characters. The extension survives, which
+ * channels that judge a file by its name (WordPress) require.
+ */
+function publicFileName(filename: string): string {
+  const base = filename.split(/[\\/]/).pop() ?? '';
+  return base.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^\.+/, '');
+}
+
 function view(m: MediaAssetsTable) {
   return {
     id: m.id,
@@ -36,24 +46,32 @@ export class MediaService {
     private readonly audit: AuditService,
   ) {}
 
-  private signature(id: string, exp: number) {
-    return createHmac('sha256', `cataloghound:media:${this.cfg.secretKey}`).update(`${id}.${exp}`).digest('base64url');
+  private signature(id: string, exp: number, filename?: string) {
+    const data = filename ? `${id}.${filename}.${exp}` : `${id}.${exp}`;
+    return createHmac('sha256', `cataloghound:media:${this.cfg.secretKey}`).update(data).digest('base64url');
   }
 
   /**
    * Time-limited public URL so a sales channel can download the file (needs
-   * PUBLIC_URL). Returns null when no public URL is configured.
+   * PUBLIC_URL). Returns null when no public URL is configured. When the
+   * file name is known it rides in the path (signed as well): some channels
+   * refuse to fetch a file whose URL has no extension. URLs signed without
+   * a name keep the legacy shape and keep verifying.
    */
-  signedUrl(id: string, ttlSeconds = 7 * 86400): string | null {
+  signedUrl(id: string, filename?: string, ttlSeconds = 7 * 86400): string | null {
     if (!this.cfg.publicUrl) return null;
     const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+    const name = filename ? publicFileName(filename) : '';
+    if (name) {
+      return `${this.cfg.publicUrl}/v1/media/${id}/public/${encodeURIComponent(name)}?exp=${exp}&sig=${this.signature(id, exp, name)}`;
+    }
     return `${this.cfg.publicUrl}/v1/media/${id}/public?exp=${exp}&sig=${this.signature(id, exp)}`;
   }
 
-  verifySignature(id: string, exp: string, sig: string): boolean {
+  verifySignature(id: string, exp: string, sig: string, filename?: string): boolean {
     const e = Number(exp);
     if (!Number.isInteger(e) || e < Date.now() / 1000) return false;
-    const expected = Buffer.from(this.signature(id, e));
+    const expected = Buffer.from(this.signature(id, e, filename));
     const given = Buffer.from(String(sig));
     return expected.length === given.length && timingSafeEqual(expected, given);
   }

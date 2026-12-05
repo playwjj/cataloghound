@@ -3,6 +3,11 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 1.2.2
+
+- Inventory push no longer wipes channel stock for items that were linked or imported from a channel and have never had a stock movement in the library: those items are skipped (and the skip is logged with their SKUs) until their first movement. Items that were stocked and sold out still push their zero.
+- Signed media URLs now carry the original file name (`/v1/media/:id/public/<filename>`, covered by the signature), so WooCommerce / WordPress accepts pushed product images instead of rejecting the extensionless URL. URLs signed before this change keep working until they expire.
+
 ## 1.2.1
 
 - Import uploads and export files are deleted `JOB_FILE_RETENTION_DAYS` (default 30) days after their job finishes, so the files volume no longer grows forever; job records are kept. `0` keeps them.

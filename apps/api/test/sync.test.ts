@@ -453,6 +453,25 @@ describe('automation', () => {
     assert.equal((await fetch(local)).status, 200);
     assert.equal((await fetch(local.replace(/sig=[^&]+/, 'sig=forged'))).status, 404);
   });
+
+  it('signs media URLs with the file name, and the name is covered by the signature', async () => {
+    const form = new FormData();
+    form.append('file', new Blob([Buffer.from('89504e470d0a1a0a11111111', 'hex')], { type: 'image/png' }), 'photo.png');
+    const m = await root.req('POST', '/v1/media', form);
+    assert.equal(m.status, 201, JSON.stringify(m.body));
+    const { MediaService } = await import('../src/catalog/media.service.js');
+    const svc = app.get(MediaService);
+    const url = svc.signedUrl(m.body.id, m.body.filename)!;
+    assert.match(url, /\/public\/photo\.png\?exp=\d+&sig=/);
+    const local = url.replace('https://pim.example.test', base);
+    assert.equal((await fetch(local)).status, 200);
+    // The name is signed: swapping it, or forging the signature, fails.
+    assert.equal((await fetch(local.replace('photo.png', 'other.png'))).status, 404);
+    assert.equal((await fetch(local.replace(/sig=[^&]+/, 'sig=forged'))).status, 404);
+    // URLs signed before names were added keep working until they expire.
+    const legacy = svc.signedUrl(m.body.id)!;
+    assert.equal((await fetch(legacy.replace('https://pim.example.test', base))).status, 200);
+  });
 });
 
 describe('linking an existing store', () => {
@@ -496,5 +515,30 @@ describe('linking an existing store', () => {
     // Restricting the connection to another user hides it from this operator.
     await root.patch(`/v1/channels/connections/${ids.conn}`, { userIds: [(await root.get('/v1/auth/me')).body.id] });
     assert.equal((await sy.post(`/v1/channels/connections/${ids.conn}/sync/orders`)).status, 404);
+  });
+});
+
+describe('inventory push guard', () => {
+  const mugItem = () => store.bySku('MUG-1')!.variants[0]!.inventoryItemExternalId!;
+
+  it('keeps channel stock for items that never moved, but still pushes a real zero', async () => {
+    // MUG-1 was linked from the channel and has no stock movements here:
+    // pushing the library's zero would wipe the stock the channel really has.
+    store.levels.set(`${mugItem()}|L1`, 33);
+    const j = await job('/sync/inventory');
+    assert.equal(store.levels.get(`${mugItem()}|L1`), 33, 'channel stock survives the push');
+    assert.ok(j.result.skipped >= 1, JSON.stringify(j.result));
+    const logs = (await root.get(`/v1/jobs/${j.id}/logs`)).body.map((l: any) => l.message).join('\n');
+    assert.match(logs, /Skipped \d+ stock update\(s\).*MUG-1/);
+
+    // Once the item has movements it is managed like any other: receive,
+    // push, then correct back to zero and the zero goes out too.
+    await root.post('/v1/inventory/movements', { action: 'receive', lines: [{ sku: 'MUG-1', locationId: ids.loc, quantity: 5 }] });
+    await job('/sync/inventory');
+    assert.equal(store.levels.get(`${mugItem()}|L1`), 5);
+    await root.post('/v1/inventory/movements', { action: 'adjust', lines: [{ sku: 'MUG-1', locationId: ids.loc, quantity: -5 }] });
+    store.levels.set(`${mugItem()}|L1`, 9);
+    await job('/sync/inventory');
+    assert.equal(store.levels.get(`${mugItem()}|L1`), 0, 'a stocked-then-emptied item still pushes zero');
   });
 });

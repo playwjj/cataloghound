@@ -122,7 +122,7 @@ export class ProductSync {
       mediaHash = createHash('sha256')
         .update(media.map((m: any) => `${m.assetId}:${m.alt ?? ''}`).join('|'))
         .digest('hex');
-      const urls = media.map((m: any) => ({ url: this.media.signedUrl(m.assetId), alt: m.alt ?? null }));
+      const urls = media.map((m: any) => ({ url: this.media.signedUrl(m.assetId, m.filename), alt: m.alt ?? null }));
       if (urls.every((u) => u.url)) images = urls as Array<{ url: string; alt: string | null }>;
       else mediaHash = null;
     }

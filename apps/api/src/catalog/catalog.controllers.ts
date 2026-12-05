@@ -321,7 +321,25 @@ export class MediaController {
   @Get(':id/public')
   @Public()
   async publicFile(@Param('id') id: string, @Query('exp') exp: string, @Query('sig') sig: string, @Res() res: Response) {
-    if (!this.media.verifySignature(id, exp, sig)) throw notFound('Media');
+    return this.servePublic(id, exp, sig, res);
+  }
+
+  /** Same download with the original file name in the path: some channels
+   * (WordPress) refuse a file whose URL does not end in an extension. */
+  @Get(':id/public/:filename')
+  @Public()
+  async publicFileNamed(
+    @Param('id') id: string,
+    @Param('filename') filename: string,
+    @Query('exp') exp: string,
+    @Query('sig') sig: string,
+    @Res() res: Response,
+  ) {
+    return this.servePublic(id, exp, sig, res, filename);
+  }
+
+  private async servePublic(id: string, exp: string, sig: string, res: Response, filename?: string) {
+    if (!this.media.verifySignature(id, exp, sig, filename)) throw notFound('Media');
     const m = await this.media.row(id);
     res.setHeader('Content-Type', m.mime_type);
     res.setHeader('Cache-Control', 'public, max-age=86400');

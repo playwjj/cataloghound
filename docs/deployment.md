@@ -1,6 +1,6 @@
 # 部署与发布
 
-> 配套：[总体提案](proposal.md)、[架构与授权设计](architecture-auth.md)、[实施路线](roadmap.md)
+> 配套：[总体提案](proposal.md)、[架构与授权设计](architecture-auth.md)、[功能与实现说明](roadmap.md)
 
 ## 部署形态
 
@@ -186,7 +186,7 @@ docker compose logs api | grep -i migration   # 可看到本次执行了哪些�
 ## Tag 与版本规范
 
 - 版本号用语义化版本（SemVer）：`vMAJOR.MINOR.PATCH`，如 `v1.2.3`；tag 只打在 `main` 上、指向已通过 CI 的提交。
-- 里程碑（M1–M5，见 [实施路线](roadmap.md)）是开发拆分，不等于版本号；`v1.0.0` 对应 v1 范围（M1–M5）全部完成。
+- 里程碑（M1–M5，见 [功能与实现说明](roadmap.md)）是开发拆分，不等于版本号；`v1.0.0` 对应 v1 范围（M1–M5）全部完成。
 - 预发布用后缀，如 `v1.0.0-beta.1`；预发布不更新 `latest`。
 - Docker 镜像 tag 与 git tag 对应：`v1.2.3` → 镜像 `1.2.3` 与浮动 tag `1.2`、`1`；`latest` 只指向最新稳定版；预发布镜像只打完整版本 tag，不打浮动 tag 与 `latest`。
 - 升级：先备份（数据库 + 媒体卷 + `.env`），再拉新镜像重启。API 启动时自动执行尚未执行的数据库迁移，无需手动操作；源码部署也可用 `pnpm migrate` 单独执行迁移。跨大版本（MAJOR）升级前先看该版本的 Release 说明。

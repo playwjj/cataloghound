@@ -20,7 +20,7 @@ Channel sync (Shopify, WooCommerce, …) is an application layer, not the centre
 
 ## Status
 
-**v1 is complete (milestones 1–5)**: platform base (sign-in, administrators, roles and permissions, API tokens, audit log, settings), the product library core (category tree, attribute templates, products and variants, media, draft/publish versions, completeness, full-text search, batch edit), the trading-layer base (multi-location inventory ledger, prices, idempotency keys), and background jobs with CSV import/export, channel connections with encrypted credentials, external ID mappings and metafields, and Shopify + WooCommerce sync (published products out, stock out, orders in, with a conflict queue for fields changed on both sides). Milestone 5 completes v1: customers merged across stores, fulfillment write-back, signed outbound webhooks ([docs](docs/webhooks.md)) and a dashboard. Current release: `v1.0.0`. Next milestones: [roadmap](docs/roadmap.md) (Chinese).
+**v1 is complete (milestones 1–5)**: platform base (sign-in, administrators, roles and permissions, API tokens, audit log, settings), the product library core (category tree, attribute templates, products and variants, media, draft/publish versions, completeness, full-text search, batch edit), the trading-layer base (multi-location inventory ledger, prices, idempotency keys), and background jobs with CSV import/export, channel connections with encrypted credentials, external ID mappings and metafields, and Shopify + WooCommerce sync (published products out, stock out, orders in, with a conflict queue for fields changed on both sides). Milestone 5 completes v1: customers merged across stores, fulfillment write-back, signed outbound webhooks ([docs](docs/webhooks.md)) and a dashboard. Current release: see [Releases](https://github.com/playwjj/cataloghound/releases). Feature reference: [docs/roadmap.md](docs/roadmap.md) (Chinese).
 
 Design docs (Chinese):
 
@@ -28,7 +28,7 @@ Design docs (Chinese):
 - [Data model](docs/data-model.md)
 - [Architecture and authorization](docs/architecture-auth.md)
 - [Deployment & releasing](docs/deployment.md)
-- [Roadmap](docs/roadmap.md)
+- [Feature reference](docs/roadmap.md)
 
 ## Quick start
 

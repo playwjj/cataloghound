@@ -27,7 +27,7 @@ Design docs (Chinese):
 - [Proposal](docs/proposal.md)
 - [Data model](docs/data-model.md)
 - [Architecture and authorization](docs/architecture-auth.md)
-- [Deployment & releasing](docs/deployment.md)
+- [Deployment & releasing](docs/deployment.en.md)
 - [Feature reference](docs/roadmap.md)
 
 ## Quick start
@@ -44,9 +44,9 @@ docker compose up -d
 
 Open http://localhost:3000 and sign in with `ADMIN_USERNAME` / `ADMIN_PASSWORD` from `.env`. API docs: http://localhost:3000/v1/docs
 
-Your own domain with automatic HTTPS (Caddy), nginx, backups, admin password recovery and two-factor sign-in: see [deployment](docs/deployment.md).
+Your own domain with automatic HTTPS (Caddy), nginx, backups, admin password recovery and two-factor sign-in: see [deployment](docs/deployment.en.md).
 
-Upgrade: `docker compose pull && docker compose up -d`. Database migrations run on start; back up first (see [deployment](docs/deployment.md)). From a source checkout, build the image yourself with `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
+Upgrade: `docker compose pull && docker compose up -d`. Database migrations run on start; back up first (see [deployment](docs/deployment.en.md)). From a source checkout, build the image yourself with `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 
 ## Development
 

@@ -3,6 +3,13 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 2.7.2
+
+Same changes as 2.7.1, which was tagged but never published: one of its new tests hung on Linux, so its release build did not finish.
+
+- Fixed: when retrying a connector call after a 429 / 5xx, CatalogHound now reads the refused response first, so its connection is released.
+- Tests: the state-file check test no longer uses a path under `/proc`, where creating directories hangs on Linux.
+
 ## 2.7.1
 
 Fixes from running the reference connector against a real WooCommerce store (the protocol stays experimental until this release has passed that run):

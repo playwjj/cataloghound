@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import type { INestApplication } from '@nestjs/common';
@@ -237,8 +238,11 @@ describe('idempotency and retries', () => {
   });
 
   it('the reference connector refuses to start without a writable state file', () => {
+    // A path below a regular file can never be created (ENOTDIR on every platform).
+    const blocker = `${process.env.TMPDIR ?? '/tmp'}/woo-connector-blocker-${Date.now()}`;
+    writeFileSync(blocker, '');
     assert.throws(
-      () => wooConnector({ CONNECTOR_SECRET: SECRET, CONNECTOR_STATE_FILE: '/proc/no-such-dir/state.json' }),
+      () => wooConnector({ CONNECTOR_SECRET: SECRET, CONNECTOR_STATE_FILE: `${blocker}/state.json` }),
       /Cannot write the connector state file/,
     );
   });

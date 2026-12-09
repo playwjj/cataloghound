@@ -65,6 +65,8 @@ async function call<T>(
       throw new ConnectorError(`Connector unreachable: ${networkFailure(e)}`, 503, 'unavailable');
     }
     if ((res.status === 429 || res.status >= 500) && attempt < 5) {
+      // Read the refused answer so its connection is freed before retrying.
+      await res.arrayBuffer().catch(() => undefined);
       await new Promise((r) => setTimeout(r, Math.min(8000, 500 * 2 ** attempt)));
       continue;
     }

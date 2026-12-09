@@ -21,6 +21,7 @@ import {
   ReviewSummaryView,
 } from '../common/responses.js';
 import { REVIEW_STATUSES, RULE_TYPES, ReviewService, SHIPPABLE } from './review.js';
+import { MANUAL_PLATFORM, ManualOrdersService } from './manual-orders.js';
 import { CustomersService } from './customers.service.js';
 import { OrdersService } from './orders.service.js';
 
@@ -79,7 +80,8 @@ export class OrdersController {
   async get(@CurrentActor() actor: Actor, @Param('id') id: string) {
     const o = await this.orders.get(id);
     const c = await this.db.selectFrom('channel_connections').select(['platform', 'status', 'archived_at']).where('id', '=', o.connectionId).executeTakeFirst();
-    const supports = !!c && this.registry.has(c.platform) && this.registry.get(c.platform).capabilities.includes('fulfillment.push');
+    // Manual (file) orders are shipped locally; channel orders need a store that accepts fulfillments.
+    const supports = !!c && (c.platform === MANUAL_PLATFORM || (this.registry.has(c.platform) && this.registry.get(c.platform).capabilities.includes('fulfillment.push')));
     const open = o.lineItems.some((l) => l.currentQuantity > l.fulfilledQuantity);
     return {
       ...o,
@@ -225,8 +227,8 @@ export class ReviewController {
 @Module({
   imports: [InventoryModule, ChannelsModule],
   controllers: [OrdersController, CustomersController, ReviewController],
-  providers: [OrdersService, CustomersService, ReviewService],
-  exports: [OrdersService, CustomersService, ReviewService],
+  providers: [OrdersService, CustomersService, ReviewService, ManualOrdersService],
+  exports: [OrdersService, CustomersService, ReviewService, ManualOrdersService],
 })
 export class OrdersModule {}
 

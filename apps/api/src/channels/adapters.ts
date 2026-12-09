@@ -154,6 +154,24 @@ export const wooCommerceAdapter: ChannelAdapter = {
   },
 };
 
+/**
+ * Orders that arrive as files (v2.4 file channel): a store without a
+ * connector. Its orders are created by order imports, reserve stock and go
+ * through review like any other; shipping them is recorded locally.
+ */
+export const manualAdapter: ChannelAdapter = {
+  platform: 'manual',
+  displayName: 'Manual / file orders',
+  capabilities: [],
+  settingsFields: [],
+  credentialFields: [],
+  setupGuide:
+    'Orders imported from spreadsheets (other marketplaces, phone or wholesale orders) belong to this store. Import them under Import / Export → Orders; ship them by importing a tracking file or from the order page.',
+  async testConnection() {
+    return { ok: true, message: 'Nothing to connect: orders arrive as files' };
+  },
+};
+
 /** Registry of available adapters. Tests and plugins may register more. */
 @Injectable()
 export class AdapterRegistry {
@@ -162,6 +180,7 @@ export class AdapterRegistry {
   constructor() {
     this.register(shopifyAdapter);
     this.register(wooCommerceAdapter);
+    this.register(manualAdapter);
   }
 
   register(adapter: ChannelAdapter) {

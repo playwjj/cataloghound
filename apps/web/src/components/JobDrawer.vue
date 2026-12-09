@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText } from '../api';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { jobTypeLabel, statusTag } from '../jobs';
 
 const props = defineProps<{ jobId: string | null }>();
-const emit = defineEmits<{ close: []; changed: [] }>();
+const emit = defineEmits<{ close: []; changed: []; open: [id: string] }>();
 
 const job = ref<any>(null);
 const logs = ref<any[]>([]);
@@ -69,6 +69,26 @@ watch(
 );
 onBeforeUnmount(() => timer && clearTimeout(timer));
 
+const ROLLBACK_KINDS = ['import.inventory', 'import.prices', 'import.orders', 'import.products'];
+const canRollback = computed(() => job.value?.status === 'succeeded' && ROLLBACK_KINDS.includes(job.value.type) && !job.value.payload?.dryRun);
+
+async function rollback() {
+  const what: Record<string, string> = {
+    'import.inventory': t('Every stock movement of this import is reversed by a correction (history is kept).'),
+    'import.prices': t('Prices go back to what they were before this import.'),
+    'import.orders': t('The orders of this import are cancelled and their reserved stock released; shipped units stay shipped.'),
+    'import.products': t('Products this import created are archived if they were never published. Changes to existing products are not reverted.'),
+  };
+  try {
+    await ElMessageBox.confirm(what[job.value.type] ?? '', t('Roll back this import?'), { type: 'warning', confirmButtonText: t('Roll back') });
+    const rb = await api.post(`/imports/${job.value.id}/rollback`);
+    emit('open', rb.id);
+    ElMessage.success(t('Rollback started'));
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(errorText(e));
+  }
+}
+
 async function act(action: 'cancel' | 'retry') {
   try {
     job.value = await api.post(`/jobs/${props.jobId}/${action}`);
@@ -87,7 +107,8 @@ async function act(action: 'cancel' | 'retry') {
         <el-tag :type="statusTag(job.status)">{{ t(`status.${job.status}`) }}</el-tag>
         <span class="muted">{{ job.createdBy?.name }} · {{ fmtDate(job.createdAt) }}</span>
         <span class="spacer" />
-        <el-button v-if="downloadUrl" type="primary" tag="a" :href="downloadUrl">{{ t('Download CSV') }}</el-button>
+        <el-button v-if="downloadUrl" type="primary" tag="a" :href="downloadUrl">{{ t('Download file') }}</el-button>
+        <el-button v-if="canRollback" type="warning" plain @click="rollback">{{ t('Roll back') }}</el-button>
         <el-button v-if="active" @click="act('cancel')">{{ t('Cancel job') }}</el-button>
         <el-button v-if="['failed', 'cancelled'].includes(job.status)" @click="act('retry')">{{ t('Retry') }}</el-button>
       </div>

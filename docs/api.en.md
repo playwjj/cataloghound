@@ -3,7 +3,7 @@
 > English version. The [Chinese original](api.md) is canonical.
 > Companion docs: [Proposal](proposal.md), [Architecture and Authorisation](architecture-auth.md), [Deployment and Releases](deployment.en.md), [Outbound Webhooks](webhooks.md)
 
-CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v2.2.x (collections are new in v2.0, order review in v2.1, the file channel in v2.2; everything else is unchanged since v1.4.1).
+CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v2.4.x (collections are new in v2.0, order review in v2.1, the file channel in v2.2 / v2.4; everything else is unchanged since v1.4.1).
 
 ## 1. Overview
 
@@ -369,7 +369,8 @@ Rules are fixed types with parameters (no expression language): `amount_over {am
 | `POST /v1/jobs/{id}/cancel` | Cancel a job | Creator or sync.operate |
 | `POST /v1/jobs/{id}/retry` | Retry a job | Creator or sync.operate |
 | `POST /v1/imports` | Import (multipart; .csv, or the first sheet of an .xlsx, with our column names as the header; async job; supports dryRun) | Per-entity write permission |
-| `POST /v1/exports` | Export (async job; `format` is `csv` (API default) or `xlsx`) | Per-entity read permission |
+| `POST /v1/exports` | Export (async job; `format` is `csv` (API default) or `xlsx`; products take `template=shopify|woocommerce` for that platform's product CSV (`currency` for prices), `filters.collectionId`, and `columns` to choose columns in the generic format; `entity=shipments` exports the orders to ship) | Per-entity read permission (shipments: orders.read) |
+| `POST /v1/imports/{jobId}/rollback` | Roll back a finished import (once; stock reversed through the ledger, prices restored, orders cancelled, created products archived; async job) | Write permission of that entity |
 
 #### File channel: map, check, fix (v2.2)
 
@@ -389,6 +390,10 @@ Any table (.xlsx / .csv, or cells pasted from a spreadsheet) starts an **import 
 | `POST /v1/imports/sessions/{id}/template` | Save the mapping as a named template (same name replaces) | Same |
 | `GET /v1/import-templates` | Templates (bare array; filter `entity`) | Signed in |
 | `DELETE /v1/import-templates/{id}` | Delete a template | Per-entity write permission |
+
+#### Orders by file (v2.4)
+
+`entity=orders` imports an orders file (one row per order line; rows with the same order number form one order; `order_number`, `sku` and `quantity` are required). The orders belong to the built-in "Manual / file orders" store (platform `manual`, created on the first import) and take the same path as channel orders: stock is reserved, customers are merged, review rules apply; an order number imported before is skipped. Once released by review, `POST /v1/exports` with `entity=shipments` lists what is left to ship; fill in the tracking columns after shipping and import the file as `entity=tracking`: manual orders are marked shipped locally (stock shipped), Shopify / WooCommerce orders get the tracking sent to the store; orders not released by review cannot ship. Order and tracking imports need `orders.fulfill`. CSV encodings are detected (UTF-8, UTF-16, GBK / GB18030); up to 100,000 rows per import.
 
 ### Outbound Webhooks and Audit
 

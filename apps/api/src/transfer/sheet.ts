@@ -18,7 +18,7 @@ export interface SheetData {
   numericCells: Set<string>;
 }
 
-export const MAX_SHEET_ROWS = 50_000;
+export const MAX_SHEET_ROWS = 100_000;
 export const MAX_COLUMNS = 200;
 
 function numberText(n: number): string {
@@ -85,10 +85,22 @@ function trimTrailingEmpty(rows: string[][]): string[][] {
   return rows.slice(0, end);
 }
 
-function decode(buffer: Buffer): string {
-  // UTF-8 (with or without BOM) or UTF-16 from "Unicode text" exports.
+/**
+ * Text encoding of a CSV: UTF-16 ("Unicode text" exports), UTF-8 (with or
+ * without BOM), else GB18030 / GBK - what Excel on Chinese Windows writes
+ * by default for "CSV" - when the bytes are not valid UTF-8.
+ */
+export function decode(buffer: Buffer): string {
   if (buffer[0] === 0xff && buffer[1] === 0xfe) return buffer.toString('utf16le').slice(1);
-  return buffer.toString('utf8');
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+  } catch {
+    try {
+      return new TextDecoder('gb18030').decode(buffer);
+    } catch {
+      return buffer.toString('utf8');
+    }
+  }
 }
 
 /** Read any supported upload into sheets. */

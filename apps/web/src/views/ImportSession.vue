@@ -8,6 +8,7 @@ import { t } from '../i18n';
 import { waitForJob } from '../collections';
 import JobDrawer from '../components/JobDrawer.vue';
 
+const ENTITY_LABEL: Record<string, string> = { products: 'Products', inventory: 'Inventory', prices: 'Prices', orders: 'Orders', tracking: 'Tracking numbers' };
 const route = useRoute();
 const id = route.params.id as string;
 const s = ref<any>(null);
@@ -151,7 +152,7 @@ onMounted(async () => {
     <div class="page-header">
       <h2>
         <router-link to="/import-export" class="muted">{{ t('Import / Export') }}</router-link> / {{ s.filename }}
-        <el-tag size="small" style="margin-left: 8px">{{ t(s.entity === 'products' ? 'Products' : s.entity === 'inventory' ? 'Inventory' : 'Prices') }}</el-tag>
+        <el-tag size="small" style="margin-left: 8px">{{ t(ENTITY_LABEL[s.entity] ?? s.entity) }}</el-tag>
         <el-tag v-if="s.status === 'committed'" type="success" size="small" style="margin-left: 4px">{{ t('Imported') }}</el-tag>
       </h2>
     </div>
@@ -280,10 +281,21 @@ onMounted(async () => {
           {{ t('Import') }}
         </el-button>
       </div>
-      <el-result v-else icon="success" :title="t('All rows are imported')" :sub-title="s.entity === 'products' ? t('Product changes are drafts: publish them to send them to stores.') : ''" />
+      <el-result
+        v-else
+        icon="success"
+        :title="t('All rows are imported')"
+        :sub-title="
+          s.entity === 'products'
+            ? t('Product changes are drafts: publish them to send them to stores.')
+            : s.entity === 'orders'
+              ? t('The orders are in the Manual / file orders store: stock is reserved and review rules applied. Export the orders to ship when you are ready.')
+              : ''
+        "
+      />
       <p class="muted">{{ t('Rows with errors are not saved; the others are. Fix the errors and import again - rows already imported are not sent twice.') }}</p>
     </el-card>
-    <JobDrawer :job-id="openJob" @close="openJob = null" />
+    <JobDrawer :job-id="openJob" @close="openJob = null" @open="(id: string) => (openJob = id)" />
   </div>
 </template>
 

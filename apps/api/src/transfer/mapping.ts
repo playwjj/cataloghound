@@ -6,7 +6,7 @@
  * headers and common Chinese names) and from what the cells look like; the
  * merchant confirms or changes them and can save the result as a template.
  */
-export const ENTITIES = ['products', 'inventory', 'prices'] as const;
+export const ENTITIES = ['products', 'inventory', 'prices', 'orders', 'tracking'] as const;
 export type Entity = (typeof ENTITIES)[number];
 
 export interface FieldSpec {
@@ -16,7 +16,7 @@ export interface FieldSpec {
   code?: boolean;
   synonyms: string[];
   /** What cells of this field look like (content sniffing). */
-  looksLike?: 'barcode' | 'money' | 'integer' | 'currency';
+  looksLike?: 'barcode' | 'money' | 'integer' | 'currency' | 'date';
 }
 
 const F = (key: string, synonyms: string[], extra: Partial<FieldSpec> = {}): FieldSpec => ({ key, synonyms, ...extra });
@@ -48,6 +48,38 @@ export const FIELDS: Record<Entity, FieldSpec[]> = {
     F('currency', ['currency', 'currency code', '币种', '货币'], { required: true, looksLike: 'currency' }),
     F('amount', ['amount', 'price', 'variant price', 'sale price', '价格', '售价', '金额'], { required: true, looksLike: 'money' }),
     F('compare_at_amount', ['compare at amount', 'compare at price', 'compare-at price', 'variant compare at price', 'original price', '划线价', '原价'], { looksLike: 'money' }),
+  ],
+  orders: [
+    F('order_number', ['order number', 'order no', 'order id', 'order', 'name', '订单号', '订单编号', '平台订单号', '外部订单号'], { required: true, code: true }),
+    F('placed_at', ['created at', 'order date', 'placed at', 'date', 'paid at', '下单时间', '创建时间', '付款时间', '订单时间'], { looksLike: 'date' }),
+    F('currency', ['currency', '币种'], { looksLike: 'currency' }),
+    F('sku', ['lineitem sku', 'line item sku', 'sku', 'variant sku', '商家编码', '规格编码', 'sku编码', '商品编码'], { required: true, code: true }),
+    F('quantity', ['lineitem quantity', 'line item quantity', 'quantity', 'qty', '数量', '购买数量'], { required: true, looksLike: 'integer' }),
+    F('price', ['lineitem price', 'line item price', 'unit price', 'price', '单价', '价格', '商品单价'], { looksLike: 'money' }),
+    F('title', ['lineitem name', 'line item name', 'product name', 'item name', 'item', '商品名称', '宝贝标题', '商品标题']),
+    F('customer_name', ['billing name', 'customer name', 'customer', 'buyer', '买家', '买家昵称', '客户', '客户名称']),
+    F('email', ['email', 'e-mail', 'customer email', '邮箱', '电子邮箱']),
+    F('phone', ['shipping phone', 'phone', 'mobile', '收货人手机', '手机', '电话', '联系电话', '手机号']),
+    F('ship_name', ['shipping name', 'recipient', 'ship to', '收货人', '收件人', '收货人姓名']),
+    F('address1', ['shipping address1', 'shipping street', 'shipping address', 'address', 'address1', '收货地址', '详细地址', '地址']),
+    F('address2', ['shipping address2', 'address2', '地址2']),
+    F('city', ['shipping city', 'city', '城市', '市']),
+    F('province', ['shipping province', 'shipping province name', 'province', 'state', '省份', '省']),
+    F('zip', ['shipping zip', 'zip', 'postcode', 'postal code', '邮编'], { code: true }),
+    F('country', ['shipping country', 'country', 'country code', '国家']),
+    F('note', ['notes', 'note', 'buyer note', 'customer note', '买家留言', '订单备注', '备注']),
+    F('financial_status', ['financial status', 'payment status', '支付状态', '付款状态']),
+    F('location_code', ['location code', 'warehouse', 'ship from', '发货仓', '仓库']),
+  ],
+  tracking: [
+    F('order_number', ['order number', 'order no', 'order id', 'order', 'name', '订单号', '订单编号', '平台订单号'], { required: true, code: true }),
+    F('store', ['store', 'shop', 'channel', '店铺', '渠道']),
+    F('sku', ['sku', 'lineitem sku', '商家编码', '规格编码'], { code: true }),
+    F('quantity', ['quantity', 'qty', 'quantity to ship', '数量', '发货数量'], { looksLike: 'integer' }),
+    F('tracking_company', ['tracking company', 'carrier', 'courier', 'shipping company', '快递公司', '物流公司', '承运商']),
+    F('tracking_number', ['tracking number', 'tracking no', 'tracking', 'waybill', 'waybill number', '运单号', '快递单号', '物流单号'], { code: true }),
+    F('tracking_url', ['tracking url', 'tracking link', '物流链接', '查询链接']),
+    F('notify_customer', ['notify customer', 'notify', '通知买家']),
   ],
 };
 
@@ -108,6 +140,8 @@ function contentScore(spec: FieldSpec, samples: string[]): number {
       return share(/^-?\d+$/) > 0.9 ? 0.1 : 0;
     case 'currency':
       return share(/^[A-Za-z]{3}$/) > 0.9 ? 0.4 : 0;
+    case 'date':
+      return share(/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/) > 0.8 ? 0.3 : 0;
   }
 }
 

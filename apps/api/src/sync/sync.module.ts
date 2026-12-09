@@ -484,7 +484,7 @@ export class FulfillmentsController {
   imports: [CatalogModule, ChannelsModule, InventoryModule, PricingModule, MetafieldsModule, OrdersModule, CollectionsModule],
   controllers: [SyncController, WebhooksController, FulfillmentsController, CollectionSyncController],
   providers: [SyncBase, ProductSync, SyncJobs, ConflictsService, SyncDispatcher, FulfillmentsService, CollectionSync],
-  exports: [SyncDispatcher, SyncBase],
+  exports: [SyncDispatcher, SyncBase, FulfillmentsService],
 })
 export class SyncModule implements OnModuleInit {
   constructor(

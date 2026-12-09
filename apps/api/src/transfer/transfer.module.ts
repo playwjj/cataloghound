@@ -21,18 +21,23 @@ import { ProductsCsv, type ImportPayload } from './products-csv.js';
 import { InventoryCsv, PricesCsv } from './trading-csv.js';
 
 import { ENTITIES, type Entity } from './mapping.js';
+import { OrdersCsv, ShipmentsExport, TrackingCsv } from './orders-csv.js';
+import { ImportRollbackService } from './rollback.js';
+import { EXPORT_TEMPLATES } from './platform-export.js';
+import { WRITE_PERMISSION } from './sessions.js';
+import { OrdersModule } from '../orders/orders.module.js';
+import { SyncModule } from '../sync/sync.module.js';
+import { CollectionsModule } from '../collections/collections.module.js';
 const MODES = ['upsert', 'create_only', 'update_only'] as const;
-const MAX_FILE_BYTES = 20 * 1024 * 1024;
+const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
-const WRITE_PERMISSION: Record<Entity, string> = {
-  products: 'catalog.write',
-  inventory: 'inventory.write',
-  prices: 'pricing.write',
-};
-const READ_PERMISSION: Record<Entity, string> = {
+const EXPORT_ENTITIES = ['products', 'inventory', 'prices', 'shipments'] as const;
+type ExportEntity = (typeof EXPORT_ENTITIES)[number];
+const READ_PERMISSION: Record<ExportEntity, string> = {
   products: 'catalog.read',
   inventory: 'inventory.read',
   prices: 'catalog.read',
+  shipments: 'orders.read',
 };
 
 function requirePermission(actor: Actor, permission: string) {
@@ -55,11 +60,13 @@ class ImportDto {
 }
 
 class ExportDto {
-  @ApiProperty({ enum: ENTITIES }) @IsIn(ENTITIES) entity!: Entity;
+  @ApiProperty({ enum: EXPORT_ENTITIES, description: 'shipments: order lines still to ship (fill in tracking, import back as tracking)' })
+  @IsIn(EXPORT_ENTITIES)
+  entity!: ExportEntity;
   @ApiPropertyOptional({
     type: 'object',
     additionalProperties: { type: 'string' },
-    description: 'products: {status, categoryId}; inventory: {locationId}; prices: {currency}',
+    description: 'products: {status, categoryId, collectionId}; inventory: {locationId}; prices: {currency}; shipments: {connectionId}',
   })
   @IsOptional()
   @IsObject()
@@ -68,6 +75,20 @@ class ExportDto {
   @IsOptional()
   @IsIn(['csv', 'xlsx'])
   format?: 'csv' | 'xlsx';
+  @ApiPropertyOptional({ enum: EXPORT_TEMPLATES, default: 'generic', description: 'products: shopify / woocommerce = that platform\'s product CSV (always CSV)' })
+  @IsOptional()
+  @IsIn(EXPORT_TEMPLATES)
+  template?: (typeof EXPORT_TEMPLATES)[number];
+  @ApiPropertyOptional({ description: 'products with a platform template: price currency (default: library default currency)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(3)
+  currency?: string;
+  @ApiPropertyOptional({ type: [String], description: 'products, generic format: columns to include ("options", "attributes" for those groups); product_code is always included' })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  columns?: string[];
 }
 
 class PasteDto {
@@ -137,17 +158,21 @@ class ErrorFileQuery {
   @ApiPropertyOptional({ enum: ['xlsx', 'csv'], default: 'xlsx' }) @IsOptional() @IsIn(['xlsx', 'csv']) format?: 'xlsx' | 'csv';
 }
 
-const FILTER_KEYS: Record<Entity, string[]> = {
-  products: ['status', 'categoryId'],
+const FILTER_KEYS: Record<ExportEntity, string[]> = {
+  products: ['status', 'categoryId', 'collectionId'],
   inventory: ['locationId'],
   prices: ['currency'],
+  shipments: ['connectionId'],
 };
 
 /** CSV import and export. Both run as background jobs; poll /v1/jobs/{id}. */
 @ApiTags('import-export')
 @Controller()
 export class TransferController {
-  constructor(private readonly jobs: JobsService) {}
+  constructor(
+    private readonly jobs: JobsService,
+    private readonly rollback: ImportRollbackService,
+  ) {}
 
   @Post('imports')
   @ApiCreatedResponse({ type: JobView })
@@ -192,7 +217,25 @@ export class TransferController {
       if (!FILTER_KEYS[dto.entity].includes(k)) throw invalid(`Unknown filter ${k} for ${dto.entity}`);
       if (v !== undefined && v !== null && v !== '') filters[k] = String(v);
     }
-    return this.jobs.enqueue(actor, `export.${dto.entity}`, { ...filters, ...(dto.format === 'xlsx' && { format: 'xlsx' }) });
+    if (dto.template && dto.template !== 'generic' && dto.entity !== 'products') throw invalid('Platform templates are for product exports');
+    return this.jobs.enqueue(actor, `export.${dto.entity}`, {
+      ...filters,
+      ...(dto.format === 'xlsx' && (!dto.template || dto.template === 'generic') && { format: 'xlsx' }),
+      ...(dto.template && dto.template !== 'generic' && { template: dto.template }),
+      ...(dto.currency && { currency: dto.currency.toUpperCase() }),
+      ...(dto.columns?.length && { columns: dto.columns }),
+    });
+  }
+
+  /**
+   * Roll back a finished import (once): stock movements reversed through the
+   * ledger, prices restored, imported orders cancelled, created products
+   * archived. Runs as a job.
+   */
+  @Post('imports/:jobId/rollback')
+  @ApiCreatedResponse({ type: JobView })
+  rollbackImport(@CurrentActor() actor: Actor, @Param('jobId') jobId: string) {
+    return this.rollback.request(actor, jobId);
   }
 }
 
@@ -299,9 +342,9 @@ export class ImportSessionsController {
 }
 
 @Module({
-  imports: [CatalogModule, InventoryModule, PricingModule, SettingsModule],
+  imports: [CatalogModule, InventoryModule, PricingModule, SettingsModule, OrdersModule, SyncModule, CollectionsModule],
   controllers: [TransferController, ImportSessionsController],
-  providers: [ProductsCsv, InventoryCsv, PricesCsv, ImportSessionsService],
+  providers: [ProductsCsv, InventoryCsv, PricesCsv, ImportSessionsService, OrdersCsv, TrackingCsv, ShipmentsExport, ImportRollbackService],
 })
 export class TransferModule implements OnModuleInit {
   constructor(
@@ -309,6 +352,10 @@ export class TransferModule implements OnModuleInit {
     private readonly products: ProductsCsv,
     private readonly inventory: InventoryCsv,
     private readonly prices: PricesCsv,
+    private readonly orders: OrdersCsv,
+    private readonly tracking: TrackingCsv,
+    private readonly shipments: ShipmentsExport,
+    private readonly rollback: ImportRollbackService,
   ) {}
 
   onModuleInit() {
@@ -319,6 +366,10 @@ export class TransferModule implements OnModuleInit {
       this.inventory.exportHandler(),
       this.prices.importHandler(),
       this.prices.exportHandler(),
+      this.orders.importHandler(),
+      this.tracking.importHandler(),
+      this.shipments.exportHandler(),
+      this.rollback.handler(),
     ]) {
       this.jobs.register(h);
     }

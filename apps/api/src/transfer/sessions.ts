@@ -26,6 +26,8 @@ export const WRITE_PERMISSION: Record<Entity, string> = {
   products: 'catalog.write',
   inventory: 'inventory.write',
   prices: 'pricing.write',
+  orders: 'orders.fulfill',
+  tracking: 'orders.fulfill',
 };
 
 /** Outcome of one source row in the last check or import. */

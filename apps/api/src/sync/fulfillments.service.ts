@@ -12,6 +12,7 @@ import { JobsService } from '../jobs/jobs.service.js';
 import { JobDeferred, PermanentJobError, type JobContext, type JobHandler } from '../jobs/jobs.types.js';
 import { fulfillmentView, OrdersService } from '../orders/orders.service.js';
 import { SHIPPABLE } from '../orders/review.js';
+import { MANUAL_PLATFORM, ManualOrdersService } from '../orders/manual-orders.js';
 import { SyncBase } from './sync-base.js';
 import { SYNC_JOB } from './sync-jobs.js';
 
@@ -49,6 +50,7 @@ export class FulfillmentsService {
     private readonly jobs: JobsService,
     private readonly audit: AuditService,
     private readonly registry: AdapterRegistry,
+    private readonly manual: ManualOrdersService,
   ) {}
 
   /** Quantity per line still to ship: current - fulfilled - shipments already on their way to the channel. */
@@ -73,7 +75,11 @@ export class FulfillmentsService {
     }));
   }
 
-  async create(actor: Actor, orderId: string, input: FulfillmentInput) {
+  /**
+   * @param opts.checkedByCaller set by background jobs (tracking imports): job
+   * actors carry no permissions, the caller checked them when the job was created.
+   */
+  async create(actor: Actor, orderId: string, input: FulfillmentInput, opts: { checkedByCaller?: boolean } = {}) {
     const order = await this.db.selectFrom('orders').selectAll().where('id', '=', orderId).executeTakeFirst();
     if (!order) throw notFound('Order');
     if (order.cancelled_at) throw invalid('The order is cancelled');
@@ -86,9 +92,10 @@ export class FulfillmentsService {
       );
     }
     const conn = await this.db.selectFrom('channel_connections').selectAll().where('id', '=', order.connection_id).executeTakeFirstOrThrow();
-    if (!(await this.base.connections.canSee(actor, conn.id))) throw notFound('Order');
+    if (!opts.checkedByCaller && !(await this.base.connections.canSee(actor, conn.id))) throw notFound('Order');
     if (conn.archived_at || conn.status !== 'active') throw invalid('The store connection is not active');
-    if (!this.registry.has(conn.platform) || !this.registry.get(conn.platform).capabilities.includes('fulfillment.push')) {
+    const manual = conn.platform === MANUAL_PLATFORM;
+    if (!manual && (!this.registry.has(conn.platform) || !this.registry.get(conn.platform).capabilities.includes('fulfillment.push'))) {
       throw invalid('This store does not accept fulfillments from CatalogHound');
     }
     const rem = await this.remaining(orderId);
@@ -112,11 +119,27 @@ export class FulfillmentsService {
     }
     if (!lines.length) throw invalid('Nothing left to fulfill on this order');
 
-    const id = newId();
-    const now = new Date();
     const clean = (v: string | null | undefined, max: number) => (v ?? '').trim().slice(0, max) || null;
     const trackingUrl = clean(input.trackingUrl, 1024);
     if (trackingUrl && !/^https?:\/\//i.test(trackingUrl)) throw invalid('The tracking URL must start with http:// or https://');
+    if (manual) {
+      // No store to send it to: recorded as shipped at once, stock booked now.
+      const fid = await this.manual.fulfillLocal(actor, orderId, lines, {
+        company: clean(input.trackingCompany, 128),
+        number: clean(input.trackingNumber, 128),
+        url: trackingUrl,
+        notify: !!input.notifyCustomer,
+      });
+      await this.audit.record(actor, {
+        action: 'order.fulfillment_recorded',
+        entityType: 'order',
+        entityId: orderId,
+        changes: { fulfillmentId: fid, lines, trackingNumber: clean(input.trackingNumber, 128) },
+      });
+      return fulfillmentView(await this.db.selectFrom('order_fulfillments').selectAll().where('id', '=', fid).executeTakeFirstOrThrow());
+    }
+    const id = newId();
+    const now = new Date();
     await this.db
       .insertInto('order_fulfillments')
       .values({

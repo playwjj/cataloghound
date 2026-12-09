@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { SettingsService } from '../settings/settings.service.js';
 import { PricesService } from '../pricing/prices.service.js';
 import { formatMoney } from '../pricing/money.js';
-import { readSpreadsheet } from './sheet.js';
+import { decode, readSpreadsheet } from './sheet.js';
 import { ImportSessionsService, type RowOutcome } from './sessions.js';
 import { DATABASE, type Database } from '../db/database.js';
 import type { Executor } from '../audit/audit.service.js';
@@ -15,6 +15,10 @@ import type { JobContext, JobHandler } from '../jobs/jobs.types.js';
 import { PermanentJobError } from '../jobs/jobs.types.js';
 import { csvRecords, toCsv } from './csv.js';
 import { writeXlsx } from './xlsx.js';
+import { JobsService } from '../jobs/jobs.service.js';
+import { MediaService } from '../catalog/media.service.js';
+import { CollectionsService } from '../collections/collections.service.js';
+import { shopifyRows, SHOPIFY_HEADER, wooRows, WOO_HEADER, type ExportProduct } from './platform-export.js';
 
 /**
  * Product CSV: one row per variant (a product without variants has one row
@@ -44,6 +48,19 @@ export const PRODUCT_COLUMNS = [
 ];
 
 export type ImportMode = 'upsert' | 'create_only' | 'update_only';
+
+export interface ProductExportPayload {
+  status?: string;
+  categoryId?: string;
+  collectionId?: string;
+  format?: string;
+  /** generic (our columns), shopify or woocommerce (their product CSV). */
+  template?: string;
+  /** Price currency for platform templates (default: library default). */
+  currency?: string;
+  /** Generic format: columns to include ("options" / "attributes" for those groups). */
+  columns?: string[];
+}
 
 const PRODUCT_NOTES: Record<string, string> = {
   product_code: 'Required. Unique product code; rows with the same code belong to one product',
@@ -85,7 +102,7 @@ export async function loadRecords(ctx: JobContext<ImportPayload>) {
     if (new Set(header.filter(Boolean)).size !== header.filter(Boolean).length) throw new Error('Duplicate column names in header');
     return { header, records: rows.slice(1).map((r) => Object.fromEntries(header.map((h, i) => [h, (r[i] ?? '').trim()]))) };
   }
-  return csvRecords(await readFile(path, 'utf8'));
+  return csvRecords(decode(await readFile(path)));
 }
 
 /** Collects row outcomes for an import session (by CSV line). */
@@ -129,7 +146,7 @@ export interface ImportReport {
   [extra: string]: unknown;
 }
 
-const MAX_ROWS = 50_000;
+const MAX_ROWS = 100_000;
 const MAX_ERRORS = 1000;
 
 class DryRunRollback extends Error {}
@@ -203,11 +220,14 @@ export class ProductsCsv {
     private readonly prices: PricesService,
     private readonly settings: SettingsService,
     private readonly sessions: ImportSessionsService,
+    private readonly jobs: JobsService,
+    private readonly media: MediaService,
+    private readonly collections: CollectionsService,
   ) {}
 
   // ----------------------------------------------------------------- export
 
-  exportHandler(): JobHandler<{ status?: string; categoryId?: string; format?: string }> {
+  exportHandler(): JobHandler<ProductExportPayload> {
     return {
       type: 'export.products',
       maxAttempts: 2,
@@ -215,7 +235,7 @@ export class ProductsCsv {
     };
   }
 
-  private async export(ctx: JobContext<{ status?: string; categoryId?: string; format?: string }>) {
+  private async export(ctx: JobContext<ProductExportPayload>) {
     let query = this.db.selectFrom('products').select('id').orderBy('code');
     const { status, categoryId } = ctx.job.payload;
     if (status) query = query.where('status', '=', status);
@@ -227,7 +247,14 @@ export class ProductsCsv {
         eb.selectFrom('categories').select('id').where('path', 'like', `${cat.path}%`),
       );
     }
-    const ids = (await query.execute()).map((r) => r.id);
+    let ids = (await query.execute()).map((r) => r.id);
+    if (ctx.job.payload.collectionId) {
+      const c = await this.db.selectFrom('collections').selectAll().where('id', '=', ctx.job.payload.collectionId).executeTakeFirst();
+      if (!c) throw new PermanentJobError('Unknown collection');
+      const members = new Set(await this.collections.memberIds(c));
+      ids = ids.filter((id) => members.has(id));
+    }
+    if (ctx.job.payload.template === 'shopify' || ctx.job.payload.template === 'woocommerce') return this.exportTemplate(ctx, ids);
     await ctx.progress(0, ids.length);
 
     const categories = new Map(
@@ -271,12 +298,17 @@ export class ProductsCsv {
       }
       await ctx.progress(i + 1);
     }
-    const header = [...PRODUCT_COLUMNS, ...optionNames.map((o) => `option:${o}`), ...attrCodes.map((c) => `attr:${c}`)];
-    const rows = data.map((d) => [
+    const fullHeader = [...PRODUCT_COLUMNS, ...optionNames.map((o) => `option:${o}`), ...attrCodes.map((c) => `attr:${c}`)];
+    const fullRows = data.map((d) => [
       ...d.base,
       ...optionNames.map((o) => d.options[o] ?? ''),
       ...attrCodes.map((c) => d.attrs[c] ?? ''),
     ]);
+    // Chosen columns only (product_code always, so the file can be imported back).
+    const wanted = ctx.job.payload.columns?.length ? new Set(['product_code', ...ctx.job.payload.columns]) : null;
+    const keep = fullHeader.map((h, i) => (!wanted || wanted.has(h) || (h.startsWith('option:') && wanted.has('options')) || (h.startsWith('attr:') && wanted.has('attributes')) ? i : -1)).filter((i) => i >= 0);
+    const header = keep.map((i) => fullHeader[i]!);
+    const rows = fullRows.map((r) => keep.map((i) => r[i]));
     if (ctx.job.payload.format === 'xlsx') {
       await ctx.writeOutput(
         'products.xlsx',
@@ -299,6 +331,58 @@ export class ProductsCsv {
     await ctx.progress(ids.length, ids.length);
     await ctx.log('info', `Exported ${ids.length} products in ${rows.length} rows`);
     return { products: ids.length, rows: rows.length };
+  }
+
+  /** Shopify / WooCommerce product CSV (their importers take CSV only). */
+  private async exportTemplate(ctx: JobContext<ProductExportPayload>, ids: string[]) {
+    const template = ctx.job.payload.template!;
+    const currency = (ctx.job.payload.currency || (await this.settings.get()).defaultCurrency).toUpperCase();
+    const categories = new Map((await this.db.selectFrom('categories').select(['id', 'name', 'path']).execute()).map((c) => [c.id, c]));
+    const products: ExportProduct[] = [];
+    let missingImages = 0;
+    await ctx.progress(0, ids.length);
+    for (const [i, id] of ids.entries()) {
+      const p = await this.products.get(id);
+      const cat = p.categoryId ? categories.get(p.categoryId) : undefined;
+      const images: ExportProduct['images'] = [];
+      for (const m of [...p.media].filter((m) => m.mimeType.startsWith('image/')).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.position - b.position)) {
+        const url = this.media.signedUrl(m.assetId, m.filename);
+        if (url) images.push({ url, alt: m.alt });
+        else missingImages++;
+      }
+      products.push({
+        code: p.code,
+        name: p.name,
+        brand: p.brand,
+        description: p.description,
+        status: p.status,
+        published: !!p.publishedVersion,
+        categoryPath: cat ? cat.path.split('/').filter(Boolean).map((cid) => categories.get(cid)?.name ?? '').filter(Boolean) : [],
+        options: p.options,
+        images,
+        variants: p.variants
+          .filter((v) => v.status === 'active')
+          .map((v) => {
+            const price = v.prices.find((x) => x.currency === currency);
+            return {
+              sku: v.sku,
+              title: v.title,
+              optionValues: v.optionValues,
+              barcode: v.barcode,
+              weightGrams: v.weightGrams,
+              price: price ? formatMoney(price.amount) : null,
+              compareAtPrice: price?.compareAtAmount ? formatMoney(price.compareAtAmount) : null,
+            };
+          }),
+      });
+      await ctx.progress(i + 1);
+    }
+    if (missingImages) await ctx.log('warn', `${missingImages} images left out: set PUBLIC_URL so the store can download them`);
+    const [header, rows, name] =
+      template === 'shopify' ? [SHOPIFY_HEADER, shopifyRows(products), 'shopify-products.csv'] : [WOO_HEADER, wooRows(products), 'woocommerce-products.csv'];
+    await ctx.writeOutput(name, toCsv(header, rows));
+    await ctx.log('info', `Exported ${products.length} products for ${template} (${currency} prices)`);
+    return { products: products.length, rows: rows.length, template, currency };
   }
 
   // ----------------------------------------------------------------- import
@@ -355,6 +439,7 @@ export class ProductsCsv {
     await ctx.log('info', `${records.length} rows, ${groups.size} products${dryRun ? ' (dry run: nothing will be saved)' : ''}`);
 
     let done = 0;
+    const createdProducts: string[] = [];
     for (const [code, rows] of groups) {
       const lines = rows.map((r) => r.line);
       try {
@@ -364,6 +449,7 @@ export class ProductsCsv {
           return result;
         });
         this.count(report, outcome);
+        if (outcome.created) createdProducts.push(outcome.productId);
         for (const l of lines) outcomes.set(l, outcome.created ? 'created' : 'updated');
       } catch (e) {
         if (e instanceof DryRunRollback) {
@@ -395,6 +481,9 @@ export class ProductsCsv {
       report.failed ? 'warn' : 'info',
       `Products created ${report.created}, updated ${report.updated}, skipped ${report.skipped}, failed ${report.failed}`,
     );
+    if (!dryRun && createdProducts.length) {
+      report.undoKey = await this.jobs.saveFile('imports/undo', `${ctx.job.id}.json`, JSON.stringify({ kind: 'products', productIds: createdProducts }));
+    }
     if (ctx.job.payload.sessionId) {
       await this.sessions.recordOutcomes(ctx.job.payload.sessionId, ctx.job.id, dryRun, ctx.job.payload.sourceRows ?? [], outcomes.byLine);
     }
@@ -536,7 +625,7 @@ export class ProductsCsv {
         throw new Error(`${errorMessage(e)} (price columns)`);
       }
     }
-    return { created, variantsCreated, variantsUpdated };
+    return { created, variantsCreated, variantsUpdated, productId };
   }
 }
 

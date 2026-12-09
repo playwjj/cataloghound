@@ -3,7 +3,7 @@
 > English version: [API Guide](api.en.md)（中文版为准）
 > 配套：[总体提案](proposal.md)、[架构与授权设计](architecture-auth.md)、[部署与发布](deployment.md)、[出站 Webhook](webhooks.md)
 
-CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同一套 REST API，第三方系统（自研商城、ERP、脚本）也用这套 API 对接。本文是给人看的接入说明——认证、权限、分页、错误与幂等口径都在这里定死；逐端点的请求/响应字段以实例自带的在线 OpenAPI 为准。本文口径对应 v2.2.x（集合端点为 v2.0 新增，审单 v2.1，文件通道 v2.2；其余口径自 v1.4.1 起未变）。
+CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同一套 REST API，第三方系统（自研商城、ERP、脚本）也用这套 API 对接。本文是给人看的接入说明——认证、权限、分页、错误与幂等口径都在这里定死；逐端点的请求/响应字段以实例自带的在线 OpenAPI 为准。本文口径对应 v2.4.x（集合端点为 v2.0 新增，审单 v2.1，文件通道 v2.2 / v2.4；其余口径自 v1.4.1 起未变）。
 
 ## 1. 概览
 
@@ -369,7 +369,8 @@ WooCommerce（v2.3 起）：Woo 没有集合对象，集合落在商品类目里
 | `POST /v1/jobs/{id}/cancel` | 取消任务 | 创建者或 sync.operate |
 | `POST /v1/jobs/{id}/retry` | 重试任务 | 创建者或 sync.operate |
 | `POST /v1/imports` | 导入（multipart，.csv 或 .xlsx 首个工作表，表头需为本系统列名；异步任务；可 dryRun） | 按实体写权限 |
-| `POST /v1/exports` | 导出（异步任务；`format` 为 `csv`（API 默认）或 `xlsx`） | 按实体读权限 |
+| `POST /v1/exports` | 导出（异步任务；`format` 为 `csv`（API 默认）或 `xlsx`；商品可用 `template=shopify|woocommerce` 导出平台商品 CSV（`currency` 指定价格币种），`filters.collectionId` 按集合筛选，通用格式可用 `columns` 勾选列；`entity=shipments` 导出待发货清单） | 按实体读权限（shipments 需 orders.read） |
+| `POST /v1/imports/{jobId}/rollback` | 撤销一次已完成的导入（仅一次；库存按台账冲销、价格恢复、订单取消、新建商品归档；异步任务） | 该实体的写权限 |
 
 #### 文件通道：映射、检查、改错（v2.2）
 
@@ -389,6 +390,10 @@ WooCommerce（v2.3 起）：Woo 没有集合对象，集合落在商品类目里
 | `POST /v1/imports/sessions/{id}/template` | 把当前映射存为命名模板（同名覆盖） | 同上 |
 | `GET /v1/import-templates` | 模板列表（裸数组；`entity` 过滤） | 登录 |
 | `DELETE /v1/import-templates/{id}` | 删除模板 | 按实体写权限 |
+
+#### 订单文件闭环（v2.4）
+
+`entity=orders` 导入订单文件（每行一个订单行，订单号相同的行合为一单；必填 `order_number`、`sku`、`quantity`）：订单落到内置的「Manual / file orders」店铺（平台 `manual`，首次导入时自动建立），与渠道订单走同一路径——占用库存、客户归一、按审单规则审核；同一订单号再次导入会跳过。审核放行后用 `POST /v1/exports`（`entity=shipments`）导出待发货清单，发货后填入运单列，用 `entity=tracking` 导回：手工订单本地记为已发货并扣减库存，Shopify/WooCommerce 订单则把运单回传店铺；未放行的订单不能发货。订单导入与运单导入需要 `orders.fulfill`。CSV 编码自动识别（UTF-8 / UTF-16 / GBK·GB18030），单次最多 10 万行。
 
 ### 出站 Webhook 与审计
 

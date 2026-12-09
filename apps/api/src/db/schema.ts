@@ -662,6 +662,13 @@ export interface ImportTemplatesTable {
   updated_at: Date;
 }
 
+export interface ImportRollbacksTable {
+  job_id: string;
+  rollback_job_id: string;
+  created_by_name: string | null;
+  created_at: Date;
+}
+
 export interface DB {
   users: UsersTable;
   roles: RolesTable;
@@ -716,4 +723,5 @@ export interface DB {
   order_events: OrderEventsTable;
   import_sessions: ImportSessionsTable;
   import_templates: ImportTemplatesTable;
+  import_rollbacks: ImportRollbacksTable;
 }

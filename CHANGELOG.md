@@ -3,6 +3,17 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 2.4.0
+
+- New: **orders by file** - for marketplaces without a connector, phone and wholesale orders.
+  - Import an orders sheet (.xlsx / .csv or pasted, mapped like any other import; Chinese marketplace and Shopify order-export headers are recognised). The orders land in a built-in **Manual / file orders** store and take the same path as orders pulled from Shopify or WooCommerce: stock is reserved, customers are merged and order review rules apply. Importing the same order number again is skipped, so a file can be re-imported safely.
+  - Export the **orders to ship** (.xlsx or .csv): every line still to ship of orders released by review. Fill in the carrier and tracking number, then import the file back as **tracking numbers**: manual orders are marked shipped and their stock shipped; Shopify and WooCommerce orders get the tracking sent to the store, exactly as when shipping from the order page. Orders held or rejected in review cannot ship.
+  - Manual orders can also be shipped from their order page.
+- New: **roll back an import** - from the import's job: stock imports are reversed movement by movement through the ledger (history is kept, later movements stay intact), price imports put every price back, order imports cancel their orders (reserved stock is released; shipped units stay shipped), product imports archive the products they created (if never published). A batch can be rolled back once; checks (dry runs) and tracking imports cannot be rolled back.
+- New: **export products in a platform's format** - Shopify product CSV or WooCommerce product CSV (variable products with their variations), with prices in a chosen currency and image links. Product exports can be limited to a collection, and the CatalogHound format can be limited to chosen columns.
+- CSV files saved by Excel on Chinese Windows (GBK / GB18030) are read correctly; UTF-16 too. Imports take up to 100,000 rows (50 MB files).
+- API: `entity` `orders` and `tracking` for imports, `shipments` for exports, `template` / `currency` / `columns` for product exports, `POST /v1/imports/{jobId}/rollback` - see [the API guide](docs/api.md); migration `0011_import_rollbacks` runs on start.
+
 ## 2.3.0
 
 - New: **collections on WooCommerce**. WooCommerce has no collections, so CatalogHound keeps them as product categories under one top-level category it creates, **CatalogHound Collections** (slug `ch-collections`): each collection is a sub-category of it, and a product is in the collection when it carries that sub-category.

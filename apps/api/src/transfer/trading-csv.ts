@@ -10,8 +10,9 @@ import { toCsv } from './csv.js';
 import { writeXlsx } from './xlsx.js';
 import { columnOf, errorMessage, loadRecords, OutcomeCollector, type ImportPayload, type ImportReport } from './products-csv.js';
 import { ImportSessionsService } from './sessions.js';
+import { JobsService } from '../jobs/jobs.service.js';
 
-const MAX_ROWS = 50_000;
+const MAX_ROWS = 100_000;
 const MAX_ERRORS = 1000;
 const PRICE_CHUNK = 1000;
 
@@ -197,6 +198,7 @@ export class PricesCsv {
     @Inject(DATABASE) private readonly db: Database,
     private readonly prices: PricesService,
     private readonly sessions: ImportSessionsService,
+    private readonly jobs: JobsService,
   ) {}
 
   exportHandler(): JobHandler<{ currency?: string; format?: string }> {
@@ -283,7 +285,24 @@ export class PricesCsv {
       outcomes.set(line, 'updated');
     }
     await ctx.progress(0, valid.length);
-    if (!dryRun) {
+    if (!dryRun && valid.length) {
+      // Remember what each price was, so the batch can be rolled back.
+      const before: Array<{ sku: string; currency: string; before: { amount: string; compareAtAmount: string | null } | null }> = [];
+      for (let i = 0; i < valid.length; i += 1000) {
+        const chunk = valid.slice(i, i + 1000);
+        const rows = await this.db
+          .selectFrom('prices')
+          .innerJoin('variants', 'variants.id', 'prices.variant_id')
+          .select(['variants.sku', 'prices.currency', 'prices.amount', 'prices.compare_at_amount'])
+          .where('prices.price_list', '=', DEFAULT_PRICE_LIST)
+          .where('variants.sku', 'in', [...new Set(chunk.map((c) => c.sku))])
+          .execute();
+        for (const v of chunk) {
+          const r = rows.find((x) => x.sku === v.sku && x.currency === v.currency);
+          before.push({ sku: v.sku, currency: v.currency, before: r ? { amount: formatMoney(r.amount)!, compareAtAmount: formatMoney(r.compare_at_amount) } : null });
+        }
+      }
+      report.undoKey = await this.jobs.saveFile('imports/undo', `${ctx.job.id}.json`, JSON.stringify({ kind: 'prices', prices: before }));
       for (let i = 0; i < valid.length; i += PRICE_CHUNK) {
         const chunk = valid.slice(i, i + PRICE_CHUNK);
         await this.prices.batchUpsert(ctx.actor, chunk);

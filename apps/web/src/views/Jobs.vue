@@ -95,7 +95,7 @@ onBeforeUnmount(() => timer && clearInterval(timer));
         @current-change="load"
       />
     </el-card>
-    <JobDrawer :job-id="openId" @close="show(null)" @changed="load" />
+    <JobDrawer :job-id="openId" @close="show(null)" @changed="load" @open="(id: string) => show(id)" />
   </div>
 </template>
 

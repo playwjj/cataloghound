@@ -14,7 +14,7 @@ import {
   Query,
   Req,
 } from '@nestjs/common';
-import { ApiCreatedResponse, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiCreatedResponse, ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import type { Request } from 'express';
@@ -46,7 +46,8 @@ import { SyncBase } from './sync-base.js';
 import { SYNC_JOB, SyncJobs } from './sync-jobs.js';
 import { CollectionsModule } from '../collections/collections.module.js';
 import { COLLECTION_JOB, CollectionSync } from './collection-sync.js';
-import { JobView } from '../common/responses.js';
+import { JobView, PageDto, ShipBatchView, ShippingSuggestionView } from '../common/responses.js';
+import { ShippingService } from './shipping.js';
 
 const toBoolean = ({ value }: { value: unknown }) => value === true || value === 'true' || value === '1';
 
@@ -466,6 +467,103 @@ export class CollectionSyncController {
   }
 }
 
+class SuggestionQuery {
+  @ApiPropertyOptional({ description: 'Comma-separated order ids (default: every order with lines to ship)' }) @IsOptional() @IsString() orderIds?: string;
+}
+
+class AllocateDto {
+  @ApiProperty() @IsString() locationId!: string;
+}
+
+class PlanDto {
+  @ApiPropertyOptional({ type: [String], description: 'Only these orders (default: every order released for shipping)' })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  orderIds?: string[];
+}
+
+class BatchQuery extends PageQuery {
+  @ApiPropertyOptional({ enum: ['open', 'shipped', 'partially_shipped', 'cancelled'] }) @IsOptional() @IsIn(['open', 'shipped', 'partially_shipped', 'cancelled']) status?: string;
+}
+
+class ShipBatchDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(128) trackingCompany?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(128) trackingNumber?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(1024) trackingUrl?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() notifyCustomer?: boolean;
+}
+
+/**
+ * Shipping (v2.5): warehouse suggestions and shipment batches. Local only -
+ * a batch ships as (partial) fulfillments of its orders through the usual
+ * write-back; the orders in the stores are never merged or split.
+ */
+@ApiTags('shipping')
+@Controller()
+export class ShippingController {
+  constructor(private readonly shipping: ShippingService) {}
+
+  @Get('shipping/suggestions')
+  @RequirePermissions('orders.read')
+  @ApiOkResponse({ type: [ShippingSuggestionView] })
+  suggestions(@Query() q: SuggestionQuery) {
+    return this.shipping.suggestions(q.orderIds ? q.orderIds.split(',').filter(Boolean) : undefined);
+  }
+
+  /** Reserve and ship an order line from another warehouse (its reservation moves). */
+  @Post('orders/:id/lines/:lineId/location')
+  @HttpCode(204)
+  @RequirePermissions('orders.fulfill')
+  async allocateLine(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('lineId') lineId: string, @Body() dto: AllocateDto) {
+    await this.shipping.allocate(actor, id, { lineId }, dto.locationId);
+  }
+
+  @Post('orders/:id/gifts/:giftId/location')
+  @HttpCode(204)
+  @RequirePermissions('orders.fulfill')
+  async allocateGift(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('giftId') giftId: string, @Body() dto: AllocateDto) {
+    await this.shipping.allocate(actor, id, { giftId }, dto.locationId);
+  }
+
+  /** Batch everything still to ship: by warehouse and buyer/address. */
+  @Post('shipping/batches/plan')
+  @RequirePermissions('orders.fulfill')
+  @ApiCreatedResponse({ type: [ShipBatchView] })
+  plan(@CurrentActor() actor: Actor, @Body() dto: PlanDto) {
+    return this.shipping.plan(actor, dto.orderIds);
+  }
+
+  @Get('shipping/batches')
+  @RequirePermissions('orders.read')
+  @ApiOkResponse({ type: PageDto(ShipBatchView, 'ShipBatchPage') })
+  batches(@Query() q: BatchQuery) {
+    return this.shipping.list(q);
+  }
+
+  @Get('shipping/batches/:id')
+  @RequirePermissions('orders.read')
+  @ApiOkResponse({ type: ShipBatchView })
+  batch(@Param('id') id: string) {
+    return this.shipping.get(id);
+  }
+
+  @Post('shipping/batches/:id/ship')
+  @HttpCode(200)
+  @RequirePermissions('orders.fulfill')
+  @ApiOkResponse({ type: ShipBatchView })
+  ship(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: ShipBatchDto) {
+    return this.shipping.ship(actor, id, dto);
+  }
+
+  @Delete('shipping/batches/:id')
+  @RequirePermissions('orders.fulfill')
+  @ApiOkResponse({ type: ShipBatchView })
+  cancel(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    return this.shipping.cancel(actor, id);
+  }
+}
+
 /** Status write-back: shipments recorded here are sent to the order's store. */
 @ApiTags('orders')
 @Controller('orders')
@@ -482,8 +580,8 @@ export class FulfillmentsController {
 
 @Module({
   imports: [CatalogModule, ChannelsModule, InventoryModule, PricingModule, MetafieldsModule, OrdersModule, CollectionsModule],
-  controllers: [SyncController, WebhooksController, FulfillmentsController, CollectionSyncController],
-  providers: [SyncBase, ProductSync, SyncJobs, ConflictsService, SyncDispatcher, FulfillmentsService, CollectionSync],
+  controllers: [SyncController, WebhooksController, FulfillmentsController, CollectionSyncController, ShippingController],
+  providers: [SyncBase, ProductSync, SyncJobs, ConflictsService, SyncDispatcher, FulfillmentsService, CollectionSync, ShippingService],
   exports: [SyncDispatcher, SyncBase, FulfillmentsService],
 })
 export class SyncModule implements OnModuleInit {

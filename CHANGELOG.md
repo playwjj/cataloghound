@@ -3,6 +3,14 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 2.5.0
+
+- New: **Shipping** page - plan and ship parcels; all local, the orders in your stores are never changed.
+  - **Warehouses**: each order line ships from one warehouse. For every line still to ship the console suggests the highest-priority warehouse that has enough stock; moving a line to another warehouse moves its stock reservation there (through the ledger). Lines are allocated whole.
+  - **Shipment batches** (one batch = one parcel): lines of orders released by review, grouped by warehouse and by buyer and address. Several orders of the same buyer to the same address go into one batch; an order with lines in two warehouses ships in two batches. Shipping a batch records a shipment with the same tracking on each of its orders - store orders get it through the usual write-back (partial shipments), manual orders are shipped locally. A batch can be cancelled until it ships; its lines go back to the to-ship list.
+  - **Gifts**: gift rules add a free item to new orders whose total is above an amount, or that contain certain SKUs. A gift reserves stock and ships with its order (in its batch, or when the order is fully shipped another way) and is released if the order is cancelled. Gifts stay in CatalogHound; the order in the store is not changed. Order pages list their gifts and each line's warehouse.
+- API: `/v1/shipping/*`, `/v1/gift-rules`, line and gift warehouse allocation; order lines gain `locationId`, order detail `gifts` - see [the API guide](docs/api.md); migration `0012_shipping` runs on start.
+
 ## 2.4.0
 
 - New: **orders by file** - for marketplaces without a connector, phone and wholesale orders.

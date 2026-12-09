@@ -12,6 +12,7 @@ import {
   Location,
   Goods,
   Checked,
+  Van,
   Grid,
   List,
   Picture,
@@ -73,6 +74,7 @@ const menu = computed(() =>
     { path: '/jobs', label: t('Jobs'), icon: Files },
     { path: '/orders', label: t('Orders'), icon: ShoppingCart, perm: 'orders.read' },
     { path: '/orders/review', label: t('Order review'), icon: Checked, perm: 'orders.review', badge: held.value },
+    { path: '/shipping', label: t('Shipping'), icon: Van, perm: 'orders.read' },
     { path: '/customers', label: t('Customers'), icon: Avatar, perm: 'customers.read' },
     { path: '/channels', label: t('Channels'), icon: Connection, any: ['channels.manage', 'sync.operate'] },
     {

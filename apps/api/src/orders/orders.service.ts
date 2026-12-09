@@ -16,6 +16,7 @@ import { formatMoney, parseMoney } from '../pricing/money.js';
 import { ChangeFeed, TOPICS } from '../events/change-feed.js';
 import { CustomersService } from './customers.service.js';
 import { ReviewService, type ReviewReason } from './review.js';
+import { GiftsService } from './gifts.js';
 import type { OrderFulfillmentsTable } from '../db/schema.js';
 
 const MAX_DEADLOCK_RETRIES = 5;
@@ -91,6 +92,7 @@ function lineView(l: OrderLineItemsTable) {
     totalDiscount: formatMoney(l.total_discount),
     committedQuantity: l.committed_quantity,
     shippedQuantity: l.shipped_quantity,
+    locationId: l.location_id,
   };
 }
 
@@ -126,6 +128,7 @@ export class OrdersService {
     private readonly customers: CustomersService,
     private readonly feed: ChangeFeed,
     private readonly review: ReviewService,
+    private readonly gifts: GiftsService,
   ) {}
 
   private async defaultLocation(executor: Executor, preferred: string | null) {
@@ -266,9 +269,11 @@ export class OrdersService {
           .insertInto('order_line_items')
           .values({ id: lineId, order_id: id, external_id: l.externalId, committed_quantity: 0, shipped_quantity: 0, ...fields })
           .execute();
-        line = { id: lineId, committed_quantity: 0, shipped_quantity: 0 } as OrderLineItemsTable;
+        line = { id: lineId, committed_quantity: 0, shipped_quantity: 0, location_id: null } as OrderLineItemsTable;
       }
-      if (!variantId || !locationId) continue;
+      // A line allocated to another warehouse books its stock there.
+      const lineLocation = line.location_id ?? locationId;
+      if (!variantId || !lineLocation) continue;
       const item = await trx
         .selectFrom('inventory_items')
         .select(['id', 'tracked'])
@@ -296,7 +301,7 @@ export class OrdersService {
             reference: { type: 'order', id },
             note: `${o.name} (${action})`,
             allowOversell: action === 'commit',
-            lines: [{ inventoryItemId: item.id, locationId, quantity }],
+            lines: [{ inventoryItemId: item.id, locationId: lineLocation, quantity }],
           });
         }
         await trx
@@ -323,7 +328,7 @@ export class OrdersService {
           action: 'release',
           reference: { type: 'order', id },
           note: `${o.name} (line removed)`,
-          lines: [{ inventoryItemId: item.id, locationId, quantity: old.committed_quantity }],
+          lines: [{ inventoryItemId: item.id, locationId: old.location_id ?? locationId, quantity: old.committed_quantity }],
         });
         await trx.updateTable('order_line_items').set({ committed_quantity: 0, current_quantity: 0 }).where('id', '=', old.id).execute();
       } catch (e) {
@@ -339,6 +344,9 @@ export class OrdersService {
     await trx.updateTable('orders').set({ inventory_error: inventoryError }).where('id', '=', id).execute();
     // Review once, on arrival (after stock is booked, so stock problems are known).
     if (!existing) await this.review.reviewNewOrder(trx, id, { cancelled: !!o.cancelledAt, fulfillmentStatus: o.fulfillmentStatus });
+    // Gifts: added once on arrival; released with a cancelled order, shipped with a completed one.
+    if (!existing && !o.cancelledAt && o.fulfillmentStatus !== 'fulfilled' && locationId) await this.gifts.applyNewOrder(trx, id, actor, locationId);
+    await this.gifts.follow(trx, id, actor, { cancelled: !!o.cancelledAt });
     const fulfillmentsChanged = await this.syncFulfillments(trx, id, o.fulfillments ?? []);
     const changed =
       !existing ||
@@ -492,6 +500,16 @@ export class OrdersService {
       lineItems: lines.map(lineView),
       movements: movements.map((m) => ({ id: m.id, action: m.action, note: m.note, createdAt: m.created_at })),
       timeline: await this.review.timeline(id),
+      gifts: (await this.db.selectFrom('order_gifts').selectAll().where('order_id', '=', id).orderBy('created_at').execute()).map((g) => ({
+        id: g.id,
+        ruleId: g.rule_id,
+        sku: g.sku,
+        title: g.title,
+        quantity: g.quantity,
+        locationId: g.location_id,
+        committedQuantity: g.committed_quantity,
+        shippedQuantity: g.shipped_quantity,
+      })),
     };
   }
 }

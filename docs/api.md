@@ -3,7 +3,7 @@
 > English version: [API Guide](api.en.md)（中文版为准）
 > 配套：[总体提案](proposal.md)、[架构与授权设计](architecture-auth.md)、[部署与发布](deployment.md)、[出站 Webhook](webhooks.md)
 
-CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同一套 REST API，第三方系统（自研商城、ERP、脚本）也用这套 API 对接。本文是给人看的接入说明——认证、权限、分页、错误与幂等口径都在这里定死；逐端点的请求/响应字段以实例自带的在线 OpenAPI 为准。本文口径对应 v2.4.x（集合端点为 v2.0 新增，审单 v2.1，文件通道 v2.2 / v2.4；其余口径自 v1.4.1 起未变）。
+CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同一套 REST API，第三方系统（自研商城、ERP、脚本）也用这套 API 对接。本文是给人看的接入说明——认证、权限、分页、错误与幂等口径都在这里定死；逐端点的请求/响应字段以实例自带的在线 OpenAPI 为准。本文口径对应 v2.5.x（集合端点为 v2.0 新增，审单 v2.1，文件通道 v2.2 / v2.4，发货批次与赠品 v2.5；其余口径自 v1.4.1 起未变）。
 
 ## 1. 概览
 
@@ -333,6 +333,22 @@ WooCommerce（v2.3 起）：Woo 没有集合对象，集合落在商品类目里
 | `GET /v1/order-review/summary` | 待审数及按规则类型计数 | orders.read |
 | `POST /v1/order-review/approve` | 批量放行（`orderIds`，`note` 可选；已驳回的也可放行） | orders.review |
 | `POST /v1/order-review/reject` | 批量驳回（`orderIds`，`note` 必填，写入订单时间线） | orders.review |
+
+### 发货：分仓、合单拆单、赠品（v2.5）
+
+全部在本地，不改店铺订单本体。**分仓**：订单行可指定发货仓（`locationId`，缺省为订单仓）；改仓时库存占用随之移动（旧仓 release、新仓 commit，走台账）；建议仓是库存够的最高优先级仓。**发货批次**：审单已放行、尚待发货的订单行按「仓库 + 买家/地址」分组——同一买家同一地址的多张订单合为一个批次，一张订单分在两个仓的行拆成两个批次；批次发货时对每张订单各记一次（部分）发货并带同一运单，店铺订单经既有回传落到店铺。**赠品**：赠品规则（订单金额超过 / 含指定 SKU）在订单首次拉回时判定一次；赠品是本地行，占用并随订单发出库存，不写回店铺；订单取消则释放，订单全部发货时一并发出。
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `GET /v1/shipping/suggestions` | 待发货行：当前仓、建议仓、各仓可售量（`orderIds` 可选，逗号分隔） | orders.read |
+| `POST /v1/orders/{id}/lines/{lineId}/location` | 订单行改仓（占用随之移动） | orders.fulfill |
+| `POST /v1/orders/{id}/gifts/{giftId}/location` | 赠品改仓 | orders.fulfill |
+| `POST /v1/shipping/batches/plan` | 生成发货批次（`orderIds` 可选） | orders.fulfill |
+| `GET /v1/shipping/batches` | 批次列表（分页信封；`status`） | orders.read |
+| `GET /v1/shipping/batches/{id}` | 批次详情 | orders.read |
+| `POST /v1/shipping/batches/{id}/ship` | 批次发货（运单信息） | orders.fulfill |
+| `DELETE /v1/shipping/batches/{id}` | 取消未发货批次（行回到待发货） | orders.fulfill |
+| `GET` / `POST /v1/gift-rules`、`PATCH` / `DELETE /v1/gift-rules/{id}` | 赠品规则 | orders.review |
 
 ### 渠道与同步
 

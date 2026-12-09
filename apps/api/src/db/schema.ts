@@ -554,6 +554,8 @@ export interface OrderLineItemsTable {
   committed_quantity: number;
   shipped_quantity: number;
   position: number;
+  /** Warehouse the line is reserved and shipped from; null = the order's location. */
+  location_id: string | null;
 }
 
 export interface CollectionsTable {
@@ -669,6 +671,59 @@ export interface ImportRollbacksTable {
   created_at: Date;
 }
 
+export interface GiftRulesTable {
+  id: string;
+  name: string;
+  enabled: number;
+  trigger: string;
+  params: string;
+  gift_variant_id: string;
+  gift_quantity: number;
+  position: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface OrderGiftsTable {
+  id: string;
+  order_id: string;
+  rule_id: string | null;
+  variant_id: string;
+  sku: string;
+  title: string;
+  quantity: number;
+  location_id: string | null;
+  committed_quantity: number;
+  shipped_quantity: number;
+  created_at: Date;
+}
+
+export interface ShipBatchesTable {
+  id: string;
+  code: string;
+  location_id: string;
+  customer_id: string | null;
+  ship_to: string | null;
+  /** open | shipped | partially_shipped | cancelled */
+  status: string;
+  tracking_company: string | null;
+  tracking_number: string | null;
+  tracking_url: string | null;
+  error: string | null;
+  created_by_name: string | null;
+  created_at: Date;
+  shipped_at: Date | null;
+}
+
+export interface ShipBatchLinesTable {
+  id: string;
+  batch_id: string;
+  order_id: string;
+  order_line_id: string | null;
+  gift_id: string | null;
+  quantity: number;
+}
+
 export interface DB {
   users: UsersTable;
   roles: RolesTable;
@@ -724,4 +779,8 @@ export interface DB {
   import_sessions: ImportSessionsTable;
   import_templates: ImportTemplatesTable;
   import_rollbacks: ImportRollbacksTable;
+  gift_rules: GiftRulesTable;
+  order_gifts: OrderGiftsTable;
+  ship_batches: ShipBatchesTable;
+  ship_batch_lines: ShipBatchLinesTable;
 }

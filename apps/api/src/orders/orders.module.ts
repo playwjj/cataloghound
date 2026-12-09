@@ -19,9 +19,11 @@ import {
   ReviewQueueItemView,
   ReviewRuleView,
   ReviewSummaryView,
+  GiftRuleView,
 } from '../common/responses.js';
 import { REVIEW_STATUSES, RULE_TYPES, ReviewService, SHIPPABLE } from './review.js';
 import { MANUAL_PLATFORM, ManualOrdersService } from './manual-orders.js';
+import { GIFT_TRIGGERS, GiftsService } from './gifts.js';
 import { CustomersService } from './customers.service.js';
 import { OrdersService } from './orders.service.js';
 
@@ -224,11 +226,68 @@ export class ReviewController {
   }
 }
 
+class GiftRuleDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120) name?: string;
+  @ApiPropertyOptional({ default: true }) @IsOptional() @IsBoolean() enabled?: boolean;
+  @ApiProperty({ enum: GIFT_TRIGGERS }) @IsIn(GIFT_TRIGGERS) trigger: string;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'order_total_over {amount, currency}; contains_sku {skus[], minQuantity}' })
+  @IsOptional()
+  @IsObject()
+  params?: Record<string, unknown>;
+  @ApiProperty({ description: 'SKU given away' }) @IsString() giftSku: string;
+  @ApiPropertyOptional({ default: 1 }) @IsOptional() @IsInt() giftQuantity?: number;
+}
+
+class UpdateGiftRuleDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120) name?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() enabled?: boolean;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true }) @IsOptional() @IsObject() params?: Record<string, unknown>;
+  @ApiPropertyOptional() @IsOptional() @IsString() giftSku?: string;
+  @ApiPropertyOptional() @IsOptional() @IsInt() giftQuantity?: number;
+}
+
+/** Gift rules (v2.5): free items added to qualifying orders; local only, never written to the store. */
+@ApiTags('order review')
+@ApiErrorResponses()
+@Controller('gift-rules')
+export class GiftRulesController {
+  constructor(private readonly gifts: GiftsService) {}
+
+  @Get()
+  @RequirePermissions('orders.review')
+  @ApiOkResponse({ type: [GiftRuleView] })
+  list() {
+    return this.gifts.listRules();
+  }
+
+  @Post()
+  @RequirePermissions('orders.review')
+  @ApiCreatedResponse({ type: GiftRuleView })
+  create(@CurrentActor() actor: Actor, @Body() dto: GiftRuleDto) {
+    return this.gifts.createRule(actor, dto);
+  }
+
+  @Patch(':id')
+  @RequirePermissions('orders.review')
+  @ApiOkResponse({ type: GiftRuleView })
+  update(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: UpdateGiftRuleDto) {
+    return this.gifts.updateRule(actor, id, dto);
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  @RequirePermissions('orders.review')
+  @ApiNoContentResponse()
+  async remove(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    await this.gifts.deleteRule(actor, id);
+  }
+}
+
 @Module({
   imports: [InventoryModule, ChannelsModule],
-  controllers: [OrdersController, CustomersController, ReviewController],
-  providers: [OrdersService, CustomersService, ReviewService, ManualOrdersService],
-  exports: [OrdersService, CustomersService, ReviewService, ManualOrdersService],
+  controllers: [OrdersController, CustomersController, ReviewController, GiftRulesController],
+  providers: [OrdersService, CustomersService, ReviewService, ManualOrdersService, GiftsService],
+  exports: [OrdersService, CustomersService, ReviewService, ManualOrdersService, GiftsService],
 })
 export class OrdersModule {}
 

@@ -159,6 +159,9 @@ onMounted(async () => {
         <el-table-column :label="t('Reserved')" prop="committedQuantity" width="90" align="right" />
         <el-table-column :label="t('Shipped')" prop="shippedQuantity" width="90" align="right" />
         <el-table-column :label="t('Price')" width="110" align="right"><template #default="{ row }">{{ row.price }}</template></el-table-column>
+        <el-table-column :label="t('Warehouse')" width="120">
+          <template #default="{ row }">{{ locName(row.locationId ?? o.locationId) }}</template>
+        </el-table-column>
       </el-table>
       <div class="totals">
         <div>{{ t('Subtotal') }} <b>{{ o.subtotalPrice }}</b></div>
@@ -166,6 +169,18 @@ onMounted(async () => {
         <div>{{ t('Tax') }} <b>{{ o.totalTax }}</b></div>
         <div>{{ t('Total') }} <b>{{ o.totalPrice }} {{ o.currency }}</b></div>
       </div>
+    </el-card>
+
+    <el-card v-if="o.gifts?.length" shadow="never" :header="t('Gifts')" style="margin-top: 16px">
+      <el-table :data="o.gifts" size="small">
+        <el-table-column label="SKU" width="160"><template #default="{ row }"><span class="mono">{{ row.sku }}</span></template></el-table-column>
+        <el-table-column :label="t('Item')" prop="title" min-width="180" />
+        <el-table-column :label="t('Quantity')" prop="quantity" width="90" />
+        <el-table-column :label="t('Warehouse')" width="120"><template #default="{ row }">{{ locName(row.locationId) }}</template></el-table-column>
+        <el-table-column :label="t('Reserved')" prop="committedQuantity" width="100" />
+        <el-table-column :label="t('Shipped')" prop="shippedQuantity" width="100" />
+      </el-table>
+      <p class="muted">{{ t('Gifts are added by gift rules and ship with the order; the order in the store is not changed.') }}</p>
     </el-card>
 
     <el-card shadow="never" :header="t('Shipments')" style="margin-top: 16px">

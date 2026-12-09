@@ -997,3 +997,68 @@ export class ImportTemplateView {
   @ApiProperty(DT) createdAt: string;
   @ApiProperty(DT) updatedAt: string;
 }
+
+// ------------------------------------------------------------------ shipping
+
+export class GiftRuleView {
+  @ApiProperty() id: string;
+  @ApiProperty() name: string;
+  @ApiProperty() enabled: boolean;
+  @ApiProperty({ enum: ['order_total_over', 'contains_sku'] }) trigger: string;
+  @ApiProperty({ type: 'object', additionalProperties: true }) params: Record<string, unknown>;
+  @ApiProperty(SN) giftSku: string | null;
+  @ApiProperty() giftQuantity: number;
+  @ApiProperty() position: number;
+  @ApiProperty(DT) createdAt: string;
+  @ApiProperty(DT) updatedAt: string;
+}
+
+export class ShipBatchLineView {
+  @ApiProperty() id: string;
+  @ApiProperty() orderId: string;
+  @ApiProperty() orderName: string;
+  @ApiProperty(SN) orderLineId: string | null;
+  @ApiProperty(SN) giftId: string | null;
+  @ApiProperty(SN) sku: string | null;
+  @ApiProperty() title: string;
+  @ApiProperty() quantity: number;
+}
+
+export class ShipBatchView {
+  @ApiProperty() id: string;
+  @ApiProperty() code: string;
+  @ApiProperty({ enum: ['open', 'shipping', 'shipped', 'partially_shipped', 'cancelled'] }) status: string;
+  @ApiProperty({ type: 'object', properties: { id: { type: 'string' }, code: { type: 'string' }, name: { type: 'string' } } }) location: { id: string; code: string; name: string };
+  @ApiProperty(SN) customerId: string | null;
+  @ApiProperty({ type: 'object', nullable: true, additionalProperties: true }) shipTo: unknown;
+  @ApiProperty({ type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' } } } }) orders: Array<{ id: string; name: string }>;
+  @ApiProperty({ type: [ShipBatchLineView] }) lines: ShipBatchLineView[];
+  @ApiProperty(SN) trackingCompany: string | null;
+  @ApiProperty(SN) trackingNumber: string | null;
+  @ApiProperty(SN) trackingUrl: string | null;
+  @ApiProperty(SN) error: string | null;
+  @ApiProperty(SN) createdBy: string | null;
+  @ApiProperty(DT) createdAt: string;
+  @ApiProperty(DTN) shippedAt: string | null;
+}
+
+export class WarehouseOptionView {
+  @ApiProperty() locationId: string;
+  @ApiProperty() code: string;
+  @ApiProperty() name: string;
+  @ApiProperty() available: number;
+  @ApiProperty() canCover: boolean;
+}
+
+export class ShippingSuggestionView {
+  @ApiProperty() orderId: string;
+  @ApiProperty() orderName: string;
+  @ApiProperty(SN) lineId: string | null;
+  @ApiProperty(SN) giftId: string | null;
+  @ApiProperty(SN) sku: string | null;
+  @ApiProperty() title: string;
+  @ApiProperty() quantity: number;
+  @ApiProperty(SN) locationId: string | null;
+  @ApiProperty(SN) suggestedLocationId: string | null;
+  @ApiProperty({ type: [WarehouseOptionView] }) options: WarehouseOptionView[];
+}

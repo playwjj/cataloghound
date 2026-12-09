@@ -96,6 +96,11 @@ const en: Record<string, string> = {
   'outcome.updated': 'Update',
   'outcome.skipped': 'Skipped',
   'outcome.error': 'Error',
+  'batch.open': 'Open',
+  'batch.shipping': 'Shipping',
+  'batch.shipped': 'Shipped',
+  'batch.partially_shipped': 'Partly shipped',
+  'batch.cancelled': 'Cancelled',
 };
 
 export default en;

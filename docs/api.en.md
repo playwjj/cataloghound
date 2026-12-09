@@ -3,7 +3,7 @@
 > English version. The [Chinese original](api.md) is canonical.
 > Companion docs: [Proposal](proposal.md), [Architecture and Authorisation](architecture-auth.md), [Deployment and Releases](deployment.en.md), [Outbound Webhooks](webhooks.md)
 
-CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v2.4.x (collections are new in v2.0, order review in v2.1, the file channel in v2.2 / v2.4; everything else is unchanged since v1.4.1).
+CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v2.5.x (collections are new in v2.0, order review in v2.1, the file channel in v2.2 / v2.4, shipping batches and gifts in v2.5; everything else is unchanged since v1.4.1).
 
 ## 1. Overview
 
@@ -333,6 +333,22 @@ Rules are fixed types with parameters (no expression language): `amount_over {am
 | `GET /v1/order-review/summary` | Held count and counts per rule type | orders.read |
 | `POST /v1/order-review/approve` | Approve in bulk (`orderIds`, optional `note`; rejected orders can be approved too) | orders.review |
 | `POST /v1/order-review/reject` | Reject in bulk (`orderIds`, required `note`, written to the order timeline) | orders.review |
+
+### Shipping: warehouses, merged and split shipments, gifts (v2.5)
+
+All local; orders in the stores are never changed. **Warehouses**: an order line can be allocated to a warehouse (`locationId`, default the order's); allocating moves its stock reservation (release at the old warehouse, commit at the new, through the ledger); the suggestion is the highest-priority warehouse with enough stock. **Shipment batches**: lines of orders released by review that are still to ship, grouped by warehouse and buyer/address - several orders of one buyer to one address merge into one batch, an order with lines in two warehouses splits into two. Shipping a batch records a (partial) fulfillment with the same tracking on each of its orders; store orders get it through the usual write-back. **Gifts**: gift rules (order total above / contains SKUs) are checked once when an order first arrives; a gift is a local line that reserves and ships stock, is never written to the store, is released when the order is cancelled and ships when the order is fully shipped.
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `GET /v1/shipping/suggestions` | Lines to ship: current warehouse, suggested warehouse, stock per warehouse (optional `orderIds`, comma separated) | orders.read |
+| `POST /v1/orders/{id}/lines/{lineId}/location` | Allocate a line to a warehouse (its reservation moves) | orders.fulfill |
+| `POST /v1/orders/{id}/gifts/{giftId}/location` | Allocate a gift to a warehouse | orders.fulfill |
+| `POST /v1/shipping/batches/plan` | Create shipment batches (optional `orderIds`) | orders.fulfill |
+| `GET /v1/shipping/batches` | Batches (paginated; `status`) | orders.read |
+| `GET /v1/shipping/batches/{id}` | Batch detail | orders.read |
+| `POST /v1/shipping/batches/{id}/ship` | Ship a batch (tracking) | orders.fulfill |
+| `DELETE /v1/shipping/batches/{id}` | Cancel an open batch (its lines go back to the to-ship list) | orders.fulfill |
+| `GET` / `POST /v1/gift-rules`, `PATCH` / `DELETE /v1/gift-rules/{id}` | Gift rules | orders.review |
 
 ### Channels and Sync
 

@@ -5,6 +5,20 @@
 
 CatalogHound 内置 Shopify、WooCommerce、文件通道与手工店。其他平台（Amazon、eBay、自建商城……）不再逐个内置，而是通过**连接器**接入：一个独立进程，按本协议把某个店铺的平台操作提供给 CatalogHound。谁需要某个渠道，谁按协议开发、单独验收，不堵主线。
 
+## 先用大白话讲一遍
+
+把核心想成总部，连接器是派驻到某个平台的办事员。总部管账、管规则、管什么时候同步；办事员只负责跑腿：把总部的标准指令翻译成平台的话去执行，再把结果如实带回来。办事员不记账、不拍板、不自己出门。
+
+实际跑起来是这样：
+
+1. 商家在 CatalogHound 里新建连接，填上连接器的地址和密钥。核心先调 `describe` 问三件事：你是谁（平台）、你会干什么（能力）、哪些字段你存得住又读得回（可比较字段）。
+2. 推商品前，核心先用 `products.findBySku` 问「这几个 SKU 你那儿有吗」——有就更新、没有才新建，避免重复建品。
+3. 推库存时，核心会附上「我以为现在是 X」（下文的 `changeFrom`），让连接器落笔前先核对；数对不上就退回来重新算，不盲写覆盖。
+4. 平台来了新订单，连接器不能自己把订单塞给核心，只能通过 events 敲一下门说「有变化」，核心随后自己来拉。
+5. 凡是写操作都带一个一次性的 `Idempotency-Key`：网络超时重试时，连接器认出这个键，直接把上次的结果再回一遍，不会把平台写第二遍。
+
+看懂这五步，下面的字段表就只是细节了。
+
 ## 分工
 
 | CatalogHound（核心） | 连接器 |
@@ -25,7 +39,7 @@ CatalogHound 内置 Shopify、WooCommerce、文件通道与手工店。其他平
 
 ### 操作
 
-数据形状与内置适配器相同（`apps/api/src/channels/model.ts`、`collections-model.ts`）。
+数据形状与内置适配器相同（`apps/api/src/channels/model.ts`、`collections-model.ts`）；常用形状已抄录在下文《数据形状》一节，不必先去翻源码，更细的字段以源码为准。
 
 | 操作 | 请求 | 响应 |
 |---|---|---|
@@ -40,8 +54,209 @@ CatalogHound 内置 Shopify、WooCommerce、文件通道与手工店。其他平
 | `orders.pull` | `{ since, page }` | `{ orders, next }`（按更新时间升序） |
 | `orders.get` | `{ externalId }` | 订单或 `null` |
 | `orders.fulfill`（写） | `{ orderExternalId, request }` | `{ externalId }` |
-| `collections.list` / `get` / `members` | 见集合模型 | |
-| `collections.create` / `update` / `addMembers` / `removeMembers` / `reorder` / `delete`（写） | 见集合模型 | `{}` 或 `{ externalId }` |
+| `collections.list` / `get` / `members` | 见《数据形状》的集合一节 | |
+| `collections.create` / `update` / `addMembers` / `removeMembers` / `reorder` / `delete`（写） | 见《数据形状》的集合一节 | `{}` 或 `{ externalId }` |
+
+分页说明：`products.list`、`orders.pull`、`collections.list` 的 `cursor` / `page` 格式由连接器自己定义，核心不解读、原样回传；响应里的 `next` 为 `null` 表示没有下一页了。
+
+## 数据形状
+
+约定：金额一律是十进制字符串（如 `"14.25"`，不要发数字）；重量是克；时间是 ISO 8601 字符串。字段标「可选」的不出现和给 `null` 不完全等价时，会在该字段处注明。
+
+### describe（连接器自述）
+
+| 字段 | 含义 |
+|---|---|
+| `protocol` | 固定 `"1"` |
+| `platform` / `displayName` | 平台标识 / 展示名 |
+| `capabilities` | 能力数组（见上文） |
+| `comparableFields` | 平台能原样保存并读回的字段数组，只有这些参与三方比较 |
+| `collections.ruleFields` | 平台能自己求值的集合规则字段 → 算符，如 `{"vendor": ["equals"]}`；求不了的字段不要列，核心会自动改走物化 |
+| `collections.singleLocationRuleFields` | 只在店铺只有一个库存地点时才等价的规则字段 |
+| `collections.pricesInStoreCurrency` | 规则里的价格是否按店铺币种比较（是的话，规则价格要求与库内币种一致） |
+| `collections.memberOrder` | 能否设置手动集合的成员顺序 |
+| `collections.sortOrder` | 平台是否保存集合排序（不保存则排序既不下发也不比较） |
+| `collections.descriptionFormat` | `html` = 描述原样发送；`text` = 纯文本（发送前去标签，如 WooCommerce） |
+
+### 商品（核心 → 连接器，`products.upsert` 的 `product`）
+
+| 字段 | 含义 |
+|---|---|
+| `title` | 商品名 |
+| `descriptionHtml` | 描述（HTML） |
+| `vendor` / `productType` | 品牌 / 平台分类，都可能为空串 |
+| `status` | `active` / `draft` / `archived` |
+| `options` | 选项轴，如 `[{"name": "Size", "values": ["S", "M"]}]`；无选项时为空数组 |
+| `variants` | 变体数组（见下） |
+| `images` | 可选；**不出现 = 不要动平台上的图片** |
+| `metafields` | 可选，平台元字段 `[{namespace, key, type, value}]` |
+
+变体（`variants` 每项）：
+
+| 字段 | 含义 |
+|---|---|
+| `internalId` | 核心的变体 id；平台不用管它，返回结果时靠它对号 |
+| `externalId` | 平台的变体 id；已关联时有值，新品为 `null` |
+| `sku` | 变体 SKU |
+| `optionValues` | 如 `{"Size": "M"}`；无选项时为空对象 |
+| `price` / `compareAtPrice` | 售价 / 划线价（金额字符串）；无价为 `null` |
+| `barcode` | 条码，无为 `null` |
+| `weightGrams` | 重量（克），无为 `null` |
+| `position` | 顺序，从 1 起 |
+
+`products.upsert` 的响应：`{ externalId, variants: [{ sku, externalId, inventoryItemExternalId }] }`——把平台给每个变体的 id 报回来，核心靠它建立映射，下次就是更新而不是新建。
+
+### 商品（连接器 → 核心，`products.get` / `findBySku` / `list` 返回）
+
+形状与上表基本相同，另外：整个商品多一个 `externalId`（平台商品 id）；每个变体多 `inventoryItemExternalId`（平台的库存项 id，库存操作靠它寻址；平台没有独立库存项概念时，就给变体自己的 id）和可选的 `stock: [{ locationExternalId, quantity }]`（能读到各地点库存时给出，核心在导入 / 关联时拿它给库存播种）。
+
+原则：**平台读不回的字段照实给空或 `null`，不要编**。核心只拿 `comparableFields` 里声明过的字段做三方比较；没声明的字段写错了不会进冲突队列，只会污染导入的数据。
+
+### 库存（`inventory.set` 的 `items` 每项）
+
+| 字段 | 含义 |
+|---|---|
+| `inventoryItemExternalId` / `variantExternalId` / `productExternalId` | 平台侧的库存项 / 变体 / 商品 id（寻址用；平台靠哪个定位就用哪个，如 WooCommerce 靠变体） |
+| `locationExternalId` | 地点 id（`locations.list` 返回过的） |
+| `quantity` | 要设置成的可用数量 |
+| `changeFrom` | 核心以为平台现在有的数量；`null` = 不核对、直接写 |
+
+`changeFrom` 是「比较后设置」的关键，单独说清：核心推库存前刚读过平台，知道「刚才还是 10」，就把 10 放进 `changeFrom`，意思是「你落笔前先看一眼，还是 10 才写」。连接器要做的：
+
+- 当前值正好等于 `changeFrom` → 写入，返回 `{ ok: true }`；
+- 不等于（比如刚在店里卖出一件）→ **不要写**，返回 `{ ok: false, stale: true, current: <当前值> }`；核心会拿新值重新计算后再推，不需要连接器自己合并；
+- 其他失败（平台报错、参数不对）→ 返回 `{ ok: false, stale: false, message: "<原因>" }`。
+
+`inventory.get` 按同样的寻址字段返回每项当前可用数量，读不到给 `null`。
+
+### 订单（`orders.pull` / `orders.get` 返回，每单）
+
+| 字段 | 含义 |
+|---|---|
+| `externalId` / `name` | 平台订单 id / 平台订单号 |
+| `placedAt` / `updatedAt` | 下单 / 最后更新时间；`pull` 按 `updatedAt` 升序，`since` 是核心给的上次进度 |
+| `currency` | 币种 |
+| `financialStatus` | 付款状态，用平台的原词（如 `paid`、`pending`、`refunded`） |
+| `fulfillmentStatus` | `unfulfilled` / `partially_fulfilled` / `fulfilled` |
+| `cancelledAt` | 取消时间；没取消为 `null` |
+| `reservesStock` | 这单是否占用库存（如 WooCommerce 的待付款订单不占） |
+| `subtotalPrice` / `totalDiscounts` / `totalTax` / `totalPrice` | 金额字符串 |
+| `email` / `customerName` / `shippingAddress` / `billingAddress` | 买家联系信息与地址（有的给，没有给 `null`） |
+| `lines` | 订单行（见下） |
+
+订单行：`{ externalId, sku, variantExternalId, title, quantity, currentQuantity, fulfilledQuantity, price, totalDiscount }`。`currentQuantity` 是退款 / 删行之后的现存量（没发生过就是 `quantity`），核心靠它算还要发多少。
+
+### 发货（`orders.fulfill` 的 `request`）
+
+`{ lines: [{ lineExternalId, quantity }], tracking: { company, number, url } | null, notifyCustomer, complete }`。
+
+`complete` 表示「这次把这单剩余要发的全发完了」。平台只能整单完成的（如 WooCommerce 没有部分发货状态）：`complete` 为 `false` 时**明确报错拒绝**，不要自己先攒着——核心会把拒绝原因展示给商家，等凑齐整单再发。
+
+### 集合
+
+`collections.create` 的请求是 `{ collection, productExternalIds }`，`update` 是 `{ externalId, collection }`，`addMembers` / `removeMembers` / `reorder` 是 `{ externalId, productExternalIds }`。`collection` 的形状：
+
+| 字段 | 含义 |
+|---|---|
+| `title` / `descriptionHtml` | 名称 / 描述 |
+| `sortMode` | `manual` / `alpha_asc` / `alpha_desc` / `price_asc` / `price_desc` / `created_desc` |
+| `rules` | 成员来源，三种取值见下 |
+| `image` | 可选；不出现 = 不动平台图片，`null` = 删掉 |
+
+`rules` 是集合的核心概念，三种取值：
+
+- **对象** `{ matchMode: "all" | "any", rules: [{ field, operator, value }] }`：成员由平台自己按规则算（规则同步）；
+- **`null`**：成员由核心给名单（物化）——`create` 时名单在 `productExternalIds` 里，之后用 `addMembers` / `removeMembers` 增删；
+- **不出现**（仅 `update`）：别动平台现有的成员来源。
+
+`collections.get` / `list` 返回的平台集合：`{ externalId, title, descriptionHtml, handle, sortMode, ruleBased, rules, untranslatable, productsCount }`。平台的排序方式本地表示不了时，`sortMode` 给 `"unsupported:<平台原值>"`；平台条件翻译回本地规则有困难的，翻译不了的放进 `untranslatable` 并说明，`rules` 给能翻译的部分或 `null`。`collections.members` 返回平台商品 id 数组，按集合内顺序。
+
+## 完整示例
+
+以下示例脱敏自参考连接器在真实店铺的流量，可直接当模板改。
+
+`GET /chp/v1/describe` 的响应（WooCommerce 连接器）：
+
+```json
+{
+  "protocol": "1",
+  "platform": "woocommerce",
+  "displayName": "WooCommerce",
+  "capabilities": ["product.push", "product.pull", "inventory.push", "order.pull", "fulfillment.push", "collection.sync"],
+  "comparableFields": ["title", "descriptionHtml", "price", "compareAtPrice", "barcode"],
+  "collections": {
+    "ruleFields": {},
+    "singleLocationRuleFields": [],
+    "pricesInStoreCurrency": true,
+    "memberOrder": false,
+    "sortOrder": false,
+    "descriptionFormat": "text"
+  }
+}
+```
+
+`products.upsert` 请求（新建一个商品；更新时顶层多带 `externalId`）：
+
+```json
+{
+  "product": {
+    "title": "Connector Test Product",
+    "descriptionHtml": "",
+    "vendor": "",
+    "productType": "",
+    "status": "active",
+    "options": [],
+    "variants": [
+      { "internalId": "01J…VAR1", "sku": "TEE-001", "optionValues": {}, "price": "14.25", "compareAtPrice": null, "barcode": null, "weightGrams": null, "position": 1 }
+    ],
+    "metafields": []
+  },
+  "externalId": null
+}
+```
+
+响应：
+
+```json
+{ "externalId": "1001", "variants": [{ "sku": "TEE-001", "externalId": "1002", "inventoryItemExternalId": "1003" }] }
+```
+
+`inventory.set` 请求（把某变体在某地点的库存设为 12，前提是它现在还是 10）与两种响应：
+
+```json
+{
+  "items": [
+    { "inventoryItemExternalId": "1003", "variantExternalId": "1002", "productExternalId": "1001", "locationExternalId": "default", "quantity": 12, "changeFrom": 10 }
+  ],
+  "idempotencyKey": "9f2c…"
+}
+```
+
+```json
+[{ "ok": true }]
+```
+
+```json
+[{ "ok": false, "stale": true, "current": 7 }]
+```
+
+第二种响应表示：平台现在是 7、不是 10，这一项没写；核心随后会按 7 重新计算再推。
+
+`orders.fulfill` 请求（整单发完，带运单号）：
+
+```json
+{
+  "orderExternalId": "2001",
+  "request": {
+    "lines": [{ "lineExternalId": "3001", "quantity": 2 }],
+    "tracking": { "company": null, "number": "SF123456", "url": null },
+    "notifyCustomer": false,
+    "complete": true
+  }
+}
+```
+
+响应 `{ "externalId": "4001" }`（平台没有发货单 id 的给 `{ "externalId": null }`）。
 
 ### 错误
 

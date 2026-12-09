@@ -5,6 +5,20 @@
 
 CatalogHound has Shopify, WooCommerce, the file channel and the manual store built in. Other platforms (Amazon, eBay, your own shop software...) are no longer built in one by one; they connect through a **connector**: a separate process that offers one store's platform operations to CatalogHound over this protocol. Whoever needs a channel builds and accepts it on its own, without holding up the main line.
 
+## The plain-English version first
+
+Think of the core as headquarters and the connector as its clerk posted at one platform. Headquarters keeps the books, the rules and the schedule; the clerk only runs errands: translate headquarters' standard instructions into the platform's language, carry them out, and report the result back faithfully. The clerk keeps no books, makes no decisions and never goes out on its own.
+
+In practice it runs like this:
+
+1. The merchant creates a connection in CatalogHound with the connector's address and secret. The core first calls `describe` to ask three things: who are you (platform), what can you do (capabilities), and which fields can you store and read back faithfully (comparable fields).
+2. Before pushing a product, the core asks `products.findBySku` "do you already have these SKUs?" - update what exists, create only what does not, so nothing is ever duplicated.
+3. When pushing stock, the core attaches "I believe it is X right now" (the `changeFrom` field below) so the connector checks before writing; if the number has moved, the write is refused and recomputed, never blindly overwritten.
+4. When the platform gets a new order, the connector may not push the order into the core; it can only knock via events and say "something changed" - the core then pulls it itself.
+5. Every write carries a one-time `Idempotency-Key`: if a call is retried after a timeout, the connector recognises the key and returns the first result again instead of writing to the platform a second time.
+
+Understand these five steps and the field tables below are just detail.
+
 ## Division of work
 
 | CatalogHound (core) | Connector |
@@ -25,7 +39,7 @@ CatalogHound has Shopify, WooCommerce, the file channel and the manual store bui
 
 ### Operations
 
-Data shapes are those of the built-in adapters (`apps/api/src/channels/model.ts`, `collections-model.ts`).
+Data shapes are those of the built-in adapters (`apps/api/src/channels/model.ts`, `collections-model.ts`); the common shapes are copied into the Data shapes section below, so you do not have to read the source first - for anything finer, the source wins.
 
 | Operation | Request | Response |
 |---|---|---|
@@ -40,8 +54,209 @@ Data shapes are those of the built-in adapters (`apps/api/src/channels/model.ts`
 | `orders.pull` | `{ since, page }` | `{ orders, next }` (oldest update first) |
 | `orders.get` | `{ externalId }` | an order or `null` |
 | `orders.fulfill` (write) | `{ orderExternalId, request }` | `{ externalId }` |
-| `collections.list` / `get` / `members` | see the collection model | |
-| `collections.create` / `update` / `addMembers` / `removeMembers` / `reorder` / `delete` (write) | see the collection model | `{}` or `{ externalId }` |
+| `collections.list` / `get` / `members` | see the collections part of Data shapes | |
+| `collections.create` / `update` / `addMembers` / `removeMembers` / `reorder` / `delete` (write) | see the collections part of Data shapes | `{}` or `{ externalId }` |
+
+Pagination: the `cursor` / `page` format of `products.list`, `orders.pull` and `collections.list` is defined by the connector; the core does not interpret it and passes it back unchanged. A `next` of `null` means there is no further page.
+
+## Data shapes
+
+Conventions: money is always a decimal string (e.g. `"14.25"`, never a number); weights are grams; times are ISO 8601 strings. Where an optional field being absent means something different from `null`, the field says so.
+
+### describe (the connector's self-description)
+
+| Field | Meaning |
+|---|---|
+| `protocol` | always `"1"` |
+| `platform` / `displayName` | platform identifier / display name |
+| `capabilities` | the capability array (above) |
+| `comparableFields` | fields the platform stores and returns faithfully; only these are compared three-way |
+| `collections.ruleFields` | rule fields the platform can evaluate itself, mapped to their operators, e.g. `{"vendor": ["equals"]}`; leave out anything it cannot evaluate - the core falls back to materialising those collections |
+| `collections.singleLocationRuleFields` | rule fields that are only equivalent when the store has a single stock location |
+| `collections.pricesInStoreCurrency` | whether rule prices are compared in the store currency (if so, rule prices must match the library currency) |
+| `collections.memberOrder` | whether the member order of a manual collection can be set |
+| `collections.sortOrder` | whether the platform keeps a collection sort order (if not, sort is neither sent nor compared) |
+| `collections.descriptionFormat` | `html` = descriptions are sent as-is; `text` = plain text (tags are stripped before sending, e.g. WooCommerce) |
+
+### Product (core -> connector, the `product` of `products.upsert`)
+
+| Field | Meaning |
+|---|---|
+| `title` | product name |
+| `descriptionHtml` | description (HTML) |
+| `vendor` / `productType` | brand / platform category; either may be an empty string |
+| `status` | `active` / `draft` / `archived` |
+| `options` | option axes, e.g. `[{"name": "Size", "values": ["S", "M"]}]`; an empty array when there are none |
+| `variants` | the variant array (below) |
+| `images` | optional; **absent = leave the platform's images alone** |
+| `metafields` | optional platform metafields `[{namespace, key, type, value}]` |
+
+Each entry of `variants`:
+
+| Field | Meaning |
+|---|---|
+| `internalId` | the core's variant id; the platform ignores it, results are matched back by it |
+| `externalId` | the platform's variant id; set when already linked, `null` for a new product |
+| `sku` | variant SKU |
+| `optionValues` | e.g. `{"Size": "M"}`; an empty object when there are no options |
+| `price` / `compareAtPrice` | price / compare-at price (decimal strings); `null` when there is no price |
+| `barcode` | barcode, or `null` |
+| `weightGrams` | weight in grams, or `null` |
+| `position` | order, starting at 1 |
+
+The `products.upsert` response is `{ externalId, variants: [{ sku, externalId, inventoryItemExternalId }] }` - report back the ids the platform assigned to each variant; the core stores the mapping, so the next push is an update, not a create.
+
+### Product (connector -> core, returned by `products.get` / `findBySku` / `list`)
+
+Almost the same shape, plus: the product carries its `externalId` (the platform product id); each variant carries `inventoryItemExternalId` (the platform's inventory item id, which stock operations address by; when the platform has no separate inventory item concept, use the variant's own id) and an optional `stock: [{ locationExternalId, quantity }]` (per-location stock when the connector can read it; the core uses it to seed stock on import / link).
+
+Rule of thumb: **return empty or `null` for anything the platform cannot read back - never invent values.** The core only three-way-compares fields declared in `comparableFields`; a wrong value in an undeclared field will not raise a conflict, it will just pollute imported data.
+
+### Stock (each entry of `items` in `inventory.set`)
+
+| Field | Meaning |
+|---|---|
+| `inventoryItemExternalId` / `variantExternalId` / `productExternalId` | the platform's inventory item / variant / product id (addressing; use whichever the platform locates stock by - WooCommerce uses the variant) |
+| `locationExternalId` | a location id (one returned by `locations.list`) |
+| `quantity` | the available quantity to set |
+| `changeFrom` | the quantity the core believes the platform currently has; `null` = do not check, just write |
+
+`changeFrom` is the heart of compare-and-set, so here it is in plain words: just before pushing, the core read the platform and saw "it was 10 a moment ago"; it puts that 10 into `changeFrom`, meaning "check it is still 10 before you write". The connector then:
+
+- current value equals `changeFrom` -> write, and return `{ ok: true }`;
+- it differs (say an item just sold in the shop) -> **do not write**; return `{ ok: false, stale: true, current: <current value> }`. The core recomputes from the new value and pushes again - the connector never merges anything itself;
+- any other failure (platform error, bad input) -> return `{ ok: false, stale: false, message: "<reason>" }`.
+
+`inventory.get` returns the current available quantity for each item addressed the same way, or `null` when it cannot be read.
+
+### Order (each order returned by `orders.pull` / `orders.get`)
+
+| Field | Meaning |
+|---|---|
+| `externalId` / `name` | platform order id / platform order number |
+| `placedAt` / `updatedAt` | placed / last updated time; `pull` is ordered by `updatedAt` ascending, and `since` is the progress marker the core hands back |
+| `currency` | currency |
+| `financialStatus` | payment status in the platform's own words (e.g. `paid`, `pending`, `refunded`) |
+| `fulfillmentStatus` | `unfulfilled` / `partially_fulfilled` / `fulfilled` |
+| `cancelledAt` | cancellation time; `null` when not cancelled |
+| `reservesStock` | whether this order holds stock (e.g. WooCommerce orders awaiting payment do not) |
+| `subtotalPrice` / `totalDiscounts` / `totalTax` / `totalPrice` | decimal strings |
+| `email` / `customerName` / `shippingAddress` / `billingAddress` | buyer contact and addresses (give what exists, `null` otherwise) |
+| `lines` | the order lines (below) |
+
+Each line: `{ externalId, sku, variantExternalId, title, quantity, currentQuantity, fulfilledQuantity, price, totalDiscount }`. `currentQuantity` is what remains after refunds / removed lines (equal to `quantity` when nothing happened); the core uses it to work out what is still to ship.
+
+### Fulfilment (the `request` of `orders.fulfill`)
+
+`{ lines: [{ lineExternalId, quantity }], tracking: { company, number, url } | null, notifyCustomer, complete }`.
+
+`complete` says "this shipment covers everything still to ship on this order". On a platform that can only complete whole orders (WooCommerce has no partial-fulfilment state): when `complete` is `false`, **refuse with a clear error** instead of holding the shipment back yourself - the core shows the reason to the merchant, who ships once the order is whole.
+
+### Collections
+
+`collections.create` takes `{ collection, productExternalIds }`, `update` takes `{ externalId, collection }`, and `addMembers` / `removeMembers` / `reorder` take `{ externalId, productExternalIds }`. The `collection` shape:
+
+| Field | Meaning |
+|---|---|
+| `title` / `descriptionHtml` | name / description |
+| `sortMode` | `manual` / `alpha_asc` / `alpha_desc` / `price_asc` / `price_desc` / `created_desc` |
+| `rules` | where membership comes from - three cases, below |
+| `image` | optional; absent = leave the platform image alone, `null` = remove it |
+
+`rules` is the key concept of collections, with three cases:
+
+- **an object** `{ matchMode: "all" | "any", rules: [{ field, operator, value }] }`: the platform computes membership from the rules itself (rule sync);
+- **`null`**: membership is a list owned by the core (materialised) - on `create` the list is in `productExternalIds`, afterwards it changes through `addMembers` / `removeMembers`;
+- **absent** (`update` only): do not touch the platform's current membership source.
+
+A platform collection returned by `collections.get` / `list` looks like `{ externalId, title, descriptionHtml, handle, sortMode, ruleBased, rules, untranslatable, productsCount }`. When a platform sort order has no local equivalent, return `sortMode` as `"unsupported:<platform value>"`; conditions that cannot be translated back into local rules go into `untranslatable` with an explanation, with `rules` holding what could be translated (or `null`). `collections.members` returns the platform product ids, in collection order.
+
+## Worked examples
+
+Taken (sanitised) from the reference connector's traffic against a real store; safe to use as templates.
+
+The `GET /chp/v1/describe` response (WooCommerce connector):
+
+```json
+{
+  "protocol": "1",
+  "platform": "woocommerce",
+  "displayName": "WooCommerce",
+  "capabilities": ["product.push", "product.pull", "inventory.push", "order.pull", "fulfillment.push", "collection.sync"],
+  "comparableFields": ["title", "descriptionHtml", "price", "compareAtPrice", "barcode"],
+  "collections": {
+    "ruleFields": {},
+    "singleLocationRuleFields": [],
+    "pricesInStoreCurrency": true,
+    "memberOrder": false,
+    "sortOrder": false,
+    "descriptionFormat": "text"
+  }
+}
+```
+
+A `products.upsert` request (creating a product; an update also carries the top-level `externalId`):
+
+```json
+{
+  "product": {
+    "title": "Connector Test Product",
+    "descriptionHtml": "",
+    "vendor": "",
+    "productType": "",
+    "status": "active",
+    "options": [],
+    "variants": [
+      { "internalId": "01J…VAR1", "sku": "TEE-001", "optionValues": {}, "price": "14.25", "compareAtPrice": null, "barcode": null, "weightGrams": null, "position": 1 }
+    ],
+    "metafields": []
+  },
+  "externalId": null
+}
+```
+
+Its response:
+
+```json
+{ "externalId": "1001", "variants": [{ "sku": "TEE-001", "externalId": "1002", "inventoryItemExternalId": "1003" }] }
+```
+
+An `inventory.set` request (set one variant at one location to 12, provided it is still 10) and its two possible per-item answers:
+
+```json
+{
+  "items": [
+    { "inventoryItemExternalId": "1003", "variantExternalId": "1002", "productExternalId": "1001", "locationExternalId": "default", "quantity": 12, "changeFrom": 10 }
+  ],
+  "idempotencyKey": "9f2c…"
+}
+```
+
+```json
+[{ "ok": true }]
+```
+
+```json
+[{ "ok": false, "stale": true, "current": 7 }]
+```
+
+The second answer says: the platform is at 7, not 10, so nothing was written; the core will recompute from 7 and push again.
+
+An `orders.fulfill` request (completing an order, with a tracking number):
+
+```json
+{
+  "orderExternalId": "2001",
+  "request": {
+    "lines": [{ "lineExternalId": "3001", "quantity": 2 }],
+    "tracking": { "company": null, "number": "SF123456", "url": null },
+    "notifyCustomer": false,
+    "complete": true
+  }
+}
+```
+
+Its response is `{ "externalId": "4001" }` (or `{ "externalId": null }` when the platform has no fulfilment id).
 
 ### Errors
 

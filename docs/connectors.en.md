@@ -1,7 +1,7 @@
 # Channel connector guide (protocol v1)
 
 > From CatalogHound v2.7. Chinese version: [connectors.md](connectors.md).
-> Status: **experimental** - the reference connector (WooCommerce) has been verified through the complete sync path; the protocol is frozen as v1 once the reference connector has run against a real store. Changes before then are listed in the CHANGELOG.
+> Status: **v1 frozen** (from v2.7.3) - the reference connector (WooCommerce) has passed the acceptance checklist on a real store. Within v1 only backward-compatible additions are made (new optional fields, new operations or capabilities); incompatible changes go into v2 only (`/chp/v2`, with a new major version in `describe.protocol`), and v1 stays supported.
 
 CatalogHound has Shopify, WooCommerce, the file channel and the manual store built in. Other platforms (Amazon, eBay, your own shop software...) are no longer built in one by one; they connect through a **connector**: a separate process that offers one store's platform operations to CatalogHound over this protocol. Whoever needs a channel builds and accepts it on its own, without holding up the main line.
 

@@ -1,7 +1,7 @@
 # 渠道连接器开发指南（协议 v1）
 
 > 适用 CatalogHound v2.7 起。英文版：[connectors.en.md](connectors.en.md)。
-> 状态：**experimental**——参考连接器（WooCommerce）已用完整同步路径验证；在真实店铺跑通参考连接器后冻结为 v1，冻结前的变更会在 CHANGELOG 中写明。
+> 状态：**v1 已冻结**（v2.7.3 起）——参考连接器（WooCommerce）已在真实店铺按验收清单跑通。v1 内只做向后兼容的增补（新增可选字段、新增操作或能力）；不兼容的改动只进 v2（`/chp/v2`，主版本号随 `describe.protocol` 变化），v1 继续保留。
 
 CatalogHound 内置 Shopify、WooCommerce、文件通道与手工店。其他平台（Amazon、eBay、自建商城……）不再逐个内置，而是通过**连接器**接入：一个独立进程，按本协议把某个店铺的平台操作提供给 CatalogHound。谁需要某个渠道，谁按协议开发、单独验收，不堵主线。
 

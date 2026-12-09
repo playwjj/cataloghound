@@ -336,7 +336,7 @@ Rules are fixed types with parameters (no expression language): `amount_over {am
 | `POST /v1/order-review/approve` | Approve in bulk (`orderIds`, optional `note`; rejected orders can be approved too) | orders.review |
 | `POST /v1/order-review/reject` | Reject in bulk (`orderIds`, required `note`, written to the order timeline) | orders.review |
 
-### Channel connectors (v2.7, experimental)
+### Channel connectors (v2.7; protocol v1 frozen from v2.7.3)
 
 Platform `connector`: platforms without a built-in adapter connect through a separate connector process; the protocol is in [connectors.en.md](connectors.en.md). A connection's capabilities come from the connector's self-description (read and stored when the connection is tested). Connectors report changes with `POST /v1/channels/connections/{id}/events` (`{"type":"orders.changed"}`, sync.operate, 202; an order pull follows).
 

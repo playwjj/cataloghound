@@ -1,6 +1,9 @@
 /**
- * CatalogHound channel connector protocol, version 1 (v2.7, experimental
- * until a reference connector has run against a real store).
+ * CatalogHound channel connector protocol, version 1 - frozen since v2.7.3
+ * (the reference WooCommerce connector passed the acceptance checklist on a
+ * real store). Within v1 only backward-compatible additions: new optional
+ * fields, operations or capabilities. Anything incompatible is protocol 2,
+ * served at /chp/v2 alongside v1.
  *
  * A connector is a separate process that drives one store on a platform
  * CatalogHound has no built-in adapter for. CatalogHound keeps the sync

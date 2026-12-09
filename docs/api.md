@@ -336,7 +336,7 @@ WooCommerce（v2.3 起）：Woo 没有集合对象，集合落在商品类目里
 | `POST /v1/order-review/approve` | 批量放行（`orderIds`，`note` 可选；已驳回的也可放行） | orders.review |
 | `POST /v1/order-review/reject` | 批量驳回（`orderIds`，`note` 必填，写入订单时间线） | orders.review |
 
-### 渠道连接器（v2.7，experimental）
+### 渠道连接器（v2.7；协议 v1 自 v2.7.3 冻结）
 
 平台 `connector`：通过独立的连接器进程接入未内置的平台，协议见 [connectors.md](connectors.md)。连接的能力取自连接器自述（测试连接时读取并保存）。连接器报告变化：`POST /v1/channels/connections/{id}/events`（`{"type":"orders.changed"}`，需 sync.operate，返回 202，随后拉单）。
 

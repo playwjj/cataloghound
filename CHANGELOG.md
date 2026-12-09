@@ -3,6 +3,10 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 2.7.3
+
+- **Channel connector protocol v1 is frozen** (no longer experimental): the reference WooCommerce connector of 2.7.2 passed the acceptance checklist on a real store, including collections from the image without a mounted volume and idempotent replay. From now on v1 only gets backward-compatible additions (new optional fields, operations or capabilities); incompatible changes would come as protocol v2 at `/chp/v2`, with v1 kept. See [the connector guide](docs/connectors.md). No code changes.
+
 ## 2.7.2
 
 Same changes as 2.7.1, which was tagged but never published: one of its new tests hung on Linux, so its release build did not finish.

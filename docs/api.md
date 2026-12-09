@@ -250,6 +250,8 @@ CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同�
 | `POST /v1/channels/connections/{id}/collections/discover` | 列出店铺集合，供挑选接管（异步任务，结果在任务 result） | sync.operate |
 | `POST /v1/channels/connections/{id}/collections/adopt` | 接管所选店铺集合（认领已有集合或新建） | sync.operate + collections.write |
 
+WooCommerce（v2.3 起）：Woo 没有集合对象，集合落在商品类目里——CatalogHound 在顶层建一个保留根类目 `CatalogHound Collections`（slug `ch-collections`），每个集合是它的直接子类目，成员即挂了该子类目的商品。Woo 不能按规则算成员、不保存类目内商品顺序、类目描述为纯文本：所以在 Woo 上集合一律物化同步（推成员名单），排序不同步，描述按纯文本推送。分类导入跳过保留根整棵子树，集合拉取只读保留根的直接子类目；商品推送不改商品类目；保留根被删会自动重建。
+
 同步口径与商品一致：产品库为准；只有店铺侧改了 → 覆盖并记日志；两边都改成不同值 → 进冲突队列（`objectType: "collection"`，字段 `title`/`descriptionHtml`/`sortMode`/`rules`）。未接管的店铺集合不读不写；未关联到产品库的店铺产品不参与成员比较、不会被移除。
 
 ### 商品、变体与媒体

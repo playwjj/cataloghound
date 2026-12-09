@@ -61,6 +61,8 @@ export const FAKE_COLLECTION_CAPS: CollectionCapabilities = {
   singleLocationRuleFields: ['inventory_available'],
   pricesInStoreCurrency: true,
   memberOrder: true,
+  sortOrder: true,
+  descriptionFormat: 'html',
 };
 
 class FakeCollections implements CollectionClient {

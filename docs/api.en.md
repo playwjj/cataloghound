@@ -250,6 +250,8 @@ A collection is a merchant-defined merchandising group (a product can be in many
 | `POST /v1/channels/connections/{id}/collections/discover` | List the store's collections to choose from (a job; see its result) | sync.operate |
 | `POST /v1/channels/connections/{id}/collections/adopt` | Take selected store collections over (claim a library collection or create one) | sync.operate + collections.write |
 
+WooCommerce (from v2.3): Woo has no collection object, so collections live in the product category taxonomy - CatalogHound creates one top-level reserved category, `CatalogHound Collections` (slug `ch-collections`); each collection is a direct sub-category of it, and members are the products that carry that sub-category. Woo cannot evaluate rules, keeps no product order within a category and stores category descriptions as text, so on Woo every collection is sent as a member list, sort order is not synced and descriptions go out as plain text. The category import skips the reserved root's whole subtree, collection reads only look at its direct children, product pushes never change product categories, and a deleted root is recreated.
+
 Sync follows the product rules: the library is authoritative; a store-only change is overwritten and logged; a field changed on both sides to different values becomes a conflict (`objectType: "collection"`, fields `title` / `descriptionHtml` / `sortMode` / `rules`). Store collections that were not taken over are never read or written; store products that are not linked to library products are left out of member comparison and never removed.
 
 ### Products, Variants and Media

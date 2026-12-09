@@ -263,6 +263,7 @@ async function channelAction(row: any, kind: 'enroll' | 'push' | 'release' | 'de
 }
 
 const formLabel = (row: any) => {
+  if (row.platform === 'woocommerce' && row.syncMode !== 'none') return t('Library sends the member list (sub-category of "CatalogHound Collections")');
   if (row.syncMode === 'rules') return t('Store evaluates the rules');
   if (row.syncMode === 'materialized') return t('Library sends the member list');
   return '';

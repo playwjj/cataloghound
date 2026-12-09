@@ -3,6 +3,16 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 2.3.0
+
+- New: **collections on WooCommerce**. WooCommerce has no collections, so CatalogHound keeps them as product categories under one top-level category it creates, **CatalogHound Collections** (slug `ch-collections`): each collection is a sub-category of it, and a product is in the collection when it carries that sub-category.
+  - Every collection is sent as a member list on WooCommerce (Woo cannot evaluate rules), including rule collections: the library works out the members and keeps them up to date as products change. Product order and sort order are not synced (Woo keeps no order within a category); descriptions are sent as plain text.
+  - Your own categories are never touched: adding a product to a collection keeps its other categories, product pushes never change categories, the category import skips the CatalogHound Collections subtree, and collection reads only look inside it.
+  - Changes made to that subtree in WordPress are overwritten from the library (and logged). If the root category is deleted, it is created again and the collections with it; it is found again by its remembered id even if its slug was changed.
+  - The WooCommerce connection guide explains the reserved category.
+- Collections on platforms without a sort order or with text-only descriptions no longer show false differences for those fields.
+- Note: built against WooCommerce REST API v3 and tested with an in-memory WooCommerce; please check it against your store.
+
 ## 2.2.0
 
 - New: **file channel** - bring products, stock and prices in from any spreadsheet, for stores without a connector and for moving in from another system.

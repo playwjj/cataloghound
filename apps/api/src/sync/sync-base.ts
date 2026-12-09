@@ -52,6 +52,37 @@ export class SyncBase {
         log: (level, message) => {
           void ctx?.log(level, message);
         },
+        store: {
+          get: async (key) => {
+            const r = await this.db
+              .selectFrom('channel_extensions')
+              .select('data')
+              .where('connection_id', '=', connectionId)
+              .where('object_type', '=', 'connection')
+              .where('internal_id', '=', connectionId)
+              .executeTakeFirst();
+            const v = parseJson<Record<string, string>>(r?.data, {})[key];
+            return v === undefined ? null : String(v);
+          },
+          set: async (key, value) => {
+            await this.db.transaction().execute(async (trx) => {
+              const r = await trx
+                .selectFrom('channel_extensions')
+                .select('data')
+                .where('connection_id', '=', connectionId)
+                .where('object_type', '=', 'connection')
+                .where('internal_id', '=', connectionId)
+                .forUpdate()
+                .executeTakeFirst();
+              const data = JSON.stringify({ ...parseJson<Record<string, string>>(r?.data, {}), [key]: value });
+              await trx
+                .insertInto('channel_extensions')
+                .values({ connection_id: connectionId, object_type: 'connection', internal_id: connectionId, data, updated_at: new Date() })
+                .onDuplicateKeyUpdate({ data, updated_at: new Date() })
+                .execute();
+            });
+          },
+        },
       },
     );
   }

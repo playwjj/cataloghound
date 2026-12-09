@@ -122,11 +122,14 @@ export function toWooOrder(o: any): ChannelOrder {
   };
 }
 
+import { COLLECTIONS_ROOT_SLUG, WooCollections } from './woo-collections.js';
+
 export class WooClient implements ChannelClient {
   readonly comparableFields = ['title', 'descriptionHtml', 'price', 'compareAtPrice', 'barcode'] as const;
   private readonly base: string;
   private readonly auth: string;
   private readonly weightUnit: string;
+  readonly collections: WooCollections;
 
   constructor(
     config: ConnectionConfig & { connectionId: string },
@@ -136,6 +139,7 @@ export class WooClient implements ChannelClient {
     this.base = `${url.endsWith('/') ? url : `${url}/`}wp-json/wc/v3/`;
     this.auth = Buffer.from(`${config.credentials.consumerKey ?? ''}:${config.credentials.consumerSecret ?? ''}`).toString('base64');
     this.weightUnit = WEIGHT_FROM_GRAMS[config.settings.weightUnit ?? 'kg'] ? (config.settings.weightUnit ?? 'kg') : 'kg';
+    this.collections = new WooCollections((method, path, body) => this.call(method, path, body), env.store);
   }
 
   async call<T = any>(method: string, path: string, body?: unknown): Promise<T> {
@@ -180,22 +184,37 @@ export class WooClient implements ChannelClient {
     return this.categoryCache.get(id);
   }
 
-  /** Root-to-leaf names of the product's first category, walking the parent chain. */
+  /**
+   * Root-to-leaf names of the product's first real category, walking the
+   * parent chain. Categories under the CatalogHound collections root are
+   * collections, not categories: a chain that reaches the root (by its slug,
+   * or its remembered id) is skipped, so collections never enter the
+   * library's category tree.
+   */
   private async categoryPath(p: any): Promise<string[] | undefined> {
-    const first = (p.categories ?? [])[0];
-    if (!first?.id) return undefined;
+    const rootId = Number((await this.env.store?.get('wooCollectionsRootId')) ?? 0) || null;
     try {
-      const names: string[] = [];
-      const seen = new Set<string>();
-      let cur: any = (await this.categoryById(String(first.id))) ?? first;
-      while (cur && !seen.has(String(cur.id))) {
-        seen.add(String(cur.id));
-        names.unshift(String(cur.name ?? ''));
-        if (!cur.parent) break;
-        cur = await this.categoryById(String(cur.parent));
+      for (const first of p.categories ?? []) {
+        if (!first?.id) continue;
+        const names: string[] = [];
+        const seen = new Set<string>();
+        let collection = false;
+        let cur: any = (await this.categoryById(String(first.id))) ?? first;
+        while (cur && !seen.has(String(cur.id))) {
+          seen.add(String(cur.id));
+          if (cur.slug === COLLECTIONS_ROOT_SLUG || Number(cur.id) === rootId) {
+            collection = true;
+            break;
+          }
+          names.unshift(String(cur.name ?? ''));
+          if (!cur.parent) break;
+          cur = await this.categoryById(String(cur.parent));
+        }
+        if (collection) continue;
+        const path = names.map((n) => n.trim()).filter(Boolean);
+        if (path.length) return path;
       }
-      const path = names.map((n) => n.trim()).filter(Boolean);
-      return path.length ? path : undefined;
+      return undefined;
     } catch {
       return undefined;
     }

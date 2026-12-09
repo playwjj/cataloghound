@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { invalid } from '../common/errors.js';
 import { SHOPIFY_COLLECTION_CAPS } from './shopify-collections.js';
+import { WOO_COLLECTION_CAPS } from './woo-collections.js';
 import { httpFailure, networkFailure, type ChannelAdapter } from './adapter.js';
 import { ShopifyClient, ShopifyError } from './shopify.js';
 import { WooClient } from './woocommerce.js';
@@ -82,7 +83,8 @@ export const shopifyAdapter: ChannelAdapter = {
 export const wooCommerceAdapter: ChannelAdapter = {
   platform: 'woocommerce',
   displayName: 'WooCommerce',
-  capabilities: ['product.push', 'product.pull', 'inventory.push', 'order.pull', 'fulfillment.push'],
+  capabilities: ['product.push', 'product.pull', 'inventory.push', 'order.pull', 'fulfillment.push', 'collection.sync'],
+  collections: WOO_COLLECTION_CAPS,
   settingsFields: [
     {
       key: 'siteUrl',
@@ -115,6 +117,8 @@ export const wooCommerceAdapter: ChannelAdapter = {
     '2. Choose a user with shop manager rights and **Read/Write** permissions.',
     '3. Copy the consumer key and secret (shown once).',
     '4. Enter the site URL (HTTPS) and both keys here, then test the connection.',
+    '',
+    'Collections: WooCommerce has no collections, so CatalogHound keeps them as product categories under one category it creates, **CatalogHound Collections** (slug `ch-collections`). Each collection is a sub-category of it. Leave that category and its sub-categories alone in WordPress - edit collections in CatalogHound; changes made there are overwritten. It is never imported as a category, and your own categories are never changed.',
   ].join('\n'),
   webhookSecret(config) {
     return config.credentials.webhookSecret || null;

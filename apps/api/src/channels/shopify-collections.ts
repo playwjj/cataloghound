@@ -27,6 +27,8 @@ export const SHOPIFY_COLLECTION_CAPS: CollectionCapabilities = {
   singleLocationRuleFields: ['inventory_available'],
   pricesInStoreCurrency: true,
   memberOrder: true,
+  sortOrder: true,
+  descriptionFormat: 'html',
 };
 
 const SOURCE_TITLE = 'CatalogHound';

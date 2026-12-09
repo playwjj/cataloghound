@@ -922,6 +922,8 @@ const zhCN: Record<string, string> = {
   "outcome.updated": "将更新",
   "outcome.skipped": "跳过",
   "outcome.error": "错误",
+  // v2.3 Woo collections
+  "Library sends the member list (sub-category of \"CatalogHound Collections\")": "由产品库推送成员名单（「CatalogHound Collections」下的子类目）",
 };
 
 export default zhCN;

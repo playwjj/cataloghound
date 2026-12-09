@@ -58,6 +58,10 @@ export interface CollectionCapabilities {
   pricesInStoreCurrency: boolean;
   /** Can the member order of a manual collection be set? */
   memberOrder: boolean;
+  /** Does the platform keep a collection sort order? (No: sort mode is neither sent nor compared.) */
+  sortOrder: boolean;
+  /** html: description sent as is; text: tags stripped (WooCommerce term descriptions). */
+  descriptionFormat: 'html' | 'text';
 }
 
 export interface CollectionClient {

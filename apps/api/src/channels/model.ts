@@ -235,4 +235,9 @@ export interface ClientEnv {
   log: (level: 'info' | 'warn', message: string) => void;
   /** Persist refreshed secrets / cached tokens (encrypted with the connection credentials). */
   signal?: AbortSignal;
+  /** Small per-connection state an adapter keeps between runs (e.g. the WooCommerce collections root id). */
+  store?: {
+    get(key: string): Promise<string | null>;
+    set(key: string, value: string): Promise<void>;
+  };
 }

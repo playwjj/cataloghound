@@ -36,6 +36,23 @@ export interface AdoptPayload {
 const FIELDS = ['title', 'descriptionHtml', 'sortMode', 'rules'] as const;
 type Field = (typeof FIELDS)[number];
 
+/** HTML as plain text, for platforms whose collection description is text (WooCommerce terms). */
+export function htmlToText(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;/g, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 /** Rules as one comparable value: '' = no rules (members listed), else a canonical string. */
 export function rulesValue(r: { matchMode: MatchMode; rules: Rule[] } | null, untranslatable: string[] = []): string {
   if (untranslatable.length) return `untranslatable: ${untranslatable.join('; ')}`;
@@ -339,7 +356,8 @@ export class CollectionSync {
     const img = await this.desiredImage(run, c, state);
     const desired: ChannelCollection = {
       title: c.title,
-      descriptionHtml: c.description ?? '',
+      // Compared and sent in the form the platform keeps, so a text-only platform never shows false drift.
+      descriptionHtml: client.capabilities.descriptionFormat === 'text' ? htmlToText(c.description ?? '') : (c.description ?? ''),
       sortMode: c.sort_mode as ChannelCollection['sortMode'],
       rules,
       image: img.image,
@@ -396,6 +414,10 @@ export class CollectionSync {
     const converged: string[] = [];
     let changed = false;
     for (const f of FIELDS) {
+      if (f === 'sortMode' && !client.capabilities.sortOrder) {
+        send.sortMode = want.sortMode;
+        continue;
+      }
       const pin = pins[f];
       if (pin && !sameValue(f, pin.library, want[f])) delete pins[f];
       let d = decideField(f, want[f], remoteValues[f], state.fields[f], f in state.fields, pins[f]);

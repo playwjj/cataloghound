@@ -20,7 +20,77 @@ Channel sync (Shopify, WooCommerce, …) is an application layer, not the centre
 
 ## Status
 
-**v1 is complete (milestones 1–5)**: platform base (sign-in, administrators, roles and permissions, API tokens, audit log, settings), the product library core (category tree, attribute templates, products and variants, media, draft/publish versions, completeness, full-text search, batch edit), the trading-layer base (multi-location inventory ledger, prices, idempotency keys), and background jobs with CSV import/export, channel connections with encrypted credentials, external ID mappings and metafields, and Shopify + WooCommerce sync (published products out, stock out, orders in, with a conflict queue for fields changed on both sides). Milestone 5 completes v1: customers merged across stores, fulfillment write-back, signed outbound webhooks ([docs](docs/webhooks.md)) and a dashboard. Current release: see [Releases](https://github.com/playwjj/cataloghound/releases). Feature reference: [docs/roadmap.md](docs/roadmap.md) (Chinese).
+**v1 (milestones 1–5) and v2 are complete.** Current release: see [Releases](https://github.com/playwjj/cataloghound/releases). Feature reference: [docs/roadmap.md](docs/roadmap.md) (Chinese).
+
+- **v1**: platform base (sign-in, administrators, roles and permissions, API tokens, audit log, settings), the product library core (category tree, attribute templates, products and variants, media, draft/publish versions, completeness, full-text search, batch edit), the trading-layer base (multi-location inventory ledger, prices, idempotency keys), background jobs with CSV import/export, channel connections with encrypted credentials, external ID mappings and metafields, Shopify + WooCommerce sync (published products out, stock out, orders in, with a conflict queue for fields changed on both sides), customers merged across stores, fulfillment write-back, signed outbound webhooks ([docs](docs/webhooks.md)) and a dashboard.
+- **v2**: collections (per-channel landing — rule-synced / materialised / not synced, with a reason — plus takeover of channel-side collections), order review, a file channel (mapping templates, platform-format import/export, import rollback), warehouse allocation and shipment batches, gift rules, purchasing (suppliers, purchase orders, partial receiving), and the **channel connector protocol v1** — new platforms are no longer built into the core; they join through independently developed connectors (see the diagrams below and the [connector guide](docs/connectors.en.md)).
+
+## Features
+
+- **Product library**: category tree with attribute templates, products and variants, media library, draft/publish versions, completeness checks, full-text search, batch edit
+- **Inventory & prices**: multi-location ledger (on hand / available / committed / incoming; append-only, balances replayable), multi-currency prices and compare-at prices, stock counts and adjustments, idempotency keys on all writes
+- **Orders & fulfilment**: order aggregation across channels, review rules and a manual queue, allocation suggestions and shipment batches, gift rules, fulfillment write-back, tracking-number import and import rollback
+- **Purchasing**: suppliers and purchase orders (ordering records incoming stock, partial receiving converts it to on-hand, cancelling releases what has not arrived)
+- **Channel sync**: built-in Shopify, WooCommerce, file channel and manual store; collection takeover with a three-state sync mode per channel; field-level three-way compare with a conflict queue
+- **Channel connectors**: protocol v1 (HTTP + shared secret); connectors perform platform operations only, the sync engine stays in the core; a reference WooCommerce connector ships in the same image
+- **Platform**: four-layer authorisation (20 permission points, preset roles), scoped API tokens, encrypted credential storage, append-only audit log, two-factor sign-in, signed outbound webhooks
+
+## Architecture
+
+```mermaid
+flowchart TB
+    WEB["Admin console (Vue SPA)"]
+    EXT["External systems / integrators"]
+    API["REST API /v1 + OpenAPI"]
+    PIM["Product library<br/>categories · attribute templates · products · versions"]
+    INV["Inventory ledger · prices · purchasing"]
+    ORD["Orders · review · shipping · gifts"]
+    SYNC["Sync engine<br/>three-way compare · conflict queue · collection takeover"]
+    DB[("MariaDB")]
+    BI["Built-in channels<br/>Shopify · WooCommerce · file · manual store"]
+    CONN["Channel connector (separate process)"]
+    PLAT["E-commerce platforms<br/>Shopify / WooCommerce / Amazon / eBay / custom stores …"]
+
+    WEB --> API
+    EXT --> API
+    API --> PIM
+    API --> INV
+    API --> ORD
+    PIM --> SYNC
+    INV --> SYNC
+    ORD --> SYNC
+    PIM --> DB
+    INV --> DB
+    ORD --> DB
+    SYNC --> DB
+    SYNC --> BI
+    SYNC --> CONN
+    BI --> PLAT
+    CONN --> PLAT
+```
+
+The core ships as a single image (API, admin console, sync engine, background jobs). Channels come in two kinds: built-in channels run in-process with the core; connectors are separate processes that join through the protocol, and the core never sees platform details.
+
+### Channel connectors
+
+```mermaid
+flowchart LR
+    subgraph core["CatalogHound core"]
+        ENG["Sync engine<br/>decides what to push and when<br/>conflicts · inventory & order posting"]
+    end
+    subgraph conn["Connector process (deployed separately)"]
+        DESC["describe<br/>capabilities · comparable fields<br/>evaluable collection rules"]
+        OPS["Platform operations<br/>products · inventory · orders · fulfilment · collections"]
+    end
+    PLAT["Platform-native API"]
+
+    ENG -->|"1. describe / test: negotiate capabilities"| DESC
+    ENG -->|"2. operation calls (Bearer secret + idempotency key)"| OPS
+    OPS --> PLAT
+    OPS -.->|"3. events: reports change only<br/>the core pulls afterwards"| ENG
+```
+
+A connector performs platform operations only: it never syncs on its own and caches no business data, and it must not read or write channel-side objects (collections above all) that the merchant has not explicitly taken over in the core. To build one, see the [channel connector guide](docs/connectors.en.md).
 
 Design docs (Chinese):
 
@@ -29,6 +99,7 @@ Design docs (Chinese):
 - [Architecture and authorization](docs/architecture-auth.md)
 - [Deployment & releasing](docs/deployment.en.md)
 - [API guide](docs/api.en.md)
+- [Channel connector guide](docs/connectors.en.md)
 - [Feature reference](docs/roadmap.md)
 
 ## Quick start
@@ -56,7 +127,7 @@ pnpm install
 # Provide a MariaDB/MySQL and set DB_* etc. as in .env.example
 pnpm dev:api           # API on http://localhost:3000
 pnpm dev:web           # console on http://localhost:5173 (proxies /v1 to the API)
-TEST_DB_PORT=3306 TEST_DB_PASSWORD=... pnpm test   # end-to-end tests; wipes the cataloghound_test database
+TEST_DB_PORT=3306 TEST_DB_PASSWORD=<redacted> pnpm test   # end-to-end tests; wipes the cataloghound_test database
 ```
 
 Tests need a real MariaDB/MySQL (`TEST_DB_HOST`, `TEST_DB_PORT`, `TEST_DB_USER` default `cataloghound`, `TEST_DB_PASSWORD`, `TEST_DB_NAME` default `cataloghound_test`; the name must contain `test`). The database is created if the user may create it; otherwise create it once as root: `CREATE DATABASE cataloghound_test; GRANT ALL ON cataloghound_test.* TO 'cataloghound'@'%';`
@@ -65,13 +136,14 @@ Tests need a real MariaDB/MySQL (`TEST_DB_HOST`, `TEST_DB_PORT`, `TEST_DB_USER` 
 
 - Backend: Node.js + TypeScript (NestJS; API-first, REST + OpenAPI, versioned under /v1)
 - Database: MySQL / MariaDB
-- Frontend: Vue 3 + TypeScript SPA admin console (login, admin management, roles & permissions, audit log)
-- Deployment: docker-compose (API + MariaDB)
+- Frontend: Vue 3 + TypeScript SPA admin console (products, inventory, orders, purchasing, channels, system administration)
+- Deployment: docker-compose (API + MariaDB); the reference connector ships in the same image and runs as a separate process
 
 ## Roadmap
 
-- **v1**: product library core (categories / attribute templates / media / versions), inventory ledger, Shopify + WooCommerce sync, order aggregation, outbound API & webhooks
-- **v2**: Amazon / eBay adapters, purchasing, order review & fulfilment (to be decided)
+- **v1**: product library core (categories / attribute templates / media / versions), inventory ledger, Shopify + WooCommerce sync, order aggregation, outbound API & webhooks ✅
+- **v2**: collections & takeover, order review, file channel, allocation/shipping & gift rules, purchasing, channel connector protocol v1 ✅
+- **Next**: new platforms (Amazon, eBay, …) arrive as standalone connectors, developed and accepted on demand — they no longer ride the core release train; the core evolves the product library and the sync engine
 
 ## License
 

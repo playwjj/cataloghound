@@ -174,6 +174,27 @@ describe('file channel orders', () => {
     assert.match(hr.outcome.message, /waiting for review/);
   });
 
+  it('ships an order holding the same SKU on two lines, and the check agrees with the import', async () => {
+    const o = await session('orders', Buffer.from('order_number,sku,quantity,price\nDUP1,CUP-1,2,8\nDUP1,CUP-1,3,8'), 'dup.csv');
+    await job(`/v1/imports/sessions/${o.id}/import`);
+    // The to-ship list has one row per line; both come back with tracking.
+    const tracking = 'order_number,sku,quantity,tracking_number\nDUP1,CUP-1,2,T1\nDUP1,CUP-1,3,T1';
+    const s = await session('tracking', Buffer.from(tracking), 'dup-tracking.csv');
+    const check = await job(`/v1/imports/sessions/${s.id}/check`);
+    assert.equal(check.result.updated, 1, JSON.stringify(check.result));
+    const real = await job(`/v1/imports/sessions/${s.id}/import`);
+    assert.equal(real.result.updated, 1, JSON.stringify(real.result));
+    assert.equal(real.result.failed, 0);
+    const dup = (await root.get(`/v1/orders?q=DUP1`)).body.data[0];
+    const d = (await root.get(`/v1/orders/${dup.id}`)).body;
+    assert.equal(d.fulfillmentStatus, 'fulfilled');
+    assert.deepEqual(d.lineItems.map((l: any) => l.fulfilledQuantity), [2, 3]);
+    // Asking for more than is left fails in the check exactly as in the import.
+    const over = await session('tracking', Buffer.from('order_number,sku,quantity\nWX1001,MUG-1,9'), 'over.csv');
+    const oc = await job(`/v1/imports/sessions/${over.id}/check`);
+    assert.equal(oc.result.failed, 1, JSON.stringify(oc.result));
+  });
+
   it('rolls an order batch back: unshipped stock is released, shipped stays shipped, once only', async () => {
     const r = await job(`/v1/imports/${ids.ordersJob}/rollback`);
     assert.equal(r.result.reversed, 2);

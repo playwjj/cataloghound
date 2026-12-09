@@ -341,37 +341,58 @@ export class TrackingCsv {
           fail(order.review_status === 'rejected' ? 'The order was rejected in review' : 'The order is waiting for review', 'order_number');
           continue;
         }
-        const orderLines = await this.db.selectFrom('order_line_items').select(['id', 'sku', 'current_quantity', 'fulfilled_quantity']).where('order_id', '=', order.id).execute();
+        const orderLines = await this.db
+          .selectFrom('order_line_items')
+          .select(['id', 'sku', 'current_quantity', 'fulfilled_quantity'])
+          .where('order_id', '=', order.id)
+          .orderBy('position')
+          .execute();
         let lines: Array<{ lineItemId: string; quantity: number }> | undefined;
         if (rows.some((r) => (r.rec.sku ?? '').trim())) {
-          lines = [];
+          // An order may hold the same SKU on several lines (one row each in the
+          // to-ship list): quantities are added up per SKU and spread over that
+          // SKU's lines in order, each up to what it still has to ship.
+          const perSku = new Map<string, number>();
           let bad = '';
           for (const { rec } of rows) {
             const sku = (rec.sku ?? '').trim();
-            const l = orderLines.find((x) => x.sku === sku);
-            if (!l) {
+            const skuLines = orderLines.filter((x) => x.sku === sku);
+            if (!skuLines.length) {
               bad = `SKU ${sku || '(empty)'} is not on order ${number}`;
               break;
             }
-            const remaining = l.current_quantity - l.fulfilled_quantity;
-            const qty = rec.quantity ? Number(rec.quantity) : remaining;
+            const left = skuLines.reduce((n, l) => n + Math.max(0, l.current_quantity - l.fulfilled_quantity), 0);
+            const qty = rec.quantity ? Number(rec.quantity) : left - (perSku.get(sku) ?? 0);
             if (!Number.isInteger(qty) || qty < 1) {
-              bad = `quantity "${rec.quantity}" is not a positive whole number`;
+              bad = rec.quantity ? `quantity "${rec.quantity}" is not a positive whole number` : `Nothing left to ship for SKU ${sku}`;
               break;
             }
-            lines.push({ lineItemId: l.id, quantity: qty });
+            perSku.set(sku, (perSku.get(sku) ?? 0) + qty);
+          }
+          if (!bad) {
+            lines = [];
+            for (const [sku, wanted] of perSku) {
+              let rest = wanted;
+              for (const l of orderLines.filter((x) => x.sku === sku)) {
+                const take = Math.min(rest, Math.max(0, l.current_quantity - l.fulfilled_quantity));
+                if (take > 0) lines.push({ lineItemId: l.id, quantity: take });
+                rest -= take;
+              }
+              if (rest > 0) {
+                bad = `SKU ${sku}: only ${wanted - rest} left to ship on order ${number}`;
+                break;
+              }
+            }
           }
           if (bad) {
-            fail(bad, bad.startsWith('SKU') ? 'sku' : 'quantity');
+            fail(bad, bad.includes('quantity') ? 'quantity' : 'sku');
             continue;
           }
         }
         const pick = (col: string) => rows.map((r) => (r.rec[col] ?? '').trim()).find(Boolean) || null;
         if (dryRun) {
-          if (!orderLines.some((l) => l.current_quantity > l.fulfilled_quantity)) {
-            fail('Nothing left to ship on this order', 'order_number');
-            continue;
-          }
+          // The same validation the real import runs (shipments in flight included).
+          await this.fulfillments.check(order.id, { lines });
           report.updated++;
           for (const r of rows) outcomes.set(r.line, 'updated');
           continue;

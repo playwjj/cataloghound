@@ -56,7 +56,7 @@ class FakeWoo {
       if (!t) return this.json(404, { code: 'woocommerce_rest_term_invalid', message: 'Resource does not exist.' });
       if (method === 'GET') return this.json(200, t);
       if (method === 'PUT') {
-        Object.assign(t, { name: body.name ?? t.name, description: body.description ?? t.description });
+        Object.assign(t, { name: body.name ?? t.name, description: body.description ?? t.description, parent: body.parent ?? t.parent });
         if (body.image !== undefined) t.image = body.image ? { id: ++this.seq, src: body.image.src } : null;
         return this.json(200, t);
       }
@@ -127,10 +127,10 @@ describe('WooCommerce collections adapter (unit)', () => {
     assert.deepEqual((await c.listMembers(externalId)).sort(), ['102', '103']);
     const listed = await c.listCollections(null);
     assert.deepEqual(listed.collections.map((x) => x.title), ['Summer']);
-    // Moved out of the root: no longer a collection.
+    // Moved out of the root in WordPress: moved back (same term, same slug, same products).
     woo.terms.get(term)!.parent = 0;
-    assert.equal(await c.fetchCollection(externalId), null);
-    woo.terms.get(term)!.parent = await c.root();
+    assert.equal((await c.fetchCollection(externalId))!.externalId, externalId);
+    assert.equal(woo.terms.get(term)!.parent, await c.root());
   });
 
   it('never imports collections as categories', async () => {
@@ -238,15 +238,30 @@ describe('WooCommerce collections through the sync engine', () => {
     assert.equal(woo.terms.get(term)!.name, 'Hound & friends');
   });
 
-  it('recreates a collection whose root was deleted in WordPress', async () => {
+  it('recovers when the root is deleted in WordPress: same collection terms, moved under a new root', async () => {
+    // WordPress moves the sub-categories of a deleted category to the top level.
     const oldRoot = woo.root()!.id;
-    for (const t of [...woo.terms.values()]) if (t.parent === oldRoot || t.id === oldRoot) woo.terms.delete(t.id);
-    for (const p of woo.products.values()) p.categories = p.categories.filter((c) => woo.terms.has(c.id));
+    const term = Number((await ext(ids.coll!)).externalId);
+    woo.terms.delete(oldRoot);
+    for (const t of woo.terms.values()) if (t.parent === oldRoot) t.parent = 0;
+    const slug = woo.terms.get(term)!.slug;
+    const j = await push(ids.coll!);
+    assert.equal(j.result.created, 0, JSON.stringify((await root.get(`/v1/jobs/${j.id}/logs`)).body));
+    const ch = await ext(ids.coll!);
+    assert.equal(Number(ch.externalId), term, 'the same term, not a new one');
+    assert.notEqual(woo.root()!.id, oldRoot);
+    assert.equal(woo.terms.get(term)!.parent, woo.root()!.id);
+    assert.equal(woo.terms.get(term)!.slug, slug);
+    assert.deepEqual(woo.members(term), [103]);
+    assert.equal([...woo.terms.values()].filter((t) => t.name === 'Hound & friends').length, 1, 'no second term, no orphan');
+  });
+
+  it('recreates a collection whose term was deleted', async () => {
+    const term = Number((await ext(ids.coll!)).externalId);
+    woo.terms.delete(term);
+    for (const p of woo.products.values()) p.categories = p.categories.filter((c) => c.id !== term);
     const j = await push(ids.coll!);
     assert.equal(j.result.created, 1, JSON.stringify(j.result));
-    const ch = await ext(ids.coll!);
-    assert.notEqual(woo.root()!.id, oldRoot);
-    assert.equal(woo.terms.get(Number(ch.externalId))!.parent, woo.root()!.id);
-    assert.deepEqual(woo.members(Number(ch.externalId)), [103]);
+    assert.deepEqual(woo.members(Number((await ext(ids.coll!)).externalId)), [103]);
   });
 });

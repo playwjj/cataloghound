@@ -79,7 +79,16 @@ export class FulfillmentsService {
    * @param opts.checkedByCaller set by background jobs (tracking imports): job
    * actors carry no permissions, the caller checked them when the job was created.
    */
-  async create(actor: Actor, orderId: string, input: FulfillmentInput, opts: { checkedByCaller?: boolean } = {}) {
+  /**
+   * Validate a shipment without recording it - exactly the checks create()
+   * makes, so a dry run (e.g. checking a tracking file) reports what the
+   * real run will do. Returns the lines that would ship.
+   */
+  async check(orderId: string, input: FulfillmentInput) {
+    return (await this.prepare(null, orderId, input, { checkedByCaller: true })).lines;
+  }
+
+  private async prepare(actor: Actor | null, orderId: string, input: FulfillmentInput, opts: { checkedByCaller?: boolean }) {
     const order = await this.db.selectFrom('orders').selectAll().where('id', '=', orderId).executeTakeFirst();
     if (!order) throw notFound('Order');
     if (order.cancelled_at) throw invalid('The order is cancelled');
@@ -92,7 +101,7 @@ export class FulfillmentsService {
       );
     }
     const conn = await this.db.selectFrom('channel_connections').selectAll().where('id', '=', order.connection_id).executeTakeFirstOrThrow();
-    if (!opts.checkedByCaller && !(await this.base.connections.canSee(actor, conn.id))) throw notFound('Order');
+    if (!opts.checkedByCaller && (!actor || !(await this.base.connections.canSee(actor, conn.id)))) throw notFound('Order');
     if (conn.archived_at || conn.status !== 'active') throw invalid('The store connection is not active');
     const manual = conn.platform === MANUAL_PLATFORM;
     if (!manual && (!this.registry.has(conn.platform) || !this.registry.get(conn.platform).capabilities.includes('fulfillment.push'))) {
@@ -118,6 +127,11 @@ export class FulfillmentsService {
       lines = rem.filter((r) => r.remaining > 0).map((r) => ({ lineItemId: r.line.id, quantity: r.remaining }));
     }
     if (!lines.length) throw invalid('Nothing left to fulfill on this order');
+    return { order, conn, manual, lines };
+  }
+
+  async create(actor: Actor, orderId: string, input: FulfillmentInput, opts: { checkedByCaller?: boolean } = {}) {
+    const { conn, manual, lines } = await this.prepare(actor, orderId, input, opts);
 
     const clean = (v: string | null | undefined, max: number) => (v ?? '').trim().slice(0, max) || null;
     const trackingUrl = clean(input.trackingUrl, 1024);

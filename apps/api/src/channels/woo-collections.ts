@@ -87,14 +87,22 @@ export class WooCollections implements CollectionClient {
     return { collections: rows.map((t) => this.toRemote(t)), next: rows.length === 100 ? String(page + 1) : null };
   }
 
-  /** A collection term; null when deleted, or when it is no longer a direct child of the root. */
+  /**
+   * A collection term, or null when it was deleted. A term found outside the
+   * root is moved back under it, keeping its id, slug and products: deleting
+   * the root in WordPress moves its sub-categories to the top level, and
+   * moving one out by hand is a change in WordPress, which the library
+   * overwrites like any other. Creating a new term instead would leave the
+   * old one as an orphan category with the products still in it.
+   */
   async fetchCollection(externalId: string) {
     const root = await this.root();
-    const t = await this.call('GET', `products/categories/${encodeURIComponent(externalId)}`).catch((e: { status?: number }) => {
+    let t = await this.call('GET', `products/categories/${encodeURIComponent(externalId)}`).catch((e: { status?: number }) => {
       if (e.status === 404) return null;
       throw e;
     });
-    if (!t?.id || Number(t.parent) !== root) return null;
+    if (!t?.id) return null;
+    if (Number(t.parent) !== root) t = await this.call('PUT', `products/categories/${encodeURIComponent(externalId)}`, { parent: root });
     return this.toRemote(t);
   }
 

@@ -2,6 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { invalid } from '../common/errors.js';
 import { SHOPIFY_COLLECTION_CAPS } from './shopify-collections.js';
 import { WOO_COLLECTION_CAPS } from './woo-collections.js';
+import { CONNECTOR_PLATFORM, connectorAdapter, parseDescribe } from './remote-connector.js';
+import type { CollectionCapabilities } from './collections-model.js';
+import type { Capability } from './adapter.js';
+import { parseJson } from '../common/json.js';
 import { httpFailure, networkFailure, type ChannelAdapter } from './adapter.js';
 import { ShopifyClient, ShopifyError } from './shopify.js';
 import { WooClient } from './woocommerce.js';
@@ -181,6 +185,23 @@ export class AdapterRegistry {
     this.register(shopifyAdapter);
     this.register(wooCommerceAdapter);
     this.register(manualAdapter);
+    this.register(connectorAdapter);
+  }
+
+  /**
+   * What a connection's store can do: the adapter's declaration, or for a
+   * connector what the connector itself described (stored when tested).
+   */
+  profile(c: { platform: string; settings: string | Record<string, string> | null }): { displayName: string; capabilities: Capability[]; collections: CollectionCapabilities | null } {
+    if (!this.has(c.platform)) return { displayName: c.platform, capabilities: [], collections: null };
+    const a = this.get(c.platform);
+    if (c.platform === CONNECTOR_PLATFORM) {
+      const settings = typeof c.settings === 'string' || c.settings === null ? parseJson<Record<string, string>>(c.settings, {}) : c.settings;
+      const d = parseDescribe(settings);
+      if (!d) return { displayName: 'Connector (not tested yet)', capabilities: [], collections: null };
+      return { displayName: `${d.displayName} (connector)`, capabilities: d.capabilities as Capability[], collections: (d.collections as CollectionCapabilities | undefined) ?? null };
+    }
+    return { displayName: a.displayName, capabilities: a.capabilities, collections: a.collections ?? null };
   }
 
   register(adapter: ChannelAdapter) {

@@ -3,6 +3,14 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 2.7.0
+
+- New (experimental): **Channel connector protocol v1** - platforms without a built-in adapter connect through a separate connector process over a versioned HTTP contract (`/chp/v1`), authenticated with a shared secret. CatalogHound keeps the sync engine (what to send, three-way conflicts, collection take-over and sync modes, booking, per-connection lock, retries); the connector only performs platform operations. See [the connector guide](docs/connectors.md) ([English](docs/connectors.en.md)): operations, error classes, idempotency keys, the three compliance rules and the acceptance checklist.
+  - New channel platform **Connector**: enter the connector's address and secret; testing the connection reads what the connector can do, and the store then works like a built-in channel (products, stock, orders, shipments, collections - as declared).
+  - Connectors report changes with `POST /v1/channels/connections/{id}/events` and an API token holding `sync.operate`; CatalogHound then pulls.
+  - **Reference connector: WooCommerce** (`node dist/connectors/woocommerce.js`, in the image) - the built-in WooCommerce client served over the protocol, verified through the full sync path in tests; also the template for new connectors (`serveConnector()`). The protocol is frozen once the reference connector has run against a real store.
+- Built-in Shopify, WooCommerce, file and manual channels are unchanged.
+
 ## 2.6.0
 
 - New: **Purchasing** - where stock comes from: suppliers, purchase orders and deliveries. Documents only - no payables, payments, invoices or tax (unit costs are recorded on the order for later reporting).

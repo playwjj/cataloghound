@@ -81,9 +81,9 @@ export class OrdersController {
   @ApiOkResponse({ type: OrderDetailView })
   async get(@CurrentActor() actor: Actor, @Param('id') id: string) {
     const o = await this.orders.get(id);
-    const c = await this.db.selectFrom('channel_connections').select(['platform', 'status', 'archived_at']).where('id', '=', o.connectionId).executeTakeFirst();
+    const c = await this.db.selectFrom('channel_connections').select(['platform', 'status', 'archived_at', 'settings']).where('id', '=', o.connectionId).executeTakeFirst();
     // Manual (file) orders are shipped locally; channel orders need a store that accepts fulfillments.
-    const supports = !!c && (c.platform === MANUAL_PLATFORM || (this.registry.has(c.platform) && this.registry.get(c.platform).capabilities.includes('fulfillment.push')));
+    const supports = !!c && (c.platform === MANUAL_PLATFORM || this.registry.profile(c).capabilities.includes('fulfillment.push'));
     const open = o.lineItems.some((l) => l.currentQuantity > l.fulfilledQuantity);
     return {
       ...o,

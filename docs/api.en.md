@@ -3,7 +3,7 @@
 > English version. The [Chinese original](api.md) is canonical.
 > Companion docs: [Proposal](proposal.md), [Architecture and Authorisation](architecture-auth.md), [Deployment and Releases](deployment.en.md), [Outbound Webhooks](webhooks.md)
 
-CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v2.6.x (collections are new in v2.0, order review in v2.1, the file channel in v2.2 / v2.4, shipping batches and gifts in v2.5, purchasing in v2.6; everything else is unchanged since v1.4.1).
+CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v2.7.x (connectors in v2.7, collections are new in v2.0, order review in v2.1, the file channel in v2.2 / v2.4, shipping batches and gifts in v2.5, purchasing in v2.6; everything else is unchanged since v1.4.1).
 
 ## 1. Overview
 
@@ -335,6 +335,10 @@ Rules are fixed types with parameters (no expression language): `amount_over {am
 | `GET /v1/order-review/summary` | Held count and counts per rule type | orders.read |
 | `POST /v1/order-review/approve` | Approve in bulk (`orderIds`, optional `note`; rejected orders can be approved too) | orders.review |
 | `POST /v1/order-review/reject` | Reject in bulk (`orderIds`, required `note`, written to the order timeline) | orders.review |
+
+### Channel connectors (v2.7, experimental)
+
+Platform `connector`: platforms without a built-in adapter connect through a separate connector process; the protocol is in [connectors.en.md](connectors.en.md). A connection's capabilities come from the connector's self-description (read and stored when the connection is tested). Connectors report changes with `POST /v1/channels/connections/{id}/events` (`{"type":"orders.changed"}`, sync.operate, 202; an order pull follows).
 
 ### Purchasing (v2.6)
 

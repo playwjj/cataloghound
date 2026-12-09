@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { AdapterRegistry } from '../channels/adapters.js';
 import { ShopifyError } from '../channels/shopify.js';
 import { WooError } from '../channels/woocommerce.js';
+import { ConnectorError } from '../channels/remote-connector.js';
 import { invalid, notFound } from '../common/errors.js';
 import { newId } from '../common/ids.js';
 import { parseJson } from '../common/json.js';
@@ -104,7 +105,7 @@ export class FulfillmentsService {
     if (!opts.checkedByCaller && (!actor || !(await this.base.connections.canSee(actor, conn.id)))) throw notFound('Order');
     if (conn.archived_at || conn.status !== 'active') throw invalid('The store connection is not active');
     const manual = conn.platform === MANUAL_PLATFORM;
-    if (!manual && (!this.registry.has(conn.platform) || !this.registry.get(conn.platform).capabilities.includes('fulfillment.push'))) {
+    if (!manual && !this.registry.profile(conn).capabilities.includes('fulfillment.push')) {
       throw invalid('This store does not accept fulfillments from CatalogHound');
     }
     const rem = await this.remaining(orderId);
@@ -274,7 +275,7 @@ export class FulfillmentsService {
       });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      const rejected = (e instanceof ShopifyError || e instanceof WooError) && e.status === 422;
+      const rejected = (e instanceof ShopifyError || e instanceof WooError || e instanceof ConnectorError) && (e.status === 422 || e.status === 409);
       if (e instanceof PermanentJobError || rejected) {
         await this.fail(id, message);
         throw e instanceof PermanentJobError ? e : new PermanentJobError(message);

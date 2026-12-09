@@ -3,7 +3,7 @@
 > English version: [API Guide](api.en.md)（中文版为准）
 > 配套：[总体提案](proposal.md)、[架构与授权设计](architecture-auth.md)、[部署与发布](deployment.md)、[出站 Webhook](webhooks.md)
 
-CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同一套 REST API，第三方系统（自研商城、ERP、脚本）也用这套 API 对接。本文是给人看的接入说明——认证、权限、分页、错误与幂等口径都在这里定死；逐端点的请求/响应字段以实例自带的在线 OpenAPI 为准。本文口径对应 v2.6.x（集合端点为 v2.0 新增，审单 v2.1，文件通道 v2.2 / v2.4，发货批次与赠品 v2.5，采购 v2.6；其余口径自 v1.4.1 起未变）。
+CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同一套 REST API，第三方系统（自研商城、ERP、脚本）也用这套 API 对接。本文是给人看的接入说明——认证、权限、分页、错误与幂等口径都在这里定死；逐端点的请求/响应字段以实例自带的在线 OpenAPI 为准。本文口径对应 v2.7.x（连接器 v2.7，集合端点为 v2.0 新增，审单 v2.1，文件通道 v2.2 / v2.4，发货批次与赠品 v2.5，采购 v2.6；其余口径自 v1.4.1 起未变）。
 
 ## 1. 概览
 
@@ -335,6 +335,10 @@ WooCommerce（v2.3 起）：Woo 没有集合对象，集合落在商品类目里
 | `GET /v1/order-review/summary` | 待审数及按规则类型计数 | orders.read |
 | `POST /v1/order-review/approve` | 批量放行（`orderIds`，`note` 可选；已驳回的也可放行） | orders.review |
 | `POST /v1/order-review/reject` | 批量驳回（`orderIds`，`note` 必填，写入订单时间线） | orders.review |
+
+### 渠道连接器（v2.7，experimental）
+
+平台 `connector`：通过独立的连接器进程接入未内置的平台，协议见 [connectors.md](connectors.md)。连接的能力取自连接器自述（测试连接时读取并保存）。连接器报告变化：`POST /v1/channels/connections/{id}/events`（`{"type":"orders.changed"}`，需 sync.operate，返回 202，随后拉单）。
 
 ### 采购（v2.6）
 

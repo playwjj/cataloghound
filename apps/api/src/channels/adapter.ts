@@ -24,6 +24,8 @@ export interface FieldSpec {
   help?: string;
   placeholder?: string;
   options?: Array<{ value: string; label: string }>;
+  /** Kept by CatalogHound itself (not entered in the console or accepted from the API). */
+  hidden?: boolean;
 }
 
 export interface ConnectionConfig {

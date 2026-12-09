@@ -19,7 +19,7 @@ interface Platform {
   platform: string;
   displayName: string;
   capabilities: string[];
-  settingsFields: Field[];
+  settingsFields: Array<Field & { hidden?: boolean }>;
   credentialFields: Field[];
   setupGuide: string;
 }
@@ -77,7 +77,8 @@ function openEdit(c: any) {
     id: c.id,
     platform: c.platform,
     name: c.name,
-    settings: { ...c.settings },
+    // Values CatalogHound keeps itself (e.g. a connector's description) are not edited here.
+    settings: Object.fromEntries(Object.entries(c.settings as Record<string, string>).filter(([k]) => k !== 'describe')),
     credentials: {},
     hints: { ...c.credentials },
     userIds: c.users.map((u: any) => u.id),
@@ -243,7 +244,7 @@ onMounted(async () => {
         </el-collapse>
         <el-form label-width="190px">
           <el-form-item :label="t('Name')" required><el-input v-model="form.name" maxlength="120" /></el-form-item>
-          <el-form-item v-for="f in platform.settingsFields" :key="f.key" :label="f.label" :required="f.required">
+          <el-form-item v-for="f in platform.settingsFields.filter((x) => !x.hidden)" :key="f.key" :label="f.label" :required="f.required">
             <el-select v-if="f.type === 'select'" v-model="form.settings[f.key]">
               <el-option v-for="o in f.options" :key="o.value" :label="o.label" :value="o.value" />
             </el-select>

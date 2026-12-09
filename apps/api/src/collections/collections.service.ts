@@ -535,7 +535,6 @@ export class CollectionsService {
       .where('collection_id', '=', collectionId)
       .where('connection_id', '=', connectionId)
       .executeTakeFirst());
-    const adapter = this.registry.has(conn.platform) ? this.registry.get(conn.platform) : null;
     const settings = readSyncSettings(conn.sync_settings);
     const { query } = await this.memberQuery(c);
     const counts = await query
@@ -549,7 +548,7 @@ export class CollectionsService {
       archived: c.status === 'archived',
       membershipMode: c.membership_mode as MembershipMode,
       rules: await this.rules(collectionId),
-      capabilities: adapter?.capabilities.includes('collection.sync') ? (adapter.collections ?? null) : null,
+      capabilities: this.registry.profile(conn).capabilities.includes('collection.sync') ? this.registry.profile(conn).collections : null,
       libraryCurrency: await this.currency(),
       storeCurrency: settings.currency,
       channelLocations: new Set(Object.values(settings.locationMap)).size,
@@ -580,7 +579,6 @@ export class CollectionsService {
     const conflicts = await this.openConflictCounts([id]);
     const out = [];
     for (const conn of conns) {
-      const adapter = this.registry.has(conn.platform) ? this.registry.get(conn.platform) : null;
       const m = await this.refreshMode(id, conn.id);
       const enrollment = await this.db
         .selectFrom('collection_channels')
@@ -599,7 +597,7 @@ export class CollectionsService {
         connectionId: conn.id,
         connectionName: conn.name,
         platform: conn.platform,
-        supported: !!adapter?.capabilities.includes('collection.sync'),
+        supported: this.registry.profile(conn).capabilities.includes('collection.sync'),
         enrolled: m.enrolled,
         origin: enrollment?.origin ?? null,
         syncMode: m.mode,

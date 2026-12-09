@@ -1,3 +1,4 @@
+import { CONNECTOR_PLATFORM, describeConnector } from './remote-connector.js';
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { can, type Actor } from '../auth/actor.js';
 import { AuditService, diff, type Executor } from '../audit/audit.service.js';
@@ -35,7 +36,7 @@ export interface UpdateConnectionInput {
 
 function pick(fields: FieldSpec[], input: Record<string, unknown> | undefined, what: string) {
   const out: Record<string, string> = {};
-  const allowed = new Set(fields.map((f) => f.key));
+  const allowed = new Set(fields.filter((f) => !f.hidden).map((f) => f.key));
   for (const [k, v] of Object.entries(input ?? {})) {
     if (!allowed.has(k)) throw invalid(`Unknown ${what} field ${k}`, { allowed: [...allowed] });
     if (v === undefined || v === null || v === '') continue;
@@ -80,7 +81,7 @@ export class ConnectionsService {
     return {
       id: c.id,
       platform: c.platform,
-      platformName: this.registry.has(c.platform) ? this.registry.get(c.platform).displayName : c.platform,
+      platformName: this.registry.profile(c).displayName,
       name: c.name,
       status: c.status,
       settings: parseJson<Record<string, string>>(c.settings, {}),
@@ -90,7 +91,7 @@ export class ConnectionsService {
         ? { at: c.last_tested_at, ok: c.last_test_ok === 1, message: c.last_test_message }
         : null,
       users: users.map((u) => ({ id: u.id, username: u.username, displayName: u.display_name })),
-      capabilities: this.registry.has(c.platform) ? this.registry.get(c.platform).capabilities : [],
+      capabilities: this.registry.profile(c).capabilities,
       syncSettings: readSyncSettings(c.sync_settings),
       lastOrderPullAt: c.last_order_pull_at,
       archivedAt: c.archived_at,
@@ -243,6 +244,7 @@ export class ConnectionsService {
         trx,
       );
     });
+    if (adapter.platform === CONNECTOR_PLATFORM) await this.test(actor, id).catch(() => undefined);
     return this.get(actor, id);
   }
 
@@ -270,6 +272,8 @@ export class ConnectionsService {
     }
     if (input.settings !== undefined) {
       const settings = pick(adapter.settingsFields, input.settings, 'settings');
+      // Values CatalogHound keeps itself (e.g. a connector's description) survive edits.
+      for (const f of adapter.settingsFields) if (f.hidden && parseJson<Record<string, string>>(c.settings, {})[f.key]) settings[f.key] = parseJson<Record<string, string>>(c.settings, {})[f.key]!;
       const absent = missing(adapter.settingsFields, settings);
       if (absent.length) throw invalid('Missing required fields', { missing: absent });
       patch.settings = JSON.stringify(settings);
@@ -414,9 +418,20 @@ export class ConnectionsService {
       .testConnection({ settings, credentials }, AbortSignal.timeout(TEST_TIMEOUT_MS))
       .catch((e: unknown) => ({ ok: false, message: `Adapter error: ${(e as Error).message}`, details: undefined }));
     const now = new Date();
+    // A connector describes itself: remember what it can do with the connection.
+    let describe: string | undefined;
+    if (result.ok && c.platform === CONNECTOR_PLATFORM) {
+      describe = JSON.stringify(await describeConnector({ settings, credentials }, AbortSignal.timeout(TEST_TIMEOUT_MS)).catch(() => null)) ?? undefined;
+      if (describe === 'null') describe = undefined;
+    }
     await this.db
       .updateTable('channel_connections')
-      .set({ last_tested_at: now, last_test_ok: result.ok ? 1 : 0, last_test_message: result.message.slice(0, 500) })
+      .set({
+        last_tested_at: now,
+        last_test_ok: result.ok ? 1 : 0,
+        last_test_message: result.message.slice(0, 500),
+        ...(describe && { settings: JSON.stringify({ ...settings, describe }) }),
+      })
       .where('id', '=', id)
       .execute();
     await this.audit.record(actor, {

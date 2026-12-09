@@ -48,6 +48,7 @@ import { CollectionsModule } from '../collections/collections.module.js';
 import { COLLECTION_JOB, CollectionSync } from './collection-sync.js';
 import { JobView, PageDto, ShipBatchView, ShippingSuggestionView } from '../common/responses.js';
 import { ShippingService } from './shipping.js';
+import { EVENT_TYPES } from '../channels/connector-protocol.js';
 
 const toBoolean = ({ value }: { value: unknown }) => value === true || value === 'true' || value === '1';
 
@@ -70,6 +71,10 @@ class SyncSettingsDto {
   locationMap?: Record<string, string>;
   @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() orderLocationId?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() pushImages?: boolean;
+}
+
+class ConnectorEventDto {
+  @ApiProperty({ enum: EVENT_TYPES }) @IsIn(EVENT_TYPES) type!: (typeof EVENT_TYPES)[number];
 }
 
 class PushProductsDto {
@@ -133,6 +138,7 @@ export class SyncController {
     private readonly jobs: JobsService,
     private readonly conflicts: ConflictsService,
     private readonly audit: AuditService,
+    private readonly dispatcher: SyncDispatcher,
   ) {}
 
   private async operate(actor: Actor, id: string, capability?: string) {
@@ -140,7 +146,7 @@ export class SyncController {
     const c = await this.connections.assertCanOperate(actor, id);
     const adapter = this.registry.get(c.platform);
     if (!adapter.connect) throw invalid(`${adapter.displayName} does not support sync yet`);
-    if (capability && !adapter.capabilities.includes(capability as never)) {
+    if (capability && !this.registry.profile(c).capabilities.includes(capability as never)) {
       throw invalid(`${adapter.displayName} does not support ${capability}`);
     }
     return c;
@@ -208,6 +214,23 @@ export class SyncController {
   async link(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: LinkDto) {
     await this.operate(actor, id, 'product.pull');
     return this.jobs.enqueue(actor, SYNC_JOB.linkProducts, { importUnmatched: !!dto.importUnmatched }, { connectionId: id });
+  }
+
+  /**
+   * Connectors (v2.7) report changes here with an API token holding
+   * sync.operate; CatalogHound then pulls (orders.changed -> an order pull).
+   */
+  @Post('channels/connections/:id/events')
+  @HttpCode(202)
+  @RequirePermissions('sync.operate')
+  @ApiOkResponse({ description: 'Accepted' })
+  async event(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: ConnectorEventDto) {
+    const c = await this.connections.assertCanOperate(actor, id);
+    if (dto.type === 'orders.changed') {
+      if (!this.registry.profile(c).capabilities.includes('order.pull')) throw invalid('This store does not pull orders');
+      await this.dispatcher.requestOrderPull(id);
+    }
+    return { accepted: true };
   }
 
   /** Register order webhooks on the channel (needs PUBLIC_URL). */
@@ -411,7 +434,7 @@ export class CollectionSyncController {
     requireAny(actor, 'sync.operate');
     const c = await this.connections.assertCanOperate(actor, id);
     const adapter = this.registry.get(c.platform);
-    if (!adapter.connect || !adapter.capabilities.includes('collection.sync')) throw invalid(`${adapter.displayName} does not support collections yet`);
+    if (!adapter.connect || !this.registry.profile(c).capabilities.includes('collection.sync')) throw invalid(`${this.registry.profile(c).displayName} does not support collections yet`);
     return c;
   }
 

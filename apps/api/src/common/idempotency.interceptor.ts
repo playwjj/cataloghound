@@ -37,8 +37,28 @@ type FileInterceptorOptions = Parameters<typeof FileInterceptor>[1];
 export function IdempotentUpload(field: string, options?: FileInterceptorOptions) {
   return applyDecorators(
     SetMetadata(UPLOAD_ROUTE, true),
-    UseInterceptors(FileInterceptor(field, options), IdempotencyInterceptor),
+    UseInterceptors(FileInterceptor(field, options), Utf8FileNameInterceptor, IdempotencyInterceptor),
   );
+}
+
+/**
+ * The multipart parser reads file names as Latin-1, so a UTF-8 name such as
+ * "12月商品.xlsx" arrives garbled. Re-read it as UTF-8 when that decodes
+ * cleanly (a genuine Latin-1 name is left as it is).
+ */
+export function utf8FileName(name: string): string {
+  if (!/[\u0080-\u00ff]/.test(name) || /[^\u0000-\u00ff]/.test(name)) return name;
+  const decoded = Buffer.from(name, 'latin1').toString('utf8');
+  return decoded.includes('\ufffd') ? name : decoded;
+}
+
+@Injectable()
+export class Utf8FileNameInterceptor implements NestInterceptor {
+  intercept(ctx: ExecutionContext, next: CallHandler) {
+    const file = ctx.switchToHttp().getRequest<{ file?: UploadedFile }>().file;
+    if (file?.originalname) file.originalname = utf8FileName(file.originalname);
+    return next.handle();
+  }
 }
 
 function fileDigest(file: UploadedFile | undefined): string | null {

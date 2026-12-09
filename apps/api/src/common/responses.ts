@@ -951,3 +951,49 @@ export class ReviewDecisionView {
   @ApiProperty() updated: number;
   @ApiProperty({ enum: ['approved', 'rejected'] }) reviewStatus: string;
 }
+
+// --------------------------------------------------------------- file channel
+
+export class ImportColumnView {
+  @ApiProperty() index: number;
+  @ApiProperty() header: string;
+  @ApiProperty({ type: 'string', nullable: true, description: 'Field key, "option", "option_name:N" / "option_value:N", "attr:<code>", or null (ignored)' })
+  target: string | null;
+  @ApiProperty({ description: 'Guess confidence 0-1 (1 = chosen or from a template)' }) confidence: number;
+  @ApiProperty({ type: [String] }) samples: string[];
+}
+
+export class ImportSessionView {
+  @ApiProperty() id: string;
+  @ApiProperty({ enum: ['products', 'inventory', 'prices'] }) entity: string;
+  @ApiProperty() filename: string;
+  @ApiProperty({ enum: ['open', 'committed'] }) status: string;
+  @ApiProperty({ type: 'array', items: { type: 'object', properties: { index: { type: 'integer' }, name: { type: 'string' }, rows: { type: 'integer' } } } })
+  sheets: Array<{ index: number; name: string; rows: number }>;
+  @ApiProperty() sheetIndex: number;
+  @ApiProperty({ description: '0-based row holding the column names' }) headerRow: number;
+  @ApiProperty({ type: 'array', items: { type: 'array', items: { type: 'string' } }, description: 'The first rows of the sheet as they are' }) head: string[][];
+  @ApiProperty({ type: [ImportColumnView] }) columns: ImportColumnView[];
+  @ApiProperty({ type: 'array', items: { type: 'object', properties: { key: { type: 'string' }, required: { type: 'boolean' } } } }) fields: Array<{ key: string; required: boolean }>;
+  @ApiProperty({ type: [String], description: 'Attribute codes (products: attr:<code> targets)' }) attributes: string[];
+  @ApiProperty({ type: [String] }) mappingErrors: string[];
+  @ApiProperty({ type: [String] }) warnings: string[];
+  @ApiProperty(SN) templateId: string | null;
+  @ApiProperty() dataRows: number;
+  @ApiProperty({ nullable: true, type: 'object', additionalProperties: true, description: '{ jobId, dryRun, at, counts: { created, updated, skipped, error, applied } }' })
+  lastCheck: unknown;
+  @ApiProperty(DT) createdAt: string;
+  @ApiProperty(DT) updatedAt: string;
+}
+
+export class ImportTemplateView {
+  @ApiProperty() id: string;
+  @ApiProperty() entity: string;
+  @ApiProperty() name: string;
+  @ApiProperty() headerRow: number;
+  @ApiProperty({ type: 'array', items: { type: 'object', properties: { header: { type: 'string' }, target: { type: 'string', nullable: true } } } })
+  columns: Array<{ header: string; target: string | null }>;
+  @ApiProperty(SN) createdBy: string | null;
+  @ApiProperty(DT) createdAt: string;
+  @ApiProperty(DT) updatedAt: string;
+}

@@ -1,5 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { readFile } from 'node:fs/promises';
+import { SettingsService } from '../settings/settings.service.js';
+import { PricesService } from '../pricing/prices.service.js';
+import { formatMoney } from '../pricing/money.js';
+import { readSpreadsheet } from './sheet.js';
+import { ImportSessionsService, type RowOutcome } from './sessions.js';
 import { DATABASE, type Database } from '../db/database.js';
 import type { Executor } from '../audit/audit.service.js';
 import { ApiError } from '../common/errors.js';
@@ -9,6 +14,7 @@ import { ProductsService, type ProductOption } from '../catalog/products.service
 import type { JobContext, JobHandler } from '../jobs/jobs.types.js';
 import { PermanentJobError } from '../jobs/jobs.types.js';
 import { csvRecords, toCsv } from './csv.js';
+import { writeXlsx } from './xlsx.js';
 
 /**
  * Product CSV: one row per variant (a product without variants has one row
@@ -33,21 +39,83 @@ export const PRODUCT_COLUMNS = [
   'variant_title',
   'barcode',
   'weight_grams',
+  'price',
+  'compare_at_price',
 ];
 
 export type ImportMode = 'upsert' | 'create_only' | 'update_only';
+
+const PRODUCT_NOTES: Record<string, string> = {
+  product_code: 'Required. Unique product code; rows with the same code belong to one product',
+  name: 'Product name (required for new products)',
+  brand: 'Brand',
+  category_code: 'Category code from the library',
+  description: 'Description (HTML allowed)',
+  sku: 'Variant SKU, unique across the library; empty = product without variants',
+  variant_title: 'Variant title',
+  barcode: 'Barcode (EAN/UPC), kept as text',
+  weight_grams: 'Weight in grams (whole number)',
+  price: 'Price in the library default currency (import only)',
+  compare_at_price: 'Compare-at price in the library default currency (import only)',
+};
 
 export interface ImportPayload {
   fileKey: string;
   filename: string;
   mode: ImportMode;
   dryRun: boolean;
+  /** Set when the file comes from an import session: row outcomes are reported back to it. */
+  sessionId?: string;
+  /** Session source row of each CSV data row (line - 2). */
+  sourceRows?: number[];
+}
+
+/**
+ * Rows of an uploaded import file: CSV, or the first sheet of an .xlsx
+ * (header in the first row). Import sessions always hand over canonical CSV.
+ */
+export async function loadRecords(ctx: JobContext<ImportPayload>) {
+  const path = ctx.filePath(ctx.job.payload.fileKey);
+  const name = ctx.job.payload.filename ?? '';
+  if (/\.xlsx$/i.test(name)) {
+    const [sheet] = await readSpreadsheet(name, await readFile(path));
+    const rows = (sheet?.rows ?? []).filter((r) => r.some((c) => c !== ''));
+    if (!rows.length) return { header: [] as string[], records: [] as Array<Record<string, string>> };
+    const header = rows[0]!.map((h) => h.trim());
+    if (new Set(header.filter(Boolean)).size !== header.filter(Boolean).length) throw new Error('Duplicate column names in header');
+    return { header, records: rows.slice(1).map((r) => Object.fromEntries(header.map((h, i) => [h, (r[i] ?? '').trim()]))) };
+  }
+  return csvRecords(await readFile(path, 'utf8'));
+}
+
+/** Collects row outcomes for an import session (by CSV line). */
+export class OutcomeCollector {
+  readonly byLine = new Map<number, RowOutcome>();
+  constructor(readonly enabled: boolean) {}
+  set(line: number, status: RowOutcome['status'], message?: string, column?: string) {
+    if (this.enabled) this.byLine.set(line, { status, ...(message && { message }), ...(column && { column }) });
+  }
+}
+
+/** Best guess of the import column an error message is about. */
+export function columnOf(message: string, columns: string[]): string | undefined {
+  const m = message.toLowerCase();
+  const hits = columns.filter((c) => m.includes(c.toLowerCase()));
+  if (hits.length) return hits.sort((a, b) => b.length - a.length)[0];
+  if (/\bsku\b/i.test(message)) return 'sku';
+  if (/category/i.test(message)) return 'category_code';
+  if (/barcode/i.test(message)) return 'barcode';
+  if (/location/i.test(message)) return 'location_code';
+  if (/currency/i.test(message)) return 'currency';
+  return undefined;
 }
 
 export interface RowError {
   row: number;
   key?: string;
   message: string;
+  /** Import column the error is about, when known. */
+  column?: string;
 }
 
 export interface ImportReport {
@@ -118,7 +186,9 @@ export function errorMessage(e: unknown): string {
         ? d.missing.join(', ')
         : d?.skus
           ? d.skus.join(', ')
-          : '';
+          : Array.isArray(d?.rows)
+            ? d.rows.map((r: { sku: string; message: string }) => `${r.sku}: ${r.message}`).join('; ')
+            : '';
     return extra ? `${body.error.message} (${extra})` : body.error.message;
   }
   if ((e as { code?: string }).code === 'ER_DUP_ENTRY') return 'Duplicate unique value';
@@ -130,11 +200,14 @@ export class ProductsCsv {
   constructor(
     @Inject(DATABASE) private readonly db: Database,
     private readonly products: ProductsService,
+    private readonly prices: PricesService,
+    private readonly settings: SettingsService,
+    private readonly sessions: ImportSessionsService,
   ) {}
 
   // ----------------------------------------------------------------- export
 
-  exportHandler(): JobHandler<{ status?: string; categoryId?: string }> {
+  exportHandler(): JobHandler<{ status?: string; categoryId?: string; format?: string }> {
     return {
       type: 'export.products',
       maxAttempts: 2,
@@ -142,7 +215,7 @@ export class ProductsCsv {
     };
   }
 
-  private async export(ctx: JobContext<{ status?: string; categoryId?: string }>) {
+  private async export(ctx: JobContext<{ status?: string; categoryId?: string; format?: string }>) {
     let query = this.db.selectFrom('products').select('id').orderBy('code');
     const { status, categoryId } = ctx.job.payload;
     if (status) query = query.where('status', '=', status);
@@ -164,6 +237,7 @@ export class ProductsCsv {
     const attrCodes: string[] = [];
     const data: Array<{ base: unknown[]; options: Record<string, string>; attrs: Record<string, string> }> = [];
     const defs = new Map<string, AttributeDef>();
+    const currency = (await this.settings.get()).defaultCurrency;
 
     for (const [i, id] of ids.entries()) {
       const p = await this.products.get(id);
@@ -177,10 +251,20 @@ export class ProductsCsv {
       for (const o of p.options as ProductOption[]) if (!optionNames.includes(o.name)) optionNames.push(o.name);
       const productCols = [p.code, p.name, p.brand ?? '', p.categoryId ? categories.get(p.categoryId) ?? '' : '', p.description ?? ''];
       const variants = p.variants.filter((v) => v.status === 'active');
-      if (!variants.length) data.push({ base: [...productCols, '', '', '', ''], options: {}, attrs });
+      if (!variants.length) data.push({ base: [...productCols, '', '', '', '', '', ''], options: {}, attrs });
+      const priceMap = await this.prices.forVariants(variants.map((v) => v.id));
       for (const v of variants) {
+        const price = (priceMap.get(v.id) ?? []).find((x) => x.currency === currency);
         data.push({
-          base: [...productCols, v.sku, v.title, v.barcode ?? '', v.weightGrams ?? ''],
+          base: [
+            ...productCols,
+            v.sku,
+            v.title,
+            v.barcode ?? '',
+            v.weightGrams ?? '',
+            price ? formatMoney(price.amount) : '',
+            price?.compareAtAmount ? formatMoney(price.compareAtAmount) : '',
+          ],
           options: v.optionValues,
           attrs,
         });
@@ -193,7 +277,25 @@ export class ProductsCsv {
       ...optionNames.map((o) => d.options[o] ?? ''),
       ...attrCodes.map((c) => d.attrs[c] ?? ''),
     ]);
-    await ctx.writeOutput('products.csv', toCsv(header, rows));
+    if (ctx.job.payload.format === 'xlsx') {
+      await ctx.writeOutput(
+        'products.xlsx',
+        await writeXlsx({
+          sheetName: 'Products',
+          header,
+          rows,
+          textColumns: header.map((h, i) => (['product_code', 'category_code', 'sku', 'barcode'].includes(h) || h.startsWith('option:') ? i : -1)).filter((i) => i >= 0),
+          notes: Object.fromEntries(header.map((h, i) => [i, PRODUCT_NOTES[h] ?? (h.startsWith('option:') ? 'Variant option value; the column names the option' : h.startsWith('attr:') ? 'Attribute value (multi-select a|b, measure "12.5 kg")' : '')]).filter(([, n]) => n)),
+          instructions: [
+            ['Column', 'Meaning'],
+            ...PRODUCT_COLUMNS.map((c) => [c, PRODUCT_NOTES[c] ?? '']),
+            ['option:<Name>', 'Variant option value; the column names the option (e.g. option:Size)'],
+            ['attr:<code>', 'Attribute value; multi-select "a|b", measure "12.5 kg"'],
+            ['', 'One row per variant; product columns repeat. Empty cells leave existing values unchanged. Codes are stored as text - keep them that way so leading zeros survive.'],
+          ],
+        }),
+      );
+    } else await ctx.writeOutput('products.csv', toCsv(header, rows));
     await ctx.progress(ids.length, ids.length);
     await ctx.log('info', `Exported ${ids.length} products in ${rows.length} rows`);
     return { products: ids.length, rows: rows.length };
@@ -209,11 +311,13 @@ export class ProductsCsv {
     const { mode, dryRun } = ctx.job.payload;
     let parsed;
     try {
-      parsed = csvRecords(await readFile(ctx.filePath(ctx.job.payload.fileKey), 'utf8'));
+      parsed = await loadRecords(ctx);
     } catch (e) {
-      throw new PermanentJobError(`Cannot read CSV: ${(e as Error).message}`);
+      throw new PermanentJobError(`Cannot read the file: ${(e as Error).message}`);
     }
     const { header, records } = parsed;
+    const outcomes = new OutcomeCollector(!!ctx.job.payload.sessionId);
+    const currency = (await this.settings.get()).defaultCurrency;
     if (!header.includes('product_code')) throw new PermanentJobError('Missing required column product_code');
     if (records.length > MAX_ROWS) throw new PermanentJobError(`At most ${MAX_ROWS} rows per import`);
     const unknownCols = header.filter(
@@ -236,13 +340,14 @@ export class ProductsCsv {
     // Group rows by product, remembering CSV line numbers (header is line 1).
     const groups = new Map<string, Array<{ line: number; rec: Record<string, string> }>>();
     const report: ImportReport = { dryRun, rows: records.length, created: 0, updated: 0, skipped: 0, failed: 0, errors: [], variantsCreated: 0, variantsUpdated: 0 };
-    const fail = (line: number, key: string, message: string) => {
+    const fail = (line: number, key: string, message: string, column?: string) => {
       report.failed++;
-      if (report.errors.length < MAX_ERRORS) report.errors.push({ row: line, key, message });
+      if (report.errors.length < MAX_ERRORS) report.errors.push({ row: line, key, message, ...(column && { column }) });
+      outcomes.set(line, 'error', message, column);
     };
     records.forEach((rec, i) => {
       const code = rec.product_code ?? '';
-      if (!code) return fail(i + 2, '', 'product_code is empty');
+      if (!code) return fail(i + 2, '', 'product_code is empty', 'product_code');
       if (!groups.has(code)) groups.set(code, []);
       groups.get(code)!.push({ line: i + 2, rec });
     });
@@ -254,20 +359,33 @@ export class ProductsCsv {
       const lines = rows.map((r) => r.line);
       try {
         const outcome = await this.db.transaction().execute(async (trx) => {
-          const result = await this.importProduct(trx, ctx, code, rows, { mode, defs, missingAttrs, categories, optionCols });
+          const result = await this.importProduct(trx, ctx, code, rows, { mode, defs, missingAttrs, categories, optionCols, currency });
           if (dryRun) throw new DryRunRollback(JSON.stringify(result));
           return result;
         });
         this.count(report, outcome);
+        for (const l of lines) outcomes.set(l, outcome.created ? 'created' : 'updated');
       } catch (e) {
-        if (e instanceof DryRunRollback) this.count(report, JSON.parse(e.message));
-        else if (e instanceof SkipProduct) {
+        if (e instanceof DryRunRollback) {
+          const o = JSON.parse(e.message);
+          this.count(report, o);
+          for (const l of lines) outcomes.set(l, o.created ? 'created' : 'updated');
+        } else if (e instanceof SkipProduct) {
           report.skipped += 1;
           if (report.errors.length < MAX_ERRORS) report.errors.push({ row: lines[0]!, key: code, message: e.message });
+          for (const l of lines) outcomes.set(l, 'skipped', e.message);
         } else {
           report.failed += 1;
+          const msg = errorMessage(e);
+          // "Row N (...)" errors point at one row; the rest of the product failed with it.
+          const at = /^Row (\d+)/.exec(msg);
+          const column = columnOf(msg, header);
           if (report.errors.length < MAX_ERRORS) {
-            report.errors.push({ row: lines[0]!, key: code, message: `${errorMessage(e)} (rows ${lines.join(', ')})` });
+            report.errors.push({ row: at ? Number(at[1]) : lines[0]!, key: code, message: `${msg} (rows ${lines.join(', ')})`, ...(column && { column }) });
+          }
+          for (const l of lines) {
+            if (!at || Number(at[1]) === l) outcomes.set(l, 'error', msg, column);
+            else outcomes.set(l, 'error', `Not saved: row ${at[1]} of the same product has an error`);
           }
         }
       }
@@ -277,6 +395,9 @@ export class ProductsCsv {
       report.failed ? 'warn' : 'info',
       `Products created ${report.created}, updated ${report.updated}, skipped ${report.skipped}, failed ${report.failed}`,
     );
+    if (ctx.job.payload.sessionId) {
+      await this.sessions.recordOutcomes(ctx.job.payload.sessionId, ctx.job.id, dryRun, ctx.job.payload.sourceRows ?? [], outcomes.byLine);
+    }
     return report;
   }
 
@@ -298,6 +419,7 @@ export class ProductsCsv {
       missingAttrs: string[];
       categories: Map<string, { id: string; code: string; archived_at: Date | null }>;
       optionCols: string[];
+      currency: string;
     },
   ) {
     const first = (col: string) => rows.map((r) => r.rec[col] ?? '').find((v) => v !== '') ?? '';
@@ -356,6 +478,7 @@ export class ProductsCsv {
 
     let variantsCreated = 0;
     let variantsUpdated = 0;
+    const prices: Array<{ sku: string; currency: string; amount: string; compareAtAmount: string | null }> = [];
     for (const { line, rec } of rows) {
       const sku = rec.sku ?? '';
       if (!sku) continue;
@@ -398,6 +521,19 @@ export class ProductsCsv {
         }
       } catch (e) {
         throw new Error(`Row ${line} (${sku}): ${errorMessage(e)}`);
+      }
+      // Prices from the same sheet (e.g. a Shopify product export), in the library default currency.
+      if (rec.price) {
+        prices.push({ sku, currency: env.currency, amount: rec.price, compareAtAmount: rec.compare_at_price || null });
+      } else if (rec.compare_at_price) {
+        throw new Error(`Row ${line} (${sku}): compare_at_price needs a price`);
+      }
+    }
+    if (prices.length) {
+      try {
+        await this.prices.batchUpsert(ctx.actor, prices, trx);
+      } catch (e) {
+        throw new Error(`${errorMessage(e)} (price columns)`);
       }
     }
     return { created, variantsCreated, variantsUpdated };

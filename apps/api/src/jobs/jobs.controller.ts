@@ -51,10 +51,13 @@ export class JobsController {
 
   /** Download the job's output file (exports). */
   @Get(':id/file')
-  @ApiOkResponse({ description: 'The export file (CSV download)' })
+  @ApiOkResponse({ description: 'The export file (CSV or XLSX download)' })
   async file(@CurrentActor() actor: Actor, @Param('id') id: string, @Res() res: Response) {
     const f = await this.jobs.file(actor, id);
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Type',
+      f.filename.toLowerCase().endsWith('.xlsx') ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv; charset=utf-8',
+    );
     res.setHeader('Content-Disposition', `attachment; filename="${f.filename}"`);
     res.sendFile(f.path, { dotfiles: 'allow' });
   }

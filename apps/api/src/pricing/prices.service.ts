@@ -140,11 +140,12 @@ export class PricesService {
   }
 
   /** Bulk upsert by SKU. All-or-nothing: any invalid row rejects the whole batch. */
-  async batchUpsert(actor: Actor, items: Array<PriceInput & { sku: string }>) {
+  async batchUpsert(actor: Actor, items: Array<PriceInput & { sku: string }>, executor?: Executor) {
     if (!items.length) throw invalid('items must not be empty');
     if (items.length > 1000) throw invalid('At most 1000 prices per batch');
     const skus = [...new Set(items.map((i) => i.sku))];
-    const variants = await this.db.selectFrom('variants').select(['id', 'sku']).where('sku', 'in', skus).execute();
+    // Inside a caller's transaction, variants it created are visible and the writes join it.
+    const variants = await (executor ?? this.db).selectFrom('variants').select(['id', 'sku']).where('sku', 'in', skus).execute();
     const bySku = new Map(variants.map((v) => [v.sku, v.id]));
     const errors: Array<{ index: number; sku: string; message: string }> = [];
     const seen = new Set<string>();
@@ -166,7 +167,7 @@ export class PricesService {
     });
     if (errors.length) throw invalid('Invalid price rows; nothing was changed', { rows: errors });
 
-    await this.db.transaction().execute(async (trx) => {
+    const write = async (trx: Executor) => {
       for (const r of rows) await this.upsert(trx, r!.variantId, r!);
       await this.feed.emit(trx, TOPICS.priceChanged, 'variant', rows.map((r) => r!.variantId));
       await this.audit.record(
@@ -178,7 +179,9 @@ export class PricesService {
         },
         trx,
       );
-    });
+    };
+    if (executor) await write(executor);
+    else await this.db.transaction().execute(write);
     return { updated: rows.length };
   }
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, errorText } from '../api';
 import { buildTree, loadCategories, type CategoryNode } from '../categories';
@@ -22,6 +23,7 @@ const COLUMNS: Record<Entity, Array<[string, string]>> = {
     ['brand, category_code, description', 'Optional'],
     ['sku', 'One row per variant; empty for a product without variants'],
     ['variant_title, barcode, weight_grams', 'Optional variant fields'],
+    ['price, compare_at_price', 'Optional; in the library default currency'],
     ['option:<Name>', 'Variant option value, e.g. option:Size'],
     ['attr:<code>', 'Attribute value; multi-select a|b, measure "12.5 kg", boolean true/false'],
   ],
@@ -40,10 +42,11 @@ const COLUMNS: Record<Entity, Array<[string, string]>> = {
 const importable = ENTITIES.filter((e) => can(e.write));
 const exportable = ENTITIES.filter((e) => can(e.read));
 
-const imp = reactive({ entity: (importable[0]?.value ?? 'products') as Entity, mode: 'upsert', dryRun: true });
+const router = useRouter();
+const imp = reactive({ entity: (importable[0]?.value ?? 'products') as Entity, source: 'file' as 'file' | 'paste', text: '' });
 const file = ref<File | null>(null);
 const uploadRef = ref();
-const exp = reactive({ entity: (exportable[0]?.value ?? 'products') as Entity, status: '', categoryId: '', locationId: '', currency: '' });
+const exp = reactive({ entity: (exportable[0]?.value ?? 'products') as Entity, status: '', categoryId: '', locationId: '', currency: '', format: 'xlsx' });
 const busy = ref(false);
 const openId = ref<string | null>(null);
 const tree = ref<CategoryNode[]>([]);
@@ -55,19 +58,22 @@ function onFile(f: { raw: File }) {
   file.value = f.raw;
 }
 
+/** Upload or paste a table; mapping, checking and fixing happen on the session page. */
 async function startImport() {
-  if (!file.value) return ElMessage.warning(t('Choose a CSV file first'));
-  const form = new FormData();
-  form.append('entity', imp.entity);
-  if (imp.entity === 'products') form.append('mode', imp.mode);
-  form.append('dryRun', String(imp.dryRun));
-  form.append('file', file.value);
   busy.value = true;
   try {
-    const job = await api.post('/imports', form);
-    openId.value = job.id;
-    file.value = null;
-    uploadRef.value?.clearFiles();
+    let session;
+    if (imp.source === 'paste') {
+      if (!imp.text.trim()) return ElMessage.warning(t('Paste some rows first, with the header row'));
+      session = await api.post('/imports/sessions/paste', { entity: imp.entity, text: imp.text });
+    } else {
+      if (!file.value) return ElMessage.warning(t('Choose a file first'));
+      const form = new FormData();
+      form.append('entity', imp.entity);
+      form.append('file', file.value);
+      session = await api.post('/imports/sessions', form);
+    }
+    router.push(`/import-export/sessions/${session.id}`);
   } catch (e) {
     ElMessage.error(errorText(e));
   } finally {
@@ -86,6 +92,7 @@ async function startExport() {
   try {
     const job = await api.post('/exports', {
       entity: exp.entity,
+      format: exp.format,
       filters: Object.fromEntries(Object.entries(filters).filter(([, v]) => v)),
     });
     openId.value = job.id;
@@ -112,7 +119,7 @@ onMounted(async () => {
     </div>
     <el-row :gutter="16">
       <el-col :md="14" :sm="24">
-        <el-card shadow="never" :header="t('Import CSV')">
+        <el-card shadow="never" :header="t('Import a table')">
           <el-empty v-if="!importable.length" :description="t('You have no permission to import data')" />
           <el-form v-else label-width="110px">
             <el-form-item :label="t('Data')">
@@ -120,35 +127,33 @@ onMounted(async () => {
                 <el-radio-button v-for="e in importable" :key="e.value" :value="e.value">{{ t(e.label) }}</el-radio-button>
               </el-radio-group>
             </el-form-item>
-            <el-form-item v-if="imp.entity === 'products'" :label="t('Mode')">
-              <el-select v-model="imp.mode" style="width: 260px">
-                <el-option :label="t('Create and update')" value="upsert" />
-                <el-option :label="t('Create new products only')" value="create_only" />
-                <el-option :label="t('Update existing products only')" value="update_only" />
-              </el-select>
+            <el-form-item :label="t('From')">
+              <el-radio-group v-model="imp.source">
+                <el-radio value="file">{{ t('A file (.xlsx or .csv)') }}</el-radio>
+                <el-radio value="paste">{{ t('Paste from Excel') }}</el-radio>
+              </el-radio-group>
             </el-form-item>
-            <el-form-item :label="t('File')">
+            <el-form-item v-if="imp.source === 'paste'" :label="t('Cells')">
+              <el-input v-model="imp.text" type="textarea" :rows="8" :placeholder="t('Copy the cells in Excel or Google Sheets, header row included, and paste them here')" />
+            </el-form-item>
+            <el-form-item v-else :label="t('File')">
               <el-upload
                 ref="uploadRef"
                 drag
                 :auto-upload="false"
                 :limit="1"
-                accept=".csv,text/csv"
+                accept=".xlsx,.csv,.tsv,.txt"
                 :on-change="onFile"
                 :on-remove="() => (file = null)"
                 style="width: 100%"
               >
-                <div>{{ t('Drop a CSV file here or click to choose (UTF-8, max 20 MB / 50,000 rows)') }}</div>
+                <div>{{ t('Drop an .xlsx or .csv file here or click to choose (max 20 MB / 50,000 rows)') }}</div>
               </el-upload>
             </el-form-item>
             <el-form-item>
-              <el-checkbox v-model="imp.dryRun">{{ t('Dry run: validate and report only, save nothing') }}</el-checkbox>
+              <el-button type="primary" :loading="busy" @click="startImport">{{ t('Next: map columns') }}</el-button>
             </el-form-item>
-            <el-form-item>
-              <el-button type="primary" :loading="busy" @click="startImport">
-                {{ imp.dryRun ? t('Validate') : t('Import') }}
-              </el-button>
-            </el-form-item>
+            <p class="muted">{{ t('Your columns do not need to match ours: you map them on the next page (or reuse a saved template), check every row and fix mistakes before anything is saved.') }}</p>
           </el-form>
           <el-divider />
           <h4>{{ t('Columns') }}</h4>
@@ -162,7 +167,7 @@ onMounted(async () => {
         </el-card>
       </el-col>
       <el-col :md="10" :sm="24">
-        <el-card shadow="never" :header="t('Export CSV')">
+        <el-card shadow="never" :header="t('Export')">
           <el-empty v-if="!exportable.length" :description="t('You have no permission to export data')" />
           <el-form v-else label-width="100px">
             <el-form-item :label="t('Data')">
@@ -198,6 +203,12 @@ onMounted(async () => {
             </el-form-item>
             <el-form-item v-else :label="t('Currency')">
               <el-input v-model="exp.currency" maxlength="3" :placeholder="t('All')" style="width: 100px" />
+            </el-form-item>
+            <el-form-item :label="t('Format')">
+              <el-radio-group v-model="exp.format">
+                <el-radio value="xlsx">{{ t('Excel (.xlsx)') }}</el-radio>
+                <el-radio value="csv">CSV</el-radio>
+              </el-radio-group>
             </el-form-item>
             <el-form-item>
               <el-button type="primary" :loading="busy" @click="startExport">{{ t('Export') }}</el-button>

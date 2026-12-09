@@ -631,6 +631,37 @@ export interface OrderEventsTable {
   created_at: Date;
 }
 
+export interface ImportSessionsTable {
+  id: string;
+  entity: string;
+  filename: string;
+  data_key: string;
+  sheet_index: number;
+  header_row: number;
+  columns: string;
+  template_id: string | null;
+  outcomes_key: string | null;
+  last_job_id: string | null;
+  /** open | committed */
+  status: string;
+  created_by_id: string | null;
+  created_by_name: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface ImportTemplatesTable {
+  id: string;
+  entity: string;
+  name: string;
+  signature: string;
+  header_row: number;
+  columns: string;
+  created_by_name: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
 export interface DB {
   users: UsersTable;
   roles: RolesTable;
@@ -683,4 +714,6 @@ export interface DB {
   collection_member_baseline: CollectionMemberBaselineTable;
   review_rules: ReviewRulesTable;
   order_events: OrderEventsTable;
+  import_sessions: ImportSessionsTable;
+  import_templates: ImportTemplatesTable;
 }

@@ -3,6 +3,19 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 2.2.0
+
+- New: **file channel** - bring products, stock and prices in from any spreadsheet, for stores without a connector and for moving in from another system.
+  - Upload an .xlsx or .csv file, or paste cells copied from Excel / Google Sheets. Your columns do not need to match ours: the header row is found (title rows above it are skipped) and columns are mapped automatically from their names - including Shopify's product export headers and common Chinese column names - and from what the cells look like. Uncertain guesses are marked for you to confirm.
+  - Save a mapping as a named template ("Shopify export", "our ERP"); files with the same columns use it automatically next time.
+  - Codes, SKUs and barcodes are always read as text, never as numbers, so leading zeros and long digit runs survive. Where Excel already stored a code as a number, the column is flagged before you import.
+  - Check before saving: every row is reported as new, update, skipped or error, with the column at fault where known. Fix cells right on the page and check again, or download just the error rows (.xlsx with the problem cells in red and the reason in a last column). Import, then import again after fixing - rows already imported are not sent twice.
+  - A raw Shopify product export imports with no manual column changes: option name/value pairs become variant options, "Default Title" placeholders are dropped, and variant prices come along (in the library default currency). Product imports now accept `price` and `compare_at_price`; product exports include them.
+  - Stock imports still go through the ledger (a stock count by default); nothing changes quantities directly.
+- New: exports as **Excel (.xlsx)** - an instructions sheet, notes on the column headers, codes stored as text, a currency dropdown for prices. The console exports .xlsx by default; the API keeps CSV as its default (`format: "xlsx"` to opt in). The plain `POST /v1/imports` endpoint also accepts .xlsx files.
+- Fix: uploaded file names with non-Latin characters (e.g. Chinese) were stored garbled; they are now read as UTF-8 (media uploads included).
+- API: new `/v1/imports/sessions/*` and `/v1/import-templates` endpoints - see [the API guide](docs/api.md); migration `0010_import_sessions` runs on start.
+
 ## 2.1.1
 
 - Fix: the release smoke test piped the container log into `grep -q` under `pipefail`; when grep stopped at the first match, the still-writing log command was killed by SIGPIPE and the check failed although the expected line was there. The longer startup log of 2.1.0 made this happen every time. The log is now captured before it is searched. No application code changed.

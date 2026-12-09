@@ -3,7 +3,7 @@
 > English version. The [Chinese original](api.md) is canonical.
 > Companion docs: [Proposal](proposal.md), [Architecture and Authorisation](architecture-auth.md), [Deployment and Releases](deployment.en.md), [Outbound Webhooks](webhooks.md)
 
-CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v2.1.x (collection endpoints are new in v2.0, order review in v2.1; everything else is unchanged since v1.4.1).
+CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v2.2.x (collections are new in v2.0, order review in v2.1, the file channel in v2.2; everything else is unchanged since v1.4.1).
 
 ## 1. Overview
 
@@ -366,8 +366,27 @@ Rules are fixed types with parameters (no expression language): `amount_over {am
 | `GET /v1/jobs/{id}/file` | Download a job's output file | Creator or users.manage |
 | `POST /v1/jobs/{id}/cancel` | Cancel a job | Creator or sync.operate |
 | `POST /v1/jobs/{id}/retry` | Retry a job | Creator or sync.operate |
-| `POST /v1/imports` | CSV import (multipart, async job; supports dryRun) | Per-entity write permission |
-| `POST /v1/exports` | CSV export (async job) | Per-entity read permission |
+| `POST /v1/imports` | Import (multipart; .csv, or the first sheet of an .xlsx, with our column names as the header; async job; supports dryRun) | Per-entity write permission |
+| `POST /v1/exports` | Export (async job; `format` is `csv` (API default) or `xlsx`) | Per-entity read permission |
+
+#### File channel: map, check, fix (v2.2)
+
+Any table (.xlsx / .csv, or cells pasted from a spreadsheet) starts an **import session**: the header row is located (title rows skipped), columns are guessed from header synonyms (including Shopify's export headers and common Chinese names) and cell contents, and a mapping can be saved as a named template that is applied automatically to files with the same header layout. Codes, SKUs and barcodes are always read as text; code cells Excel stored as numbers are flagged (leading zeros may already be lost). A check is a dry run over the mapped rows that reports each row as created / updated / skipped / error, with the column where known; cells can be corrected online and checked again; an import can send only the rows not imported yet. Product imports accept `price` / `compare_at_price` (library default currency); inventory imports go through the ledger (default action `count`).
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `POST /v1/imports/sessions` | Upload .xlsx/.csv (multipart: `file`, `entity`) | Per-entity write permission |
+| `POST /v1/imports/sessions/paste` | Paste a table (`entity`, `text`, tab separated, header row included) | Per-entity write permission |
+| `GET /v1/imports/sessions/{id}` | Session: sheets, header row, column mapping (confidence and samples), mapping errors, code warnings, counts of the last check | Session creator (or users.manage) |
+| `PATCH /v1/imports/sessions/{id}` | Change sheet / header row / mapping / apply a template | Same |
+| `GET /v1/imports/sessions/{id}/rows` | Mapped rows with their outcome (`filter=all|errors|pending`) | Same |
+| `PATCH /v1/imports/sessions/{id}/rows` | Correct cells (source row/column coordinates) | Same |
+| `POST /v1/imports/sessions/{id}/check` | Check every row (dry-run job) | Same |
+| `POST /v1/imports/sessions/{id}/import` | Import (`only=all|pending`; products take `mode`) | Same |
+| `GET /v1/imports/sessions/{id}/errors` | Download the error rows (original columns + reason; xlsx marks problem cells; `format=xlsx|csv`) | Same |
+| `POST /v1/imports/sessions/{id}/template` | Save the mapping as a named template (same name replaces) | Same |
+| `GET /v1/import-templates` | Templates (bare array; filter `entity`) | Signed in |
+| `DELETE /v1/import-templates/{id}` | Delete a template | Per-entity write permission |
 
 ### Outbound Webhooks and Audit
 

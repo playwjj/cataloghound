@@ -7,6 +7,16 @@ const BOM = '﻿';
 const FORMULA_START = /^[=+@\t\r]|^-(?!\d)/;
 
 export function parseCsv(input: string): string[][] {
+  return parseDelimited(input, ',').filter((r) => r.some((cell) => cell !== ''));
+}
+
+/**
+ * Delimited text (RFC 4180 quoting) with any single-character delimiter:
+ * "," for CSV, "\t" for text pasted from a spreadsheet. Blank rows are kept
+ * (callers locate the header row themselves); cells are trimmed of the
+ * formula guard only by parseCsv.
+ */
+export function parseDelimited(input: string, delimiter: string): string[][] {
   const text = input.startsWith(BOM) ? input.slice(1) : input;
   const rows: string[][] = [];
   let row: string[] = [];
@@ -33,7 +43,7 @@ export function parseCsv(input: string): string[][] {
     if (c === '"' && field === '') {
       quoted = true;
       i++;
-    } else if (c === ',') {
+    } else if (c === delimiter) {
       row.push(field);
       field = '';
       i++;
@@ -53,9 +63,9 @@ export function parseCsv(input: string): string[][] {
     row.push(field);
     rows.push(row);
   }
-  return rows
-    .filter((r) => r.some((cell) => cell.trim() !== ''))
-    .map((r) => r.map(unguard));
+  let end = rows.length;
+  while (end > 0 && !rows[end - 1]!.some((cell) => cell.trim() !== '')) end--;
+  return rows.slice(0, end).map((r) => r.map((cell) => unguard(cell.trim())));
 }
 
 function unguard(cell: string): string {

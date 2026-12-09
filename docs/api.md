@@ -3,7 +3,7 @@
 > English version: [API Guide](api.en.md)（中文版为准）
 > 配套：[总体提案](proposal.md)、[架构与授权设计](architecture-auth.md)、[部署与发布](deployment.md)、[出站 Webhook](webhooks.md)
 
-CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同一套 REST API，第三方系统（自研商城、ERP、脚本）也用这套 API 对接。本文是给人看的接入说明——认证、权限、分页、错误与幂等口径都在这里定死；逐端点的请求/响应字段以实例自带的在线 OpenAPI 为准。本文口径对应 v2.1.x（集合端点为 v2.0 新增，审单端点为 v2.1 新增；其余口径自 v1.4.1 起未变）。
+CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同一套 REST API，第三方系统（自研商城、ERP、脚本）也用这套 API 对接。本文是给人看的接入说明——认证、权限、分页、错误与幂等口径都在这里定死；逐端点的请求/响应字段以实例自带的在线 OpenAPI 为准。本文口径对应 v2.2.x（集合端点为 v2.0 新增，审单 v2.1，文件通道 v2.2；其余口径自 v1.4.1 起未变）。
 
 ## 1. 概览
 
@@ -366,8 +366,27 @@ CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同�
 | `GET /v1/jobs/{id}/file` | 下载任务产出文件 | 创建者或 users.manage |
 | `POST /v1/jobs/{id}/cancel` | 取消任务 | 创建者或 sync.operate |
 | `POST /v1/jobs/{id}/retry` | 重试任务 | 创建者或 sync.operate |
-| `POST /v1/imports` | CSV 导入（multipart，异步任务；可 dryRun） | 按实体写权限 |
-| `POST /v1/exports` | CSV 导出（异步任务） | 按实体读权限 |
+| `POST /v1/imports` | 导入（multipart，.csv 或 .xlsx 首个工作表，表头需为本系统列名；异步任务；可 dryRun） | 按实体写权限 |
+| `POST /v1/exports` | 导出（异步任务；`format` 为 `csv`（API 默认）或 `xlsx`） | 按实体读权限 |
+
+#### 文件通道：映射、检查、改错（v2.2）
+
+任意表格（.xlsx / .csv，或从 Excel 复制粘贴）先建**导入会话**：自动定位表头行（跳过标题行）、按表头同义词（含 Shopify 导出列名与常用中文列名）与内容特征猜列映射，可存为命名模板，同表头布局的文件自动套用。条码、SKU、编码一律按文本读取：Excel 已存成数字的编码单元格会给出“前导零可能已丢失”的警告。检查是对映射后的数据跑一次 dryRun，逐行给出新建/更新/跳过/错误，错误尽量定位到列；可在线改单元格后重查；导入可只导“尚未导入的行”（修正后不重复导入已成功的行）。商品导入可带 `price` / `compare_at_price`（按产品库默认币种）。库存导入走台账（默认 `count`）。
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `POST /v1/imports/sessions` | 上传 .xlsx/.csv 建会话（multipart：`file`、`entity`） | 按实体写权限 |
+| `POST /v1/imports/sessions/paste` | 粘贴表格建会话（`entity`、`text`，制表符分隔，含表头行） | 按实体写权限 |
+| `GET /v1/imports/sessions/{id}` | 会话：工作表、表头行、列映射（含猜测置信度与示例值）、映射错误、编码警告、最近一次检查计数 | 会话创建者（或 users.manage） |
+| `PATCH /v1/imports/sessions/{id}` | 改工作表 / 表头行 / 列映射 / 套用模板 | 同上 |
+| `GET /v1/imports/sessions/{id}/rows` | 映射后的行与逐行结果（`filter=all|errors|pending`） | 同上 |
+| `PATCH /v1/imports/sessions/{id}/rows` | 在线改单元格（源行、源列坐标） | 同上 |
+| `POST /v1/imports/sessions/{id}/check` | 检查全部行（dryRun 任务） | 同上 |
+| `POST /v1/imports/sessions/{id}/import` | 导入（`only=all|pending`；商品可带 `mode`） | 同上 |
+| `GET /v1/imports/sessions/{id}/errors` | 下载错误行（原列 + 错误原因；xlsx 标红问题单元格；`format=xlsx|csv`） | 同上 |
+| `POST /v1/imports/sessions/{id}/template` | 把当前映射存为命名模板（同名覆盖） | 同上 |
+| `GET /v1/import-templates` | 模板列表（裸数组；`entity` 过滤） | 登录 |
+| `DELETE /v1/import-templates/{id}` | 删除模板 | 按实体写权限 |
 
 ### 出站 Webhook 与审计
 

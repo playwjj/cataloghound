@@ -92,6 +92,10 @@ const en: Record<string, string> = {
   'addrField.zip': 'Postcode',
   'addrField.country': 'Country',
   'addrField.phone': 'Phone',
+  'outcome.created': 'New',
+  'outcome.updated': 'Update',
+  'outcome.skipped': 'Skipped',
+  'outcome.error': 'Error',
 };
 
 export default en;

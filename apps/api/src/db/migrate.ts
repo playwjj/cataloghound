@@ -9,6 +9,7 @@ import * as m0006 from './migrations/0006_two_factor.js';
 import * as m0007 from './migrations/0007_login_failures.js';
 import * as m0008 from './migrations/0008_collections.js';
 import * as m0009 from './migrations/0009_order_review.js';
+import * as m0010 from './migrations/0010_import_sessions.js';
 
 /** Migrations are registered statically so the build output is self-contained. */
 const migrations: Record<string, Migration> = {
@@ -21,6 +22,7 @@ const migrations: Record<string, Migration> = {
   '0007_login_failures': m0007,
   '0008_collections': m0008,
   '0009_order_review': m0009,
+  '0010_import_sessions': m0010,
 };
 
 class StaticProvider implements MigrationProvider {

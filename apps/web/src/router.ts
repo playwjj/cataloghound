@@ -61,6 +61,7 @@ export const router = createRouter({
           meta: { permission: 'inventory.read' },
         },
         { path: 'import-export', component: () => import('./views/ImportExport.vue') },
+        { path: 'import-export/sessions/:id', component: () => import('./views/ImportSession.vue') },
         { path: 'jobs', component: () => import('./views/Jobs.vue') },
         {
           path: 'channels',

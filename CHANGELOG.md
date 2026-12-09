@@ -3,6 +3,11 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 2.1.1
+
+- Fix: the release smoke test piped the container log into `grep -q` under `pipefail`; when grep stopped at the first match, the still-writing log command was killed by SIGPIPE and the check failed although the expected line was there. The longer startup log of 2.1.0 made this happen every time. The log is now captured before it is searched. No application code changed.
+- Note: the v2.1.0 tag produced no artifacts - its release workflow stopped at that smoke-test check - so the 2.1.0 changes below ship in this release.
+
 ## 2.1.0
 
 - New: **order review** - a local gate between pulling an order and shipping it. Each new order is checked once, when it is first pulled, against review rules you enable; an order that hits a rule is held until someone approves it. With no rules enabled nothing is held, so upgrading changes nothing until you add rules. Orders that existed before the upgrade count as approved; orders that arrive already shipped or cancelled need no review.

@@ -80,7 +80,10 @@ grep -qi '^x-content-type-options: nosniff' <<<"$headers" || fail "no nosniff he
 echo "== restart on the same data"
 compose restart api >/dev/null
 wait_healthy
-compose logs api | grep -q 'are ignored: users already exist' || fail "restart did not explain ignored ADMIN_* variables"
+# Capture first: piping into grep -q under pipefail fails when grep exits early
+# and the still-writing log command gets SIGPIPE (a longer log makes that likely).
+logs=$(compose logs api)
+grep -q 'are ignored: users already exist' <<<"$logs" || fail "restart did not explain ignored ADMIN_* variables"
 [ "$(code -c "$JAR" -H 'content-type: application/json' -d '{"username":"admin","password":"SmokeTest12345"}' "$BASE/v1/auth/login")" = 200 ] || fail "sign-in with the changed password failed after restart"
 
 echo "Smoke test passed: $IMAGE"

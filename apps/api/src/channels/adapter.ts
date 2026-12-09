@@ -1,3 +1,4 @@
+import type { CollectionCapabilities } from './collections-model.js';
 import type { ChannelClient, ClientEnv } from './model.js';
 
 /**
@@ -11,6 +12,7 @@ export const CAPABILITIES = [
   'inventory.push',
   'order.pull',
   'fulfillment.push',
+  'collection.sync',
 ] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
@@ -53,6 +55,8 @@ export interface ChannelAdapter {
   webhookSecret?(config: ConnectionConfig): string | null;
   /** Cross-field credential rule (e.g. token OR client id + secret); returns an error message. */
   validateCredentials?(credentials: Record<string, string>): string | null;
+  /** Collection support (with the collection.sync capability). */
+  collections?: CollectionCapabilities;
 }
 
 export function describeAdapter(a: ChannelAdapter) {
@@ -60,6 +64,7 @@ export function describeAdapter(a: ChannelAdapter) {
     platform: a.platform,
     displayName: a.displayName,
     capabilities: a.capabilities,
+    collections: a.collections ?? null,
     settingsFields: a.settingsFields,
     credentialFields: a.credentialFields,
     setupGuide: a.setupGuide,

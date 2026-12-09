@@ -814,3 +814,79 @@ export class MappingView {
   @ApiProperty(DT) createdAt: string;
   @ApiProperty(DT) updatedAt: string;
 }
+
+// -------------------------------------------------------------- collections
+
+export class CollectionRuleView {
+  @ApiProperty({ example: 'brand' }) field: string;
+  @ApiProperty({ example: 'equals' }) operator: string;
+  @ApiProperty({ example: 'Hound' }) value: string;
+}
+
+export class CollectionView {
+  @ApiProperty() id: string;
+  @ApiProperty() code: string;
+  @ApiProperty() title: string;
+  @ApiProperty(SN) description: string | null;
+  @ApiProperty(SN) imageMediaId: string | null;
+  @ApiProperty({ enum: ['manual', 'rule'] }) membershipMode: string;
+  @ApiProperty({ type: 'string', enum: ['all', 'any'], nullable: true }) matchMode: string | null;
+  @ApiProperty({ enum: ['manual', 'alpha_asc', 'alpha_desc', 'price_asc', 'price_desc', 'created_desc'] }) sortMode: string;
+  @ApiProperty({ enum: ['active', 'archived'] }) status: string;
+  @ApiProperty() lockVersion: number;
+  @ApiProperty(DTN) archivedAt: string | null;
+  @ApiProperty(DT) createdAt: string;
+  @ApiProperty(DT) updatedAt: string;
+}
+
+export class CollectionDetailView extends CollectionView {
+  @ApiProperty({ type: [CollectionRuleView] }) rules: CollectionRuleView[];
+  @ApiProperty({ description: 'Active member products now (manual list or rule result)' }) memberCount: number;
+}
+
+export class CollectionChannelSummaryView {
+  @ApiProperty() connectionId: string;
+  @ApiProperty() connectionName: string;
+  @ApiProperty() platform: string;
+  @ApiProperty({ enum: ['rules', 'materialized', 'none'] }) syncMode: string;
+  @ApiProperty(SN) syncModeReason: string | null;
+  @ApiProperty(DTN) lastSyncedAt: string | null;
+  @ApiProperty(SN) lastError: string | null;
+  @ApiProperty() openConflicts: number;
+}
+
+export class CollectionListItemView extends CollectionView {
+  @ApiProperty() memberCount: number;
+  @ApiProperty({ type: [CollectionChannelSummaryView], description: 'Connections the collection is synced to' })
+  channels: CollectionChannelSummaryView[];
+}
+
+export class CollectionMemberView {
+  @ApiProperty() productId: string;
+  @ApiProperty() code: string;
+  @ApiProperty() name: string;
+  @ApiProperty(SN) brand: string | null;
+  @ApiProperty() status: string;
+  @ApiProperty(SN) categoryId: string | null;
+  @ApiProperty({ type: 'integer', nullable: true, description: 'Manual collections only' }) position: number | null;
+}
+
+export class CollectionMemberCountView {
+  @ApiProperty() memberCount: number;
+}
+
+export class CollectionChannelView {
+  @ApiProperty() connectionId: string;
+  @ApiProperty() connectionName: string;
+  @ApiProperty() platform: string;
+  @ApiProperty({ description: 'The platform supports collections' }) supported: boolean;
+  @ApiProperty({ description: 'Synced to this connection (created here or taken over)' }) enrolled: boolean;
+  @ApiProperty({ type: 'string', enum: ['library', 'channel'], nullable: true }) origin: string | null;
+  @ApiProperty({ enum: ['rules', 'materialized', 'none'], description: 'rules: the platform evaluates our rules; materialized: we send the member list; none: not synced (see the reason)' })
+  syncMode: string;
+  @ApiProperty(SN) syncModeReason: string | null;
+  @ApiProperty(SN) externalId: string | null;
+  @ApiProperty(DTN) lastSyncedAt: string | null;
+  @ApiProperty(SN) lastError: string | null;
+  @ApiProperty() openConflicts: number;
+}

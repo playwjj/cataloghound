@@ -18,6 +18,9 @@ export const TOPICS = {
   orderUpdated: 'order.updated',
   customerCreated: 'customer.created',
   customerUpdated: 'customer.updated',
+  collectionChanged: 'collection.changed',
+  /** Products got linked to a connection (push / link); objectId is the connection. Internal, not a webhook topic. */
+  channelProductsLinked: 'channel.products_linked',
 } as const;
 export type Topic = (typeof TOPICS)[keyof typeof TOPICS];
 

@@ -548,6 +548,60 @@ export interface OrderLineItemsTable {
   position: number;
 }
 
+export interface CollectionsTable {
+  id: string;
+  code: string;
+  title: string;
+  description: string | null;
+  image_media_id: string | null;
+  /** manual | rule */
+  membership_mode: string;
+  /** all | any (rule mode only) */
+  match_mode: string | null;
+  sort_mode: string;
+  /** active | archived */
+  status: string;
+  lock_version: number;
+  archived_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface CollectionMembersTable {
+  collection_id: string;
+  product_id: string;
+  position: number;
+}
+
+export interface CollectionRulesTable {
+  id: string;
+  collection_id: string;
+  position: number;
+  field: string;
+  operator: string;
+  value: string;
+}
+
+/** A collection enrolled on a connection; sync_mode is derived (rules | materialized | none). */
+export interface CollectionChannelsTable {
+  collection_id: string;
+  connection_id: string;
+  /** library (created here and pushed) | channel (taken over) */
+  origin: string;
+  sync_mode: string;
+  sync_mode_reason: string | null;
+  last_synced_at: Date | null;
+  last_error: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface CollectionMemberBaselineTable {
+  connection_id: string;
+  collection_id: string;
+  product_id: string;
+}
+
 export interface DB {
   users: UsersTable;
   roles: RolesTable;
@@ -593,4 +647,9 @@ export interface DB {
   webhook_subscriptions: WebhookSubscriptionsTable;
   webhook_deliveries: WebhookDeliveriesTable;
   system_cursors: SystemCursorsTable;
+  collections: CollectionsTable;
+  collection_members: CollectionMembersTable;
+  collection_rules: CollectionRulesTable;
+  collection_channels: CollectionChannelsTable;
+  collection_member_baseline: CollectionMemberBaselineTable;
 }

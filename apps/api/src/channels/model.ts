@@ -195,6 +195,8 @@ export interface WebhookRequest {
   rawBody: Buffer;
 }
 
+import type { CollectionClient } from './collections-model.js';
+
 /** Operations a connected client offers; capability flags say which are used. */
 export type ComparableField = 'title' | 'descriptionHtml' | 'vendor' | 'productType' | 'price' | 'compareAtPrice' | 'barcode';
 
@@ -222,6 +224,8 @@ export interface ChannelClient {
   registerWebhooks(callbackUrl: string, secret: string): Promise<string[]>;
   /** Verify a webhook signature; returns the topic or null when invalid. */
   verifyWebhook(req: WebhookRequest, secret: string): string | null;
+  /** Collection operations (v2.0); absent when the platform has no collection support yet. */
+  readonly collections?: CollectionClient;
 }
 
 export interface ClientEnv {

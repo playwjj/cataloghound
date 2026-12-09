@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -43,6 +44,9 @@ import { SyncDispatcher } from './dispatcher.js';
 import { ProductSync } from './product-sync.js';
 import { SyncBase } from './sync-base.js';
 import { SYNC_JOB, SyncJobs } from './sync-jobs.js';
+import { CollectionsModule } from '../collections/collections.module.js';
+import { COLLECTION_JOB, CollectionSync } from './collection-sync.js';
+import { JobView } from '../common/responses.js';
 
 const toBoolean = ({ value }: { value: unknown }) => value === true || value === 'true' || value === '1';
 
@@ -356,6 +360,112 @@ export class WebhooksController {
   }
 }
 
+class PushCollectionsDto {
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) collectionIds?: string[];
+  @ApiPropertyOptional({ description: 'Every collection synced to the connection' }) @IsOptional() @IsBoolean() all?: boolean;
+}
+
+class AdoptItemDto {
+  @ApiProperty({ description: 'Platform collection id' }) @IsString() externalId: string;
+  @ApiPropertyOptional({ type: 'string', nullable: true, description: 'Library collection to claim it with; omit to create one' })
+  @IsOptional()
+  @IsString()
+  collectionId?: string | null;
+}
+
+class AdoptDto {
+  @ApiProperty({ type: [AdoptItemDto] })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => AdoptItemDto)
+  items: AdoptItemDto[];
+}
+
+class ReleaseQuery {
+  @ApiPropertyOptional({ description: 'Also archive the library collection' }) @IsOptional() @Transform(toBoolean) @IsBoolean() archiveLocal?: boolean;
+}
+
+class EnrollResultView {
+  @ApiProperty({ enum: ['rules', 'materialized', 'none'] }) syncMode: string;
+  @ApiProperty({ type: 'string', nullable: true }) syncModeReason: string | null;
+  @ApiProperty() jobId: string;
+}
+
+/**
+ * Collections on channels. Only collections enrolled here are ever synced:
+ * library collections are pushed once enrolled; platform collections are
+ * synced only after an explicit take-over. Others are never read or written.
+ */
+@ApiTags('collections')
+@Controller()
+export class CollectionSyncController {
+  constructor(
+    private readonly sync: CollectionSync,
+    private readonly connections: ConnectionsService,
+    private readonly registry: AdapterRegistry,
+    private readonly jobs: JobsService,
+  ) {}
+
+  private async operate(actor: Actor, id: string) {
+    requireAny(actor, 'sync.operate');
+    const c = await this.connections.assertCanOperate(actor, id);
+    const adapter = this.registry.get(c.platform);
+    if (!adapter.connect || !adapter.capabilities.includes('collection.sync')) throw invalid(`${adapter.displayName} does not support collections yet`);
+    return c;
+  }
+
+  @Post('collections/:id/channels/:connectionId')
+  @ApiCreatedResponse({ type: EnrollResultView })
+  async enroll(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('connectionId') connectionId: string) {
+    await this.operate(actor, connectionId);
+    return this.sync.enroll(actor, id, connectionId);
+  }
+
+  /** Stop syncing (release): the platform collection is left as it is. */
+  @Delete('collections/:id/channels/:connectionId')
+  @HttpCode(204)
+  async release(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('connectionId') connectionId: string, @Query() q: ReleaseQuery) {
+    requireAny(actor, 'sync.operate');
+    if (q.archiveLocal) requireAny(actor, 'collections.write');
+    await this.sync.release(actor, id, connectionId, !!q.archiveLocal);
+  }
+
+  /** Dangerous: delete the platform collection (never done automatically). */
+  @Post('collections/:id/channels/:connectionId/delete-remote')
+  @RequirePermissions('channels.manage')
+  @ApiCreatedResponse({ type: JobView })
+  async deleteRemote(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('connectionId') connectionId: string) {
+    await this.operate(actor, connectionId);
+    return this.sync.requestDeleteRemote(actor, id, connectionId);
+  }
+
+  @Post('channels/connections/:id/sync/collections')
+  @ApiCreatedResponse({ type: JobView })
+  async push(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: PushCollectionsDto) {
+    await this.operate(actor, id);
+    if (!dto.all && !dto.collectionIds?.length) throw invalid('Give collectionIds or all: true');
+    return this.jobs.enqueue(actor, COLLECTION_JOB.push, { collectionIds: dto.collectionIds, all: !!dto.all }, { connectionId: id });
+  }
+
+  /** List the platform's collections (job result) to choose what to take over. */
+  @Post('channels/connections/:id/collections/discover')
+  @ApiCreatedResponse({ type: JobView })
+  async discover(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    await this.operate(actor, id);
+    return this.jobs.enqueue(actor, COLLECTION_JOB.discover, {}, { connectionId: id });
+  }
+
+  /** Take platform collections over (claim a library collection, or create one). */
+  @Post('channels/connections/:id/collections/adopt')
+  @ApiCreatedResponse({ type: JobView })
+  async adopt(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: AdoptDto) {
+    requireAny(actor, 'collections.write');
+    await this.operate(actor, id);
+    if (!dto.items.length) throw invalid('Choose at least one collection');
+    return this.jobs.enqueue(actor, COLLECTION_JOB.adopt, { items: dto.items }, { connectionId: id });
+  }
+}
+
 /** Status write-back: shipments recorded here are sent to the order's store. */
 @ApiTags('orders')
 @Controller('orders')
@@ -371,9 +481,9 @@ export class FulfillmentsController {
 }
 
 @Module({
-  imports: [CatalogModule, ChannelsModule, InventoryModule, PricingModule, MetafieldsModule, OrdersModule],
-  controllers: [SyncController, WebhooksController, FulfillmentsController],
-  providers: [SyncBase, ProductSync, SyncJobs, ConflictsService, SyncDispatcher, FulfillmentsService],
+  imports: [CatalogModule, ChannelsModule, InventoryModule, PricingModule, MetafieldsModule, OrdersModule, CollectionsModule],
+  controllers: [SyncController, WebhooksController, FulfillmentsController, CollectionSyncController],
+  providers: [SyncBase, ProductSync, SyncJobs, ConflictsService, SyncDispatcher, FulfillmentsService, CollectionSync],
   exports: [SyncDispatcher, SyncBase],
 })
 export class SyncModule implements OnModuleInit {
@@ -381,10 +491,12 @@ export class SyncModule implements OnModuleInit {
     private readonly jobs: JobsService,
     private readonly syncJobs: SyncJobs,
     private readonly fulfillments: FulfillmentsService,
+    private readonly collectionSync: CollectionSync,
   ) {}
 
   onModuleInit() {
     for (const h of this.syncJobs.handlers()) this.jobs.register(h);
+    for (const h of this.collectionSync.handlers()) this.jobs.register(h);
     this.jobs.register(this.fulfillments.handler());
   }
 }

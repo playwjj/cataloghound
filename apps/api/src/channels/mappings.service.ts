@@ -7,7 +7,7 @@ import { newId } from '../common/ids.js';
 import { parseJson } from '../common/json.js';
 import type { Page } from '../common/pagination.js';
 
-export const MAPPED_OBJECTS = ['product', 'variant', 'location', 'inventory_item', 'order', 'category'] as const;
+export const MAPPED_OBJECTS = ['product', 'variant', 'location', 'inventory_item', 'order', 'category', 'collection'] as const;
 export type MappedObject = (typeof MAPPED_OBJECTS)[number];
 
 function view(m: ChannelMappingsTable) {

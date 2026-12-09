@@ -11,6 +11,11 @@ import type {
   WebhookRequest,
 } from '../src/channels/model.js';
 import { ShopifyError } from '../src/channels/shopify.js';
+import type { ChannelCollection, CollectionCapabilities, CollectionClient, RemoteCollection } from '../src/channels/collections-model.js';
+
+export interface FakeCollection extends Omit<RemoteCollection, 'productsCount'> {
+  members: string[];
+}
 
 export class FakeStore {
   products = new Map<string, RemoteProduct>();
@@ -23,6 +28,9 @@ export class FakeStore {
   /** Runs once at the start of the next fetchOrder call (to probe what happens meanwhile). */
   beforeFetchOrder: (() => Promise<void>) | null = null;
   upserts = 0;
+  collections = new Map<string, FakeCollection>();
+  /** Collection write calls received (to prove what a push did or did not send). */
+  collectionWrites: string[] = [];
   private seq = 100;
   id(prefix: string) {
     return `${prefix}-${++this.seq}`;
@@ -41,7 +49,90 @@ export class FakeStore {
 export const store = new FakeStore();
 export const FAKE_SECRET = 'fake-webhook-secret';
 
+export const FAKE_COLLECTION_CAPS: CollectionCapabilities = {
+  ruleFields: {
+    title: ['contains', 'not_contains', 'equals', 'not_equals', 'starts_with', 'ends_with'],
+    brand: ['contains', 'not_contains', 'equals', 'not_equals', 'starts_with', 'ends_with'],
+    price: ['equals', 'not_equals', 'greater_than', 'less_than'],
+    compare_at_price: ['equals', 'not_equals', 'greater_than', 'less_than'],
+    on_sale: ['equals'],
+    inventory_available: ['equals', 'greater_than', 'less_than'],
+  },
+  singleLocationRuleFields: ['inventory_available'],
+  pricesInStoreCurrency: true,
+  memberOrder: true,
+};
+
+class FakeCollections implements CollectionClient {
+  readonly capabilities = FAKE_COLLECTION_CAPS;
+  private view(c: FakeCollection): RemoteCollection {
+    const { members, ...rest } = structuredClone(c);
+    return { ...rest, productsCount: members.length };
+  }
+  async listCollections(cursor: string | null) {
+    const all = [...store.collections.values()];
+    const start = Number(cursor ?? 0);
+    return { collections: all.slice(start, start + 2).map((c) => this.view(c)), next: start + 2 < all.length ? String(start + 2) : null };
+  }
+  async fetchCollection(id: string) {
+    const c = store.collections.get(id);
+    return c ? this.view(c) : null;
+  }
+  async listMembers(id: string) {
+    return [...(store.collections.get(id)?.members ?? [])];
+  }
+  async createCollection(c: ChannelCollection, members: string[]) {
+    store.collectionWrites.push('create');
+    const id = store.id('C');
+    store.collections.set(id, {
+      externalId: id,
+      title: c.title,
+      descriptionHtml: c.descriptionHtml,
+      handle: c.title.toLowerCase().replace(/\W+/g, '-'),
+      sortMode: c.sortMode,
+      imageId: c.image ? store.id('IMG') : null,
+      imageUrl: c.image?.url ?? null,
+      ruleBased: !!c.rules,
+      rules: c.rules ? structuredClone(c.rules) : null,
+      untranslatable: [],
+      members: c.rules ? [] : [...members],
+    });
+    return { externalId: id };
+  }
+  async updateCollection(id: string, c: ChannelCollection) {
+    store.collectionWrites.push('update');
+    const r = store.collections.get(id)!;
+    Object.assign(r, { title: c.title, descriptionHtml: c.descriptionHtml, sortMode: c.sortMode });
+    if (c.image !== undefined) Object.assign(r, { imageId: c.image ? store.id('IMG') : null, imageUrl: c.image?.url ?? null });
+    if (c.rules !== undefined) {
+      r.ruleBased = !!c.rules;
+      r.rules = c.rules ? structuredClone(c.rules) : null;
+      r.untranslatable = [];
+    }
+  }
+  async addMembers(id: string, ids: string[]) {
+    store.collectionWrites.push('add');
+    const r = store.collections.get(id)!;
+    for (const p of ids) if (!r.members.includes(p)) r.members.push(p);
+  }
+  async removeMembers(id: string, ids: string[]) {
+    store.collectionWrites.push('remove');
+    const r = store.collections.get(id)!;
+    r.members = r.members.filter((m) => !ids.includes(m));
+  }
+  async reorderMembers(id: string, ids: string[]) {
+    store.collectionWrites.push('reorder');
+    const r = store.collections.get(id)!;
+    r.members = [...ids.filter((m) => r.members.includes(m)), ...r.members.filter((m) => !ids.includes(m))];
+  }
+  async deleteCollection(id: string) {
+    store.collectionWrites.push('delete');
+    store.collections.delete(id);
+  }
+}
+
 export class FakeClient implements ChannelClient {
+  readonly collections = new FakeCollections();
   readonly comparableFields = ['title', 'descriptionHtml', 'vendor', 'productType', 'price', 'compareAtPrice', 'barcode'] as const;
   async listLocations() {
     return [
@@ -157,7 +248,8 @@ export class FakeClient implements ChannelClient {
 export const fakeAdapter: ChannelAdapter = {
   platform: 'fakeshop',
   displayName: 'Fake shop',
-  capabilities: ['product.push', 'product.pull', 'inventory.push', 'order.pull', 'fulfillment.push'],
+  capabilities: ['product.push', 'product.pull', 'inventory.push', 'order.pull', 'fulfillment.push', 'collection.sync'],
+  collections: FAKE_COLLECTION_CAPS,
   settingsFields: [{ key: 'url', label: 'URL', type: 'url', required: true }],
   credentialFields: [{ key: 'token', label: 'Token', type: 'secret', required: true }],
   setupGuide: '-',

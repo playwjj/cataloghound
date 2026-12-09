@@ -3,7 +3,7 @@
 > English version. The [Chinese original](api.md) is canonical.
 > Companion docs: [Proposal](proposal.md), [Architecture and Authorisation](architecture-auth.md), [Deployment and Releases](deployment.en.md), [Outbound Webhooks](webhooks.md)
 
-CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v1.4.x (verified on v1.4.1).
+CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v2.0.x (the collection endpoints are new in v2.0; everything else is unchanged since v1.4.1).
 
 ## 1. Overview
 
@@ -41,7 +41,7 @@ Each operation in the spec carries one of two extension fields:
 
 ## 3. Permission Model at a Glance
 
-Authorisation is layered: identity (user or token) → role / permission set → **permission points**. There are 20 permission points in total:
+Authorisation is layered: identity (user or token) → role / permission set → **permission points**. There are 22 permission points in total:
 
 | Permission | Meaning |
 |---|---|
@@ -49,6 +49,8 @@ Authorisation is layered: identity (user or token) → role / permission set →
 | `catalog.write` | Edit products, variants and media |
 | `catalog.publish` | Publish product versions |
 | `catalog.structure` | Manage categories, attributes and templates |
+| `collections.read` | View collections (v2.0) |
+| `collections.write` | Create and edit collections, their members and rules (v2.0) |
 | `inventory.read` | View inventory, the ledger and locations |
 | `inventory.write` | Record inventory movements (receive, count, ship…) |
 | `inventory.locations` | Manage locations (warehouses) |
@@ -71,11 +73,11 @@ Six preset roles (custom roles and combinations can be defined in the console):
 | Role | Permissions |
 |---|---|
 | `super_admin` | Everything (`*`) |
-| `admin` | All 19 except `roles.manage` (role management is reserved to super_admin) |
-| `editor` | catalog.read / catalog.write / catalog.publish / pricing.write / inventory.read |
+| `admin` | All 21 except `roles.manage` (role management is reserved to super_admin) |
+| `editor` | catalog.read / catalog.write / catalog.publish / pricing.write / inventory.read / collections.read / collections.write |
 | `warehouse` | catalog.read / inventory.read / inventory.write / orders.read / orders.fulfill |
-| `sync_operator` | catalog.read / inventory.read / orders.read / orders.fulfill / customers.read / sync.operate |
-| `readonly` | catalog.read / inventory.read / orders.read |
+| `sync_operator` | catalog.read / inventory.read / orders.read / orders.fulfill / customers.read / sync.operate / collections.read |
+| `readonly` | catalog.read / inventory.read / orders.read / collections.read |
 
 Insufficient permission always returns `403`, with `details.missing` listing the missing permission points.
 
@@ -219,6 +221,35 @@ Method + path + purpose + required permission. "Signed in" means any authenticat
 | `GET /v1/attributes/{id}` | Attribute detail | catalog.read |
 | `PATCH /v1/attributes/{id}` | Edit an attribute | catalog.structure |
 | `POST /v1/attributes/{id}/archive` / `/restore` | Archive / restore an attribute | catalog.structure |
+
+### Collections (v2.0)
+
+A collection is a merchant-defined merchandising group (a product can be in many), orthogonal to the category tree: a category says what a product *is* (one per product), a collection says where it is *sold or promoted* (many-to-many). Membership is either a manual list (`manual`) or rules (`rule`: a flat rule list combined with `all` / `any`, no nesting) - never both. Rule fields: `title`, `brand`, `category` (`equals` / `not_equals` / `within` / `not_within`; within includes sub-categories), `price` and `compare_at_price` (in the library default currency; any active variant matching counts), `inventory_available` (available stock summed over every variant and location), `on_sale`. Rules are evaluated in SQL, so preview, sync and counts always agree.
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `GET /v1/collections` | List (paginated; member count and per-store sync summary; filters `q` / `status` / `membershipMode`) | collections.read |
+| `POST /v1/collections` | Create (optionally with `productIds` or `rules`) | collections.write |
+| `POST /v1/collections/preview` | Evaluate unsaved rules | collections.read |
+| `GET /v1/collections/{id}` | Detail (rules, member count) | collections.read |
+| `PATCH /v1/collections/{id}` | Edit title, description, image, sort order (`lockVersion` optimistic lock) | collections.write |
+| `DELETE /v1/collections/{id}` | Archive (store collections are not deleted) | collections.write |
+| `POST /v1/collections/{id}/restore` | Restore | collections.write |
+| `GET /v1/collections/{id}/members` | Members (manual list or the current rule result; paginated) | collections.read |
+| `PUT` / `POST /v1/collections/{id}/members` | Replace / add manual members | collections.write |
+| `DELETE /v1/collections/{id}/members/{productId}` | Remove a member | collections.write |
+| `POST /v1/collections/{id}/members/reorder` | Move the given members to the top, in order | collections.write |
+| `PUT /v1/collections/{id}/rules` | Set rules; changing `membershipMode` is the explicit conversion (rule→manual keeps the current result as the list, manual→rule drops the list; both audited) | collections.write |
+| `POST /v1/collections/{id}/preview` | Rule preview (hit count + a page of products) | collections.read |
+| `GET /v1/collections/{id}/channels` | Per connection: sync mode (`rules` / `materialized` / `none`) and the reason | collections.read |
+| `POST /v1/collections/{id}/channels/{connectionId}` | Start syncing to that store (created there on the next push) | sync.operate |
+| `DELETE /v1/collections/{id}/channels/{connectionId}` | Stop syncing (the store collection is left as it is; `?archiveLocal=true` also needs collections.write) | sync.operate |
+| `POST /v1/collections/{id}/channels/{connectionId}/delete-remote` | Delete the store collection (dangerous; a job) | channels.manage |
+| `POST /v1/channels/connections/{id}/sync/collections` | Push the synced collections (a job) | sync.operate |
+| `POST /v1/channels/connections/{id}/collections/discover` | List the store's collections to choose from (a job; see its result) | sync.operate |
+| `POST /v1/channels/connections/{id}/collections/adopt` | Take selected store collections over (claim a library collection or create one) | sync.operate + collections.write |
+
+Sync follows the product rules: the library is authoritative; a store-only change is overwritten and logged; a field changed on both sides to different values becomes a conflict (`objectType: "collection"`, fields `title` / `descriptionHtml` / `sortMode` / `rules`). Store collections that were not taken over are never read or written; store products that are not linked to library products are left out of member comparison and never removed.
 
 ### Products, Variants and Media
 

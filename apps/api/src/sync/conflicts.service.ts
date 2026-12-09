@@ -13,6 +13,8 @@ import { JobsService } from '../jobs/jobs.service.js';
 import { PricesService } from '../pricing/prices.service.js';
 import { SyncBase } from './sync-base.js';
 import { SYNC_JOB } from './sync-jobs.js';
+import { CollectionsService } from '../collections/collections.service.js';
+import { COLLECTION_JOB, parseRulesValue } from './collection-sync.js';
 
 export const RESOLUTIONS = ['library', 'channel'] as const;
 export type Resolution = (typeof RESOLUTIONS)[number];
@@ -30,6 +32,7 @@ function view(c: SyncConflictsTable & Record<string, any>) {
     objectType: c.object_type,
     internalId: c.internal_id,
     product: c.product_id ? { id: c.product_id, code: c.product_code, name: c.product_name } : null,
+    collection: c.object_type === 'collection' && c.collection_code ? { id: c.internal_id, code: c.collection_code, title: c.collection_title } : null,
     sku: c.sku ?? null,
     field: c.field,
     baseValue: parseJson(c.base_value, null),
@@ -59,6 +62,7 @@ export class ConflictsService {
     private readonly prices: PricesService,
     private readonly mappings: MappingsService,
     private readonly connections: ConnectionsService,
+    private readonly collections: CollectionsService,
   ) {}
 
   private query() {
@@ -67,8 +71,17 @@ export class ConflictsService {
       .innerJoin('channel_connections as cc', 'cc.id', 'c.connection_id')
       .leftJoin('products as p', 'p.id', 'c.product_id')
       .leftJoin('variants as v', (j) => j.onRef('v.id', '=', 'c.internal_id').on('c.object_type', '=', 'variant'))
+      .leftJoin('collections as col', (j) => j.onRef('col.id', '=', 'c.internal_id').on('c.object_type', '=', 'collection'))
       .selectAll('c')
-      .select(['cc.name as connection_name', 'cc.platform', 'p.code as product_code', 'p.name as product_name', 'v.sku']);
+      .select([
+        'cc.name as connection_name',
+        'cc.platform',
+        'p.code as product_code',
+        'p.name as product_name',
+        'v.sku',
+        'col.code as collection_code',
+        'col.title as collection_title',
+      ]);
   }
 
   async list(
@@ -94,6 +107,10 @@ export class ConflictsService {
     const c = await this.query().where('c.id', '=', id).executeTakeFirst();
     if (!c || !(await this.connections.canSee(actor, c.connection_id))) throw notFound('Conflict');
     if (c.status !== 'open') throw invalid('The conflict is already resolved');
+    if (c.object_type === 'collection') {
+      await this.resolveCollection(actor, c, resolution);
+      return view((await this.query().where('c.id', '=', id).executeTakeFirst())!);
+    }
     if (!c.product_id) throw invalid('Conflict without a product');
     const key = c.object_type === 'variant' ? `variant:${c.internal_id}:${c.field}` : c.field;
     const channel = parseJson<unknown>(c.channel_value, null);
@@ -131,6 +148,53 @@ export class ConflictsService {
       await this.jobs.enqueue(actor, SYNC_JOB.pushProducts, { productIds: [c.product_id] }, { connectionId: c.connection_id });
     }
     return view((await this.query().where('c.id', '=', id).executeTakeFirst())!);
+  }
+
+  /**
+   * Collection field conflicts (title, descriptionHtml, sortMode, rules).
+   * "library": the next push sends ours. "channel": the channel value is
+   * written into the collection (rules from the channel replace ours; a
+   * channel that now lists members by hand turns the collection manual).
+   */
+  private async resolveCollection(actor: Actor, c: SyncConflictsTable, resolution: Resolution) {
+    const channel = parseJson<unknown>(c.channel_value, null);
+    const library = parseJson<unknown>(c.library_value, null);
+    const state = (await this.base.getState(c.connection_id, 'collection', c.internal_id)) ?? { fields: {}, pins: {} };
+    if (resolution === 'channel') {
+      const v = String(channel ?? '');
+      if (c.field === 'sortMode' && v.startsWith('unsupported:')) {
+        throw invalid(`The channel sort order ${v.slice('unsupported:'.length)} has no library equivalent; resolve with the library value`);
+      }
+      if (c.field === 'rules' && v.startsWith('untranslatable:')) {
+        throw invalid('The channel rules use conditions the library cannot hold; resolve with the library value');
+      }
+      const cur = await this.collections.get(c.internal_id);
+      if (c.field === 'title') await this.collections.update(actor, c.internal_id, cur.lockVersion, { title: v });
+      else if (c.field === 'descriptionHtml') await this.collections.update(actor, c.internal_id, cur.lockVersion, { description: v || null });
+      else if (c.field === 'sortMode') await this.collections.update(actor, c.internal_id, cur.lockVersion, { sortMode: v as never });
+      else if (c.field === 'rules') {
+        const rules = parseRulesValue(v);
+        if (rules) await this.collections.setRules(actor, c.internal_id, { membershipMode: 'rule', matchMode: rules.matchMode, rules: rules.rules });
+        else await this.collections.setRules(actor, c.internal_id, { membershipMode: 'manual' });
+      }
+      state.pins[c.field] = { library, channel };
+    }
+    state.fields[c.field] = channel;
+    await this.base.saveState(c.connection_id, 'collection', c.internal_id, state);
+    await this.db
+      .updateTable('sync_conflicts')
+      .set({ status: 'resolved', open_flag: null, resolution, resolved_by_name: actor.name, resolved_at: new Date(), updated_at: new Date() })
+      .where('id', '=', c.id)
+      .execute();
+    await this.audit.record(actor, {
+      action: 'sync.conflict_resolved',
+      entityType: 'collection',
+      entityId: c.internal_id,
+      changes: { connectionId: c.connection_id, field: c.field, resolution, library, channel },
+    });
+    if (resolution === 'library') {
+      await this.jobs.enqueue(actor, COLLECTION_JOB.push, { collectionIds: [c.internal_id] }, { connectionId: c.connection_id });
+    }
   }
 
   /** "Channel wins": write the channel value into the library (drafts for product data, live for prices). */

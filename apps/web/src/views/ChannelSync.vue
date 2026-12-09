@@ -8,6 +8,7 @@ import { t } from '../i18n';
 import { jobTypeLabel, statusTag } from '../jobs';
 import { can } from '../session';
 import JobDrawer from '../components/JobDrawer.vue';
+import { waitForJob } from '../collections';
 
 const route = useRoute();
 const id = route.params.id as string;
@@ -125,6 +126,58 @@ async function registerWebhooks() {
   }
 }
 
+// ------------------------------------------------------------ collections
+
+const collectionsWrite = can('collections.write');
+const remoteCollections = ref<any[] | null>(null);
+const libraryCollections = ref<any[]>([]);
+const selected = ref<any[]>([]);
+const claimTo = reactive<Record<string, string>>({});
+
+async function discoverCollections() {
+  busy.value = 'discover';
+  try {
+    const job = await api.post(`/channels/connections/${id}/collections/discover`);
+    const done = await waitForJob(job.id);
+    if (done.status !== 'succeeded') throw new Error(done.error ?? t('The job failed'));
+    remoteCollections.value = done.result.collections;
+    libraryCollections.value = await api.getAll('/collections');
+    loadJobs();
+  } catch (e) {
+    ElMessage.error(errorText(e));
+  } finally {
+    busy.value = '';
+  }
+}
+
+async function adoptSelected() {
+  busy.value = 'adopt';
+  try {
+    const items = selected.value.map((r) => ({ externalId: r.externalId, collectionId: claimTo[r.externalId] || null }));
+    const job = await api.post(`/channels/connections/${id}/collections/adopt`, { items });
+    openJob.value = job.id;
+    await waitForJob(job.id);
+    await discoverCollections();
+  } catch (e) {
+    ElMessage.error(errorText(e));
+  } finally {
+    busy.value = '';
+  }
+}
+
+async function pushCollections() {
+  busy.value = 'collections';
+  try {
+    const job = await api.post(`/channels/connections/${id}/sync/collections`, { all: true });
+    openJob.value = job.id;
+    loadJobs();
+  } catch (e) {
+    ElMessage.error(errorText(e));
+  } finally {
+    busy.value = '';
+  }
+}
+
 onMounted(async () => {
   await load();
   locations.value = await api.getAll('/locations');
@@ -219,6 +272,49 @@ onMounted(async () => {
           <p class="muted help">{{ t('Webhooks need PUBLIC_URL to be set to an address the store can reach. Without them, orders are pulled on the schedule above.') }}</p>
         </el-card>
 
+        <el-card v-if="has('collection.sync')" shadow="never" :header="t('Collections')" style="margin-top: 16px">
+          <div class="actions">
+            <el-button :disabled="!operate || !active" :loading="busy === 'collections'" @click="pushCollections">{{ t('Push synced collections') }}</el-button>
+            <el-button :disabled="!operate || !active" :loading="busy === 'discover'" @click="discoverCollections">{{ t('Find store collections') }}</el-button>
+          </div>
+          <p class="muted help">
+            {{ t('Store collections are left alone unless you take them over here. Taking over copies the store collection into the library as it is; nothing in the store changes until the library is edited.') }}
+          </p>
+          <template v-if="remoteCollections">
+            <el-table :data="remoteCollections" size="small" @selection-change="(rows: any[]) => (selected = rows)">
+              <el-table-column type="selection" width="36" :selectable="(r: any) => !r.takenOverBy" />
+              <el-table-column :label="t('Store collection')" min-width="150">
+                <template #default="{ row }">
+                  {{ row.title }}
+                  <div class="muted">{{ row.productsCount ?? '?' }} · {{ row.ruleBased ? t('Rules') : t('Manual list') }}</div>
+                  <div v-if="row.ruleBased && row.rulesTranslatable === false" class="warn">
+                    {{ t('Becomes a manual list: {what}', { what: row.untranslatable.join('; ') }) }}
+                  </div>
+                </template>
+              </el-table-column>
+              <el-table-column :label="t('Library collection')" min-width="150">
+                <template #default="{ row }">
+                  <router-link v-if="row.takenOverBy" :to="`/collections/${row.takenOverBy.id}`">{{ row.takenOverBy.title }}</router-link>
+                  <el-select v-else v-model="claimTo[row.externalId]" size="small" clearable :placeholder="t('Create new')">
+                    <el-option v-for="lc in libraryCollections" :key="lc.id" :value="lc.id" :label="lc.title" />
+                  </el-select>
+                </template>
+              </el-table-column>
+            </el-table>
+            <el-button
+              type="primary"
+              size="small"
+              style="margin-top: 8px"
+              :disabled="!selected.length || !collectionsWrite"
+              :loading="busy === 'adopt'"
+              @click="adoptSelected"
+            >
+              {{ t('Take over {n} selected', { n: selected.length }) }}
+            </el-button>
+            <span v-if="!collectionsWrite" class="muted help"> {{ t('Taking over needs permission to edit collections.') }}</span>
+          </template>
+        </el-card>
+
         <el-card shadow="never" :header="t('Recent sync jobs')" style="margin-top: 16px">
           <el-empty v-if="!jobs.length" :description="t('No sync jobs yet')" :image-size="60" />
           <el-table v-else :data="jobs" size="small" @row-click="(r: any) => (openJob = r.id)">
@@ -243,6 +339,10 @@ onMounted(async () => {
 }
 .actions .el-button + .el-button {
   margin-left: 0;
+}
+.warn {
+  color: var(--el-color-warning-dark-2);
+  font-size: 12px;
 }
 .help {
   font-size: 12px;

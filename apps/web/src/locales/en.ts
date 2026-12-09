@@ -62,6 +62,15 @@ const en: Record<string, string> = {
   'topic.order.updated': 'Order updated',
   'topic.customer.created': 'Customer created',
   'topic.customer.updated': 'Customer updated',
+  'sort.manual': 'Manual order',
+  'sort.alpha_asc': 'Name A–Z',
+  'sort.alpha_desc': 'Name Z–A',
+  'sort.price_asc': 'Price, low to high',
+  'sort.price_desc': 'Price, high to low',
+  'sort.created_desc': 'Newest first',
+  'syncMode.rules': 'Rules synced',
+  'syncMode.materialized': 'Members synced',
+  'syncMode.none': 'Not synced',
 };
 
 export default en;

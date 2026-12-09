@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText, type Page } from '../api';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
+import { rulesConflictText, sortLabel } from '../collections';
 import { can } from '../session';
 
 const route = useRoute();
@@ -28,9 +29,21 @@ const FIELD_LABELS: Record<string, string> = {
   price: 'Price',
   compareAtPrice: 'Compare-at price',
   barcode: 'Barcode',
+  sortMode: 'Sort products',
+  rules: 'Rules',
 };
 const fieldLabel = (f: string) => (FIELD_LABELS[f] ? t(FIELD_LABELS[f]) : f);
 const show = (v: unknown) => (v === null || v === undefined || v === '' ? '—' : String(v));
+/** Collection rules and sort orders are stored in a canonical form; show them readably. */
+const showValue = (row: any, v: unknown) => {
+  if (row.objectType !== 'collection') return show(v);
+  if (row.field === 'rules') return rulesConflictText(v);
+  if (row.field === 'sortMode') {
+    const s = String(v ?? '');
+    return s.startsWith('unsupported:') ? t('{v} (store only)', { v: s.slice(12) }) : sortLabel(s);
+  }
+  return show(v);
+};
 
 async function load() {
   page.value = await api.get('/sync/conflicts', q);
@@ -89,20 +102,26 @@ onMounted(async () => {
       <el-table :data="page.data">
         <el-table-column :label="t('Product')" min-width="160">
           <template #default="{ row }">
-            <router-link v-if="row.product" :to="`/products/${row.product.id}`">{{ row.product.name }}</router-link>
-            <div class="muted mono">{{ row.product?.code }}<template v-if="row.sku"> · {{ row.sku }}</template></div>
+            <template v-if="row.collection">
+              <router-link :to="`/collections/${row.collection.id}`">{{ row.collection.title }}</router-link>
+              <div class="muted">{{ t('Collection') }} · <span class="mono">{{ row.collection.code }}</span></div>
+            </template>
+            <template v-else>
+              <router-link v-if="row.product" :to="`/products/${row.product.id}`">{{ row.product.name }}</router-link>
+              <div class="muted mono">{{ row.product?.code }}<template v-if="row.sku"> · {{ row.sku }}</template></div>
+            </template>
           </template>
         </el-table-column>
         <el-table-column :label="t('Store')" width="150"><template #default="{ row }">{{ row.connection.name }}</template></el-table-column>
         <el-table-column :label="t('Field')" width="130"><template #default="{ row }">{{ fieldLabel(row.field) }}</template></el-table-column>
         <el-table-column :label="t('Last synced')" min-width="140">
-          <template #default="{ row }"><span class="muted value">{{ show(row.baseValue) }}</span></template>
+          <template #default="{ row }"><span class="muted value">{{ showValue(row, row.baseValue) }}</span></template>
         </el-table-column>
         <el-table-column :label="t('Library')" min-width="160">
-          <template #default="{ row }"><span class="value">{{ show(row.libraryValue) }}</span></template>
+          <template #default="{ row }"><span class="value">{{ showValue(row, row.libraryValue) }}</span></template>
         </el-table-column>
         <el-table-column :label="t('Store')" min-width="160">
-          <template #default="{ row }"><span class="value">{{ show(row.channelValue) }}</span></template>
+          <template #default="{ row }"><span class="value">{{ showValue(row, row.channelValue) }}</span></template>
         </el-table-column>
         <el-table-column :label="q.status === 'open' ? t('Detected') : t('Resolution')" width="190">
           <template #default="{ row }">

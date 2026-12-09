@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { invalid } from '../common/errors.js';
+import { SHOPIFY_COLLECTION_CAPS } from './shopify-collections.js';
 import { httpFailure, networkFailure, type ChannelAdapter } from './adapter.js';
 import { ShopifyClient, ShopifyError } from './shopify.js';
 import { WooClient } from './woocommerce.js';
@@ -11,7 +12,8 @@ const SHOP_DOMAIN = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
 export const shopifyAdapter: ChannelAdapter = {
   platform: 'shopify',
   displayName: 'Shopify',
-  capabilities: ['product.push', 'product.pull', 'inventory.push', 'order.pull', 'fulfillment.push'],
+  capabilities: ['product.push', 'product.pull', 'inventory.push', 'order.pull', 'fulfillment.push', 'collection.sync'],
+  collections: SHOPIFY_COLLECTION_CAPS,
   settingsFields: [
     {
       key: 'shopDomain',

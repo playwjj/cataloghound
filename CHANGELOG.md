@@ -3,6 +3,22 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 2.0.0
+
+- New: **collections** - merchandising groups defined once in the library and synced to your stores. A product can be in any number of collections; categories stay separate (a rule may refer to a category, but a collection never enters the category tree).
+  - Membership is a manual list (with its own order) or rules - never both. Rules are a flat list matched by all or any condition: product name, brand, category (exactly, or including sub-categories), price, compare-at price, available stock (summed over all locations) and on sale. Prices are compared in the library default currency. Switching between a list and rules is an explicit, audited conversion (rules -> list keeps the current result).
+  - Rules are evaluated live in the database, so the editor's preview, the member list and what is synced always agree.
+  - New console pages: Collections (list, edit with live rule preview, per-store status); store pages gain a Collections section to push collections and to find and take over store collections.
+  - New permissions `collections.read` and `collections.write`. On upgrade they are added to the preset roles (editor: both; sync operator and read only: read), keeping any edits you made to those roles.
+- New: collections on **Shopify** (API 2026-10 flexible collections, verified on a real store). Each store collection shows one of three sync modes, with the reason: *rules synced* (Shopify evaluates our rules: name, brand, price, compare-at price, and stock on single-location stores), *members synced* (the library sends the member list - for manual lists and for rules Shopify cannot evaluate, such as library categories, on sale, or stock across several locations) or *not synced*.
+  - Only collections you choose are synced: start syncing a library collection to a store, or take a store collection over. Store collections you have not taken over are never read or written.
+  - Taking over copies the store collection into the library as it is and records it as the agreed state, so it opens no conflicts and changes nothing in the store. Store conditions the library cannot hold (for example product tags, which the library does not have yet) make it a manual list of its current members.
+  - The library is authoritative, as for products: a change made only in the store is overwritten and logged; the same field changed on both sides becomes a conflict in the existing conflict queue. Members of a store collection that are not linked to library products are left alone.
+  - Archiving a library collection never deletes the store collection; deleting it from a store is a separate, explicit action (`channels.manage`).
+  - Collections created on Shopify are unpublished until you publish them in Shopify admin. Collection images are sent from the library (store-side image changes are overwritten, not compared).
+- WooCommerce collections are not part of this release (planned for 2.3).
+- API: new `/v1/collections` endpoints and collection sync endpoints - see [the API guide](docs/api.md); migration `0008_collections` runs on start.
+
 ## 1.4.1
 
 - Fix: the release smoke test expected the API documentation endpoints to answer anonymous requests with 200; since 1.4.0 they require sign-in by default, so the smoke test now asserts the new contract (anonymous 401, signed-in 200). No application code changed.

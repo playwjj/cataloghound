@@ -34,6 +34,12 @@
 ### Version（版本）
 - 产品资料走草稿 → 发布：编辑改草稿，发布生成快照；渠道同步只认已发布版本，避免半成品被同步出去。
 
+### Collection（集合，v2.0）
+- 商家自定义的陈列分组：一个产品可进任意多个集合（多对多），与类目树严格正交、不共用表；规则可引用类目作条件，但集合永不进类目树。
+- 成员形态二选一：手工名单（collection_members，带 position）或规则（collection_rules：字段/算符/值的扁平列表 + all/any），不做混合、不做嵌套；切换走显式转换并记审计。规则在 SQL 层现算，不存物化成员表。
+- 不走草稿→发布：与价格同口径实时生效，变更写 change_events（collection.changed）触发同步。
+- 渠道侧：collection_channels 记录集合已同步到哪些连接（库内建后推送 / 显式接管）及派生的同步模式三态（rules / materialized / none + 原因）；collection_member_baseline 存上次达成一致的成员集合（三方比较的基线）；身份对齐复用 ChannelMapping（对象类型 collection）。
+
 ## 交易层（对标 Shopify）
 
 ### Price（价格）

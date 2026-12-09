@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { ConnectionConfig } from './adapter.js';
+import { ShopifyCollections } from './shopify-collections.js';
 import type {
   ChannelClient,
   ChannelOrder,
@@ -273,6 +274,7 @@ export class ShopifyClient implements ChannelClient {
   readonly comparableFields = ['title', 'descriptionHtml', 'vendor', 'productType', 'price', 'compareAtPrice', 'barcode'] as const;
   private readonly domain: string;
   private customerData = true;
+  readonly collections = new ShopifyCollections((query, variables) => this.gql(query, variables));
 
   constructor(
     private readonly config: ConnectionConfig & { connectionId: string },

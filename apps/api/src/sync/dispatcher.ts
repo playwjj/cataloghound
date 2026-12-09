@@ -7,6 +7,7 @@ import { ChangeFeed, TOPICS } from '../events/change-feed.js';
 import { JobsService } from '../jobs/jobs.service.js';
 import { parseJson } from '../common/json.js';
 import { SYNC_JOB } from './sync-jobs.js';
+import { COLLECTION_JOB } from './collection-sync.js';
 
 const TICK_MS = 5000;
 const FEED_RETENTION_DAYS = 30;
@@ -97,8 +98,12 @@ export class SyncDispatcher implements OnApplicationShutdown {
     const productIds = new Set<string>();
     const variantIds = new Set<string>();
     const itemIds = new Set<string>();
+    const collectionIds = new Set<string>();
+    let linkedHere = false;
     for (const e of events) {
-      if (e.topic === TOPICS.inventoryChanged) itemIds.add(e.objectId);
+      if (e.topic === TOPICS.collectionChanged) collectionIds.add(e.objectId);
+      else if (e.topic === TOPICS.channelProductsLinked) linkedHere ||= e.objectId === connectionId;
+      else if (e.topic === TOPICS.inventoryChanged) itemIds.add(e.objectId);
       else if (e.topic === TOPICS.priceChanged || (e.topic === TOPICS.metafieldChanged && e.objectType === 'variant')) {
         variantIds.add(e.objectId);
       } else if (e.objectType === 'product') productIds.add(e.objectId);
@@ -125,6 +130,14 @@ export class SyncDispatcher implements OnApplicationShutdown {
         if (eligible.length) await this.enqueueMerged(connectionId, SYNC_JOB.pushProducts, 'productIds', eligible.map((e) => e.id));
       }
     }
+    if (settings.autoPushProducts) {
+      await this.dispatchCollections(connectionId, {
+        collectionIds,
+        products: productIds.size > 0 || linkedHere,
+        prices: variantIds.size > 0,
+        inventory: itemIds.size > 0,
+      });
+    }
     if (settings.autoPushInventory && itemIds.size) {
       const mapped = await this.db
         .selectFrom('channel_mappings')
@@ -137,6 +150,45 @@ export class SyncDispatcher implements OnApplicationShutdown {
         await this.enqueueMerged(connectionId, SYNC_JOB.pushInventory, 'inventoryItemIds', mapped.map((m) => m.internal_id));
       }
     }
+  }
+
+  /**
+   * Collections enrolled on the connection that these changes may affect:
+   * the changed collections themselves; materialized ones when products were
+   * published, archived or linked (members may appear or leave); and rule
+   * collections whose rules read prices or stock when those moved.
+   */
+  private async dispatchCollections(
+    connectionId: string,
+    changed: { collectionIds: Set<string>; products: boolean; prices: boolean; inventory: boolean },
+  ) {
+    if (!changed.collectionIds.size && !changed.products && !changed.prices && !changed.inventory) return;
+    const enrolled = await this.db
+      .selectFrom('collection_channels as cc')
+      .innerJoin('collections as c', 'c.id', 'cc.collection_id')
+      .select(['cc.collection_id', 'cc.sync_mode', 'c.membership_mode'])
+      .where('cc.connection_id', '=', connectionId)
+      .execute();
+    if (!enrolled.length) return;
+    const ids = new Set(enrolled.filter((e) => changed.collectionIds.has(e.collection_id)).map((e) => e.collection_id));
+    if (changed.products) {
+      for (const e of enrolled) if (e.sync_mode !== 'rules') ids.add(e.collection_id);
+    }
+    if (changed.prices || changed.inventory) {
+      const fields = [...(changed.prices ? ['price', 'compare_at_price', 'on_sale'] : []), ...(changed.inventory ? ['inventory_available'] : [])];
+      const ruleIds = enrolled.filter((e) => e.membership_mode === 'rule' && e.sync_mode !== 'rules').map((e) => e.collection_id);
+      if (ruleIds.length) {
+        const hits = await this.db
+          .selectFrom('collection_rules')
+          .select('collection_id')
+          .distinct()
+          .where('collection_id', 'in', ruleIds)
+          .where('field', 'in', fields)
+          .execute();
+        for (const h of hits) ids.add(h.collection_id);
+      }
+    }
+    if (ids.size) await this.enqueueMerged(connectionId, COLLECTION_JOB.push, 'collectionIds', [...ids]);
   }
 
   /** Add ids to a queued job of the same type, or enqueue a new one. */

@@ -3,7 +3,7 @@
 > English version: [API Guide](api.en.md)（中文版为准）
 > 配套：[总体提案](proposal.md)、[架构与授权设计](architecture-auth.md)、[部署与发布](deployment.md)、[出站 Webhook](webhooks.md)
 
-CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同一套 REST API，第三方系统（自研商城、ERP、脚本）也用这套 API 对接。本文是给人看的接入说明——认证、权限、分页、错误与幂等口径都在这里定死；逐端点的请求/响应字段以实例自带的在线 OpenAPI 为准。本文口径对应 v1.4.x（v1.4.1 实测）。
+CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同一套 REST API，第三方系统（自研商城、ERP、脚本）也用这套 API 对接。本文是给人看的接入说明——认证、权限、分页、错误与幂等口径都在这里定死；逐端点的请求/响应字段以实例自带的在线 OpenAPI 为准。本文口径对应 v2.0.x（集合端点为 v2.0 新增；其余口径自 v1.4.1 起未变）。
 
 ## 1. 概览
 
@@ -41,7 +41,7 @@ CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同�
 
 ## 3. 权限模型速览
 
-授权是四层里的 API 层：身份（用户或令牌）→ 角色/权限集合 → **权限点**。全站共 20 个权限点：
+授权是四层里的 API 层：身份（用户或令牌）→ 角色/权限集合 → **权限点**。全站共 22 个权限点：
 
 | 权限点 | 含义 |
 |---|---|
@@ -49,6 +49,8 @@ CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同�
 | `catalog.write` | 编辑商品、变体与媒体 |
 | `catalog.publish` | 发布商品版本 |
 | `catalog.structure` | 管理类目、属性与模板 |
+| `collections.read` | 查看集合（v2.0） |
+| `collections.write` | 创建、编辑集合及其成员与规则（v2.0） |
 | `inventory.read` | 查看库存、台账与仓位 |
 | `inventory.write` | 记库存流水（入库、盘点、出库等） |
 | `inventory.locations` | 管理仓位 |
@@ -71,11 +73,11 @@ CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同�
 | 角色 | 权限 |
 |---|---|
 | `super_admin` | 全部（`*`） |
-| `admin` | 除 `roles.manage` 外的全部 19 个（角色管理保留给 super_admin） |
-| `editor` | catalog.read / catalog.write / catalog.publish / pricing.write / inventory.read |
+| `admin` | 除 `roles.manage` 外的全部 21 个（角色管理保留给 super_admin） |
+| `editor` | catalog.read / catalog.write / catalog.publish / pricing.write / inventory.read / collections.read / collections.write |
 | `warehouse` | catalog.read / inventory.read / inventory.write / orders.read / orders.fulfill |
-| `sync_operator` | catalog.read / inventory.read / orders.read / orders.fulfill / customers.read / sync.operate |
-| `readonly` | catalog.read / inventory.read / orders.read |
+| `sync_operator` | catalog.read / inventory.read / orders.read / orders.fulfill / customers.read / sync.operate / collections.read |
+| `readonly` | catalog.read / inventory.read / orders.read / collections.read |
 
 权限不足统一回 `403`，`details.missing` 列出所缺权限点。
 
@@ -219,6 +221,35 @@ CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同�
 | `GET /v1/attributes/{id}` | 属性详情 | catalog.read |
 | `PATCH /v1/attributes/{id}` | 改属性 | catalog.structure |
 | `POST /v1/attributes/{id}/archive` / `/restore` | 归档 / 恢复属性 | catalog.structure |
+
+### 集合（v2.0）
+
+集合是商家自定义的陈列分组（一个产品可进多个集合），与类目树正交：类目回答「是什么」（单值），集合回答「在哪儿卖/被推」（多对多）。成员两种形态互斥：手工名单（`manual`）或规则（`rule`，规则列表 + `all`/`any`，不嵌套）。规则字段：`title`、`brand`、`category`（`equals`/`not_equals`/`within`/`not_within`，within 含子类目）、`price`、`compare_at_price`（按产品库默认币种，任一在售变体满足即命中）、`inventory_available`（全部变体、全部仓位可售量合计）、`on_sale`。规则在 SQL 层现算，预览、同步、计数口径一致。
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `GET /v1/collections` | 集合列表（分页信封；含成员数与各店铺同步状态摘要；`q`/`status`/`membershipMode` 过滤） | collections.read |
+| `POST /v1/collections` | 新建（可带 `productIds` 或 `rules`） | collections.write |
+| `POST /v1/collections/preview` | 按未保存的规则求值预览 | collections.read |
+| `GET /v1/collections/{id}` | 详情（含规则与成员数） | collections.read |
+| `PATCH /v1/collections/{id}` | 改标题、描述、图、排序（带 `lockVersion` 乐观锁） | collections.write |
+| `DELETE /v1/collections/{id}` | 归档（不删店铺侧集合） | collections.write |
+| `POST /v1/collections/{id}/restore` | 恢复 | collections.write |
+| `GET /v1/collections/{id}/members` | 成员（手工名单，或规则当前结果；分页信封） | collections.read |
+| `PUT` / `POST /v1/collections/{id}/members` | 整体替换 / 批量添加手工成员 | collections.write |
+| `DELETE /v1/collections/{id}/members/{productId}` | 移除成员 | collections.write |
+| `POST /v1/collections/{id}/members/reorder` | 把给定成员按序排到最前 | collections.write |
+| `PUT /v1/collections/{id}/rules` | 设置规则；`membershipMode` 切换即显式转换（rule→manual 把当前结果物化为名单，manual→rule 清空名单，均记审计） | collections.write |
+| `POST /v1/collections/{id}/preview` | 规则预览（命中数 + 分页名单） | collections.read |
+| `GET /v1/collections/{id}/channels` | 各连接的同步模式三态（`rules` 规则同步 / `materialized` 物化同步 / `none` 不同步）与原因 | collections.read |
+| `POST /v1/collections/{id}/channels/{connectionId}` | 开始同步到该店铺（下一次推送时在店铺建集合） | sync.operate |
+| `DELETE /v1/collections/{id}/channels/{connectionId}` | 停止同步（解除接管；店铺侧集合原样保留；`?archiveLocal=true` 另需 collections.write） | sync.operate |
+| `POST /v1/collections/{id}/channels/{connectionId}/delete-remote` | 删除店铺侧集合（危险操作，异步任务） | channels.manage |
+| `POST /v1/channels/connections/{id}/sync/collections` | 推送已同步的集合（异步任务） | sync.operate |
+| `POST /v1/channels/connections/{id}/collections/discover` | 列出店铺集合，供挑选接管（异步任务，结果在任务 result） | sync.operate |
+| `POST /v1/channels/connections/{id}/collections/adopt` | 接管所选店铺集合（认领已有集合或新建） | sync.operate + collections.write |
+
+同步口径与商品一致：产品库为准；只有店铺侧改了 → 覆盖并记日志；两边都改成不同值 → 进冲突队列（`objectType: "collection"`，字段 `title`/`descriptionHtml`/`sortMode`/`rules`）。未接管的店铺集合不读不写；未关联到产品库的店铺产品不参与成员比较、不会被移除。
 
 ### 商品、变体与媒体
 

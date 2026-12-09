@@ -34,6 +34,16 @@ export const router = createRouter({
           component: () => import('./views/Attributes.vue'),
           meta: { permission: 'catalog.read' },
         },
+        {
+          path: 'collections',
+          component: () => import('./views/Collections.vue'),
+          meta: { permission: 'collections.read' },
+        },
+        {
+          path: 'collections/:id',
+          component: () => import('./views/CollectionEdit.vue'),
+          meta: { permission: 'collections.read' },
+        },
         { path: 'media', component: () => import('./views/Media.vue'), meta: { permission: 'catalog.read' } },
         {
           path: 'inventory',

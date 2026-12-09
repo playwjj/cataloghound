@@ -4,6 +4,8 @@ export const PERMISSIONS = {
   'catalog.write': 'Edit products, variants and media',
   'catalog.publish': 'Publish product versions',
   'catalog.structure': 'Manage categories, attributes and templates',
+  'collections.read': 'View collections',
+  'collections.write': 'Create and edit collections, their members and rules',
   'inventory.read': 'View inventory, ledger and locations',
   'inventory.write': 'Record inventory movements (receive, count, ship...)',
   'inventory.locations': 'Manage locations (warehouses)',
@@ -49,7 +51,7 @@ export const PRESET_ROLES: Array<{
     code: 'editor',
     name: 'Editor',
     description: 'Maintains product data and publishes versions',
-    permissions: ['catalog.read', 'catalog.write', 'catalog.publish', 'pricing.write', 'inventory.read'],
+    permissions: ['catalog.read', 'catalog.write', 'catalog.publish', 'pricing.write', 'inventory.read', 'collections.read', 'collections.write'],
   },
   {
     code: 'warehouse',
@@ -61,13 +63,13 @@ export const PRESET_ROLES: Array<{
     code: 'sync_operator',
     name: 'Sync operator',
     description: 'Triggers sync and resolves conflicts; cannot edit product data',
-    permissions: ['catalog.read', 'inventory.read', 'sync.operate', 'orders.read', 'orders.fulfill', 'customers.read'],
+    permissions: ['catalog.read', 'inventory.read', 'sync.operate', 'orders.read', 'orders.fulfill', 'customers.read', 'collections.read'],
   },
   {
     code: 'readonly',
     name: 'Read only',
     description: 'Read-only access to the product library, inventory and orders',
-    permissions: ['catalog.read', 'inventory.read', 'orders.read'],
+    permissions: ['catalog.read', 'inventory.read', 'orders.read', 'collections.read'],
   },
 ];
 

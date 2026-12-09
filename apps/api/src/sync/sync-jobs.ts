@@ -12,6 +12,7 @@ import { OrdersService } from '../orders/orders.service.js';
 import { PricesService } from '../pricing/prices.service.js';
 import { ProductSync, type PushOutcome } from './product-sync.js';
 import { SyncBase, type SyncRun } from './sync-base.js';
+import { ChangeFeed, TOPICS } from '../events/change-feed.js';
 
 export const SYNC_JOB = {
   pushProducts: 'sync.products.push',
@@ -54,7 +55,13 @@ export class SyncJobs {
     private readonly media: MediaService,
     private readonly categories: CategoriesService,
     private readonly inventory: InventoryService,
+    private readonly feed: ChangeFeed,
   ) {}
+
+  /** Tell the dispatcher that products got linked here (materialized collections may gain members). */
+  private async productsLinked(run: SyncRun) {
+    await this.feed.emit(this.db, TOPICS.channelProductsLinked, 'connection', [run.connection.id]);
+  }
 
   private get db() {
     return this.base.db;
@@ -109,6 +116,7 @@ export class SyncJobs {
       counts.failed ? 'warn' : 'info',
       `Created ${counts.created}, updated ${counts.updated}, linked ${counts.linked}, skipped ${counts.skipped}, failed ${counts.failed}`,
     );
+    if (counts.created || counts.linked) await this.productsLinked(run);
     return { ...counts, errors };
   }
 
@@ -407,6 +415,7 @@ export class SyncJobs {
       await run.ctx.progress(seen);
     } while (cursor);
     await run.ctx.log('info', `Channel products ${seen}: linked ${linked}, imported ${imported}, unmatched ${unmatched}, ambiguous ${ambiguous}`);
+    if (linked || imported) await this.productsLinked(run);
     return { seen, linked, imported, unmatched, ambiguous, unmatchedSkus };
   }
 

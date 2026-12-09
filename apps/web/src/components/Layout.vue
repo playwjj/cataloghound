@@ -13,6 +13,7 @@ import {
   Goods,
   Checked,
   Van,
+  ShoppingTrolley,
   Grid,
   List,
   Picture,
@@ -65,6 +66,7 @@ const menu = computed(() =>
     { path: '/inventory', label: t('Inventory'), icon: Goods, perm: 'inventory.read' },
     { path: '/inventory/movements', label: t('Stock movements'), icon: List, perm: 'inventory.read' },
     { path: '/locations', label: t('Locations'), icon: Location, perm: 'inventory.read' },
+    { path: '/purchasing', label: t('Purchasing'), icon: ShoppingTrolley, perm: 'purchasing.read' },
     {
       path: '/import-export',
       label: t('Import / Export'),

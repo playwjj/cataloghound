@@ -3,7 +3,7 @@
 > English version. The [Chinese original](api.md) is canonical.
 > Companion docs: [Proposal](proposal.md), [Architecture and Authorisation](architecture-auth.md), [Deployment and Releases](deployment.en.md), [Outbound Webhooks](webhooks.md)
 
-CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v2.5.x (collections are new in v2.0, order review in v2.1, the file channel in v2.2 / v2.4, shipping batches and gifts in v2.5; everything else is unchanged since v1.4.1).
+CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v2.6.x (collections are new in v2.0, order review in v2.1, the file channel in v2.2 / v2.4, shipping batches and gifts in v2.5, purchasing in v2.6; everything else is unchanged since v1.4.1).
 
 ## 1. Overview
 
@@ -41,7 +41,7 @@ Each operation in the spec carries one of two extension fields:
 
 ## 3. Permission Model at a Glance
 
-Authorisation is layered: identity (user or token) → role / permission set → **permission points**. There are 23 permission points in total:
+Authorisation is layered: identity (user or token) → role / permission set → **permission points**. There are 25 permission points in total:
 
 | Permission | Meaning |
 |---|---|
@@ -51,6 +51,8 @@ Authorisation is layered: identity (user or token) → role / permission set →
 | `catalog.structure` | Manage categories, attributes and templates |
 | `collections.read` | View collections (v2.0) |
 | `collections.write` | Create and edit collections, their members and rules (v2.0) |
+| `purchasing.read` | View suppliers and purchase orders (v2.6) |
+| `purchasing.write` | Manage suppliers and purchase orders (v2.6; receiving is also allowed with inventory.write) |
 | `inventory.read` | View inventory, the ledger and locations |
 | `inventory.write` | Record inventory movements (receive, count, ship…) |
 | `inventory.locations` | Manage locations (warehouses) |
@@ -74,11 +76,11 @@ Six preset roles (custom roles and combinations can be defined in the console):
 | Role | Permissions |
 |---|---|
 | `super_admin` | Everything (`*`) |
-| `admin` | All 22 except `roles.manage` (role management is reserved to super_admin) |
-| `editor` | catalog.read / catalog.write / catalog.publish / pricing.write / inventory.read / collections.read / collections.write |
-| `warehouse` | catalog.read / inventory.read / inventory.write / orders.read / orders.fulfill |
-| `sync_operator` | catalog.read / inventory.read / orders.read / orders.fulfill / orders.review / customers.read / sync.operate / collections.read |
-| `readonly` | catalog.read / inventory.read / orders.read / collections.read |
+| `admin` | All 24 except `roles.manage` (role management is reserved to super_admin) |
+| `editor` | catalog.read / catalog.write / catalog.publish / pricing.write / inventory.read / collections.read / collections.write / purchasing.read / purchasing.write |
+| `warehouse` | catalog.read / inventory.read / inventory.write / orders.read / orders.fulfill / purchasing.read |
+| `sync_operator` | catalog.read / inventory.read / orders.read / orders.fulfill / orders.review / customers.read / sync.operate / collections.read / purchasing.read |
+| `readonly` | catalog.read / inventory.read / orders.read / collections.read / purchasing.read |
 
 Insufficient permission always returns `403`, with `details.missing` listing the missing permission points.
 
@@ -333,6 +335,23 @@ Rules are fixed types with parameters (no expression language): `amount_over {am
 | `GET /v1/order-review/summary` | Held count and counts per rule type | orders.read |
 | `POST /v1/order-review/approve` | Approve in bulk (`orderIds`, optional `note`; rejected orders can be approved too) | orders.review |
 | `POST /v1/order-review/reject` | Reject in bulk (`orderIds`, required `note`, written to the order timeline) | orders.review |
+
+### Purchasing (v2.6)
+
+Documents only: suppliers, purchase orders, deliveries in parts; no payables, payments, invoices, tax, approvals or price comparison. Stock goes through the ledger only: **ordering** records each line's quantity as incoming stock at the receiving warehouse; each **delivery** (per line, in parts) is one `receive` movement turning incoming into on-hand stock (if incoming was lowered by hand, the rest is received directly); a delivery cannot exceed what is still open (change the order to receive more); changing an ordered quantity adjusts incoming by the difference and cannot go below what arrived; **cancelling** releases what has not arrived, received stock stays. Statuses: `draft` → `ordered` → `partially_received` → `received`, or `cancelled`.
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `GET /v1/suppliers` | Suppliers (paginated; `q`, `includeArchived`) | purchasing.read |
+| `POST /v1/suppliers`, `PATCH /v1/suppliers/{id}` | Create / edit a supplier (code immutable) | purchasing.write |
+| `POST /v1/suppliers/{id}/archive` / `/restore` | Archive / restore | purchasing.write |
+| `GET /v1/purchase-orders` | Purchase orders (paginated; `status` (incl. `open`), `supplierId`, `q`) | purchasing.read |
+| `POST /v1/purchase-orders` | Create a draft (lines: `sku`, `quantity`, `unitCost`) | purchasing.write |
+| `GET /v1/purchase-orders/{id}` | Detail (lines, received, open, deliveries) | purchasing.read |
+| `PATCH /v1/purchase-orders/{id}` | Edit (`lockVersion` optimistic lock; lines replaced) | purchasing.write |
+| `POST /v1/purchase-orders/{id}/order` | Place the order (records incoming) | purchasing.write |
+| `POST /v1/purchase-orders/{id}/receive` | Record a delivery (`lines`: `lineId` or `sku` + `quantity`) | purchasing.write or inventory.write |
+| `POST /v1/purchase-orders/{id}/cancel` | Cancel (releases open incoming) | purchasing.write |
 
 ### Shipping: warehouses, merged and split shipments, gifts (v2.5)
 

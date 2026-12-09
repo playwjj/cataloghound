@@ -6,6 +6,8 @@ export const PERMISSIONS = {
   'catalog.structure': 'Manage categories, attributes and templates',
   'collections.read': 'View collections',
   'collections.write': 'Create and edit collections, their members and rules',
+  'purchasing.read': 'View suppliers and purchase orders',
+  'purchasing.write': 'Manage suppliers and purchase orders (receiving also allowed with inventory.write)',
   'inventory.read': 'View inventory, ledger and locations',
   'inventory.write': 'Record inventory movements (receive, count, ship...)',
   'inventory.locations': 'Manage locations (warehouses)',
@@ -52,25 +54,25 @@ export const PRESET_ROLES: Array<{
     code: 'editor',
     name: 'Editor',
     description: 'Maintains product data and publishes versions',
-    permissions: ['catalog.read', 'catalog.write', 'catalog.publish', 'pricing.write', 'inventory.read', 'collections.read', 'collections.write'],
+    permissions: ['catalog.read', 'catalog.write', 'catalog.publish', 'pricing.write', 'inventory.read', 'collections.read', 'collections.write', 'purchasing.read', 'purchasing.write'],
   },
   {
     code: 'warehouse',
     name: 'Warehouse',
     description: 'Records stock movements and counts; cannot edit product data',
-    permissions: ['catalog.read', 'inventory.read', 'inventory.write', 'orders.read', 'orders.fulfill'],
+    permissions: ['catalog.read', 'inventory.read', 'inventory.write', 'orders.read', 'orders.fulfill', 'purchasing.read'],
   },
   {
     code: 'sync_operator',
     name: 'Sync operator',
     description: 'Triggers sync and resolves conflicts; cannot edit product data',
-    permissions: ['catalog.read', 'inventory.read', 'sync.operate', 'orders.read', 'orders.fulfill', 'orders.review', 'customers.read', 'collections.read'],
+    permissions: ['catalog.read', 'inventory.read', 'sync.operate', 'orders.read', 'orders.fulfill', 'orders.review', 'customers.read', 'collections.read', 'purchasing.read'],
   },
   {
     code: 'readonly',
     name: 'Read only',
     description: 'Read-only access to the product library, inventory and orders',
-    permissions: ['catalog.read', 'inventory.read', 'orders.read', 'collections.read'],
+    permissions: ['catalog.read', 'inventory.read', 'orders.read', 'collections.read', 'purchasing.read'],
   },
 ];
 

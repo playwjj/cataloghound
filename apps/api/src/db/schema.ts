@@ -724,6 +724,66 @@ export interface ShipBatchLinesTable {
   quantity: number;
 }
 
+export interface SuppliersTable {
+  id: string;
+  code: string;
+  name: string;
+  contact_name: string | null;
+  email: string | null;
+  phone: string | null;
+  address: string | null;
+  currency: string;
+  lead_time_days: number | null;
+  note: string | null;
+  archived_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface PurchaseOrdersTable {
+  id: string;
+  number: string;
+  supplier_id: string;
+  location_id: string;
+  currency: string;
+  /** draft | ordered | partially_received | received | cancelled */
+  status: string;
+  expected_at: string | Date | null;
+  note: string | null;
+  lock_version: number;
+  ordered_at: Date | null;
+  closed_at: Date | null;
+  created_by_name: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface PurchaseOrderLinesTable {
+  id: string;
+  purchase_order_id: string;
+  variant_id: string;
+  quantity: number;
+  received_quantity: number;
+  unit_cost: string | number | null;
+  position: number;
+}
+
+export interface PurchaseReceiptsTable {
+  id: string;
+  purchase_order_id: string;
+  movement_id: string | null;
+  note: string | null;
+  received_at: Date;
+  created_by_name: string | null;
+  created_at: Date;
+}
+
+export interface PurchaseReceiptLinesTable {
+  receipt_id: string;
+  purchase_order_line_id: string;
+  quantity: number;
+}
+
 export interface DB {
   users: UsersTable;
   roles: RolesTable;
@@ -783,4 +843,9 @@ export interface DB {
   order_gifts: OrderGiftsTable;
   ship_batches: ShipBatchesTable;
   ship_batch_lines: ShipBatchLinesTable;
+  suppliers: SuppliersTable;
+  purchase_orders: PurchaseOrdersTable;
+  purchase_order_lines: PurchaseOrderLinesTable;
+  purchase_receipts: PurchaseReceiptsTable;
+  purchase_receipt_lines: PurchaseReceiptLinesTable;
 }

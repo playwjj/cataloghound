@@ -31,6 +31,7 @@ import { MetafieldsModule } from './metafields/metafields.module.js';
 import { ChangeFeedModule } from './events/change-feed.js';
 import { SyncModule } from './sync/sync.module.js';
 import { CollectionsModule } from './collections/collections.module.js';
+import { PurchasingModule } from './purchasing/purchasing.module.js';
 import { SyncDispatcher } from './sync/dispatcher.js';
 import { OrdersModule } from './orders/orders.module.js';
 import { CustomersService } from './orders/customers.service.js';
@@ -218,6 +219,7 @@ export class SystemController {
     ChannelsModule,
     MetafieldsModule,
     CollectionsModule,
+    PurchasingModule,
     SyncModule,
     OrdersModule,
     WebhooksModule,

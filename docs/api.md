@@ -3,7 +3,7 @@
 > English version: [API Guide](api.en.md)（中文版为准）
 > 配套：[总体提案](proposal.md)、[架构与授权设计](architecture-auth.md)、[部署与发布](deployment.md)、[出站 Webhook](webhooks.md)
 
-CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同一套 REST API，第三方系统（自研商城、ERP、脚本）也用这套 API 对接。本文是给人看的接入说明——认证、权限、分页、错误与幂等口径都在这里定死；逐端点的请求/响应字段以实例自带的在线 OpenAPI 为准。本文口径对应 v2.5.x（集合端点为 v2.0 新增，审单 v2.1，文件通道 v2.2 / v2.4，发货批次与赠品 v2.5；其余口径自 v1.4.1 起未变）。
+CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同一套 REST API，第三方系统（自研商城、ERP、脚本）也用这套 API 对接。本文是给人看的接入说明——认证、权限、分页、错误与幂等口径都在这里定死；逐端点的请求/响应字段以实例自带的在线 OpenAPI 为准。本文口径对应 v2.6.x（集合端点为 v2.0 新增，审单 v2.1，文件通道 v2.2 / v2.4，发货批次与赠品 v2.5，采购 v2.6；其余口径自 v1.4.1 起未变）。
 
 ## 1. 概览
 
@@ -41,7 +41,7 @@ CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同�
 
 ## 3. 权限模型速览
 
-授权是四层里的 API 层：身份（用户或令牌）→ 角色/权限集合 → **权限点**。全站共 23 个权限点：
+授权是四层里的 API 层：身份（用户或令牌）→ 角色/权限集合 → **权限点**。全站共 25 个权限点：
 
 | 权限点 | 含义 |
 |---|---|
@@ -51,6 +51,8 @@ CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同�
 | `catalog.structure` | 管理类目、属性与模板 |
 | `collections.read` | 查看集合（v2.0） |
 | `collections.write` | 创建、编辑集合及其成员与规则（v2.0） |
+| `purchasing.read` | 查看供应商与采购单（v2.6） |
+| `purchasing.write` | 管理供应商与采购单（v2.6；登记到货也可用 inventory.write） |
 | `inventory.read` | 查看库存、台账与仓位 |
 | `inventory.write` | 记库存流水（入库、盘点、出库等） |
 | `inventory.locations` | 管理仓位 |
@@ -74,11 +76,11 @@ CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同�
 | 角色 | 权限 |
 |---|---|
 | `super_admin` | 全部（`*`） |
-| `admin` | 除 `roles.manage` 外的全部 22 个（角色管理保留给 super_admin） |
-| `editor` | catalog.read / catalog.write / catalog.publish / pricing.write / inventory.read / collections.read / collections.write |
-| `warehouse` | catalog.read / inventory.read / inventory.write / orders.read / orders.fulfill |
-| `sync_operator` | catalog.read / inventory.read / orders.read / orders.fulfill / orders.review / customers.read / sync.operate / collections.read |
-| `readonly` | catalog.read / inventory.read / orders.read / collections.read |
+| `admin` | 除 `roles.manage` 外的全部 24 个（角色管理保留给 super_admin） |
+| `editor` | catalog.read / catalog.write / catalog.publish / pricing.write / inventory.read / collections.read / collections.write / purchasing.read / purchasing.write |
+| `warehouse` | catalog.read / inventory.read / inventory.write / orders.read / orders.fulfill / purchasing.read |
+| `sync_operator` | catalog.read / inventory.read / orders.read / orders.fulfill / orders.review / customers.read / sync.operate / collections.read / purchasing.read |
+| `readonly` | catalog.read / inventory.read / orders.read / collections.read / purchasing.read |
 
 权限不足统一回 `403`，`details.missing` 列出所缺权限点。
 
@@ -333,6 +335,23 @@ WooCommerce（v2.3 起）：Woo 没有集合对象，集合落在商品类目里
 | `GET /v1/order-review/summary` | 待审数及按规则类型计数 | orders.read |
 | `POST /v1/order-review/approve` | 批量放行（`orderIds`，`note` 可选；已驳回的也可放行） | orders.review |
 | `POST /v1/order-review/reject` | 批量驳回（`orderIds`，`note` 必填，写入订单时间线） | orders.review |
+
+### 采购（v2.6）
+
+只做单据：供应商档案、采购单、分批到货；不做应付、付款、发票、税务、审批与比价。库存只走台账：采购单**下单**时各行数量记为收货仓的在途（`incoming`）；**到货**按行分批登记，每次一条 `receive` 流水把在途转为在库（若在途被手工调低，差额直接入库）；到货不得超过未到数量（超收先改单）；已下单的单改数量时按差额调整在途，不得低于已到数量；**取消**释放未到部分的在途，已到货保留。状态：`draft` → `ordered` → `partially_received` → `received`，或 `cancelled`。
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `GET /v1/suppliers` | 供应商列表（分页信封；`q`、`includeArchived`） | purchasing.read |
+| `POST /v1/suppliers`、`PATCH /v1/suppliers/{id}` | 建 / 改供应商（编码不可改） | purchasing.write |
+| `POST /v1/suppliers/{id}/archive` / `/restore` | 归档 / 恢复 | purchasing.write |
+| `GET /v1/purchase-orders` | 采购单列表（分页信封；`status`（含 `open`）、`supplierId`、`q`） | purchasing.read |
+| `POST /v1/purchase-orders` | 建草稿（行：`sku`、`quantity`、`unitCost`） | purchasing.write |
+| `GET /v1/purchase-orders/{id}` | 详情（行、已到、未到、到货记录） | purchasing.read |
+| `PATCH /v1/purchase-orders/{id}` | 改单（`lockVersion` 乐观锁；行整体替换） | purchasing.write |
+| `POST /v1/purchase-orders/{id}/order` | 下单（记在途） | purchasing.write |
+| `POST /v1/purchase-orders/{id}/receive` | 登记到货（`lines`：`lineId` 或 `sku` + `quantity`） | purchasing.write 或 inventory.write |
+| `POST /v1/purchase-orders/{id}/cancel` | 取消（释放未到在途） | purchasing.write |
 
 ### 发货：分仓、合单拆单、赠品（v2.5）
 

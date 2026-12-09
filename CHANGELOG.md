@@ -3,6 +3,16 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 2.6.0
+
+- New: **Purchasing** - where stock comes from: suppliers, purchase orders and deliveries. Documents only - no payables, payments, invoices or tax (unit costs are recorded on the order for later reporting).
+  - **Suppliers**: contact details, purchasing currency, default lead time; archive instead of delete.
+  - **Purchase orders**: lines of SKU × quantity × unit cost, a receiving warehouse and an expected date. Draft → ordered → partly received → received, or cancelled; every step audited.
+  - **Stock through the ledger only**: placing the order records its quantities as *incoming* at the receiving warehouse; each delivery (per line, in parts) is a receipt that turns incoming into stock on hand; cancelling releases what has not arrived and keeps what did. A delivery cannot exceed what is still to arrive - change the order first. Changing an ordered quantity adjusts incoming by the difference and cannot go below what arrived.
+  - New permissions `purchasing.read` and `purchasing.write`; on upgrade the editor gets both, the warehouse, sync operator and read-only roles get read. Warehouse staff can record deliveries with their `inventory.write`.
+  - Console: a Purchasing page (purchase orders, suppliers) and a purchase order page with lines, delivery registration and delivery history.
+- API: `/v1/suppliers`, `/v1/purchase-orders` - see [the API guide](docs/api.md); migration `0013_purchasing` runs on start.
+
 ## 2.5.0
 
 - New: **Shipping** page - plan and ship parcels; all local, the orders in your stores are never changed.

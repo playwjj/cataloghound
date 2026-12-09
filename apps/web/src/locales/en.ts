@@ -101,6 +101,11 @@ const en: Record<string, string> = {
   'batch.shipped': 'Shipped',
   'batch.partially_shipped': 'Partly shipped',
   'batch.cancelled': 'Cancelled',
+  'po.draft': 'Draft',
+  'po.ordered': 'Ordered',
+  'po.partially_received': 'Partly received',
+  'po.received': 'Received',
+  'po.cancelled': 'Cancelled',
 };
 
 export default en;

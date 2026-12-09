@@ -1062,3 +1062,75 @@ export class ShippingSuggestionView {
   @ApiProperty(SN) suggestedLocationId: string | null;
   @ApiProperty({ type: [WarehouseOptionView] }) options: WarehouseOptionView[];
 }
+
+// ---------------------------------------------------------------- purchasing
+
+export class SupplierView {
+  @ApiProperty() id: string;
+  @ApiProperty() code: string;
+  @ApiProperty() name: string;
+  @ApiProperty(SN) contactName: string | null;
+  @ApiProperty(SN) email: string | null;
+  @ApiProperty(SN) phone: string | null;
+  @ApiProperty(SN) address: string | null;
+  @ApiProperty() currency: string;
+  @ApiProperty({ type: 'integer', nullable: true }) leadTimeDays: number | null;
+  @ApiProperty(SN) note: string | null;
+  @ApiProperty(DTN) archivedAt: string | null;
+  @ApiProperty(DT) createdAt: string;
+  @ApiProperty(DT) updatedAt: string;
+}
+
+export class PurchaseOrderLineView {
+  @ApiProperty() id: string;
+  @ApiProperty() variantId: string;
+  @ApiProperty() sku: string;
+  @ApiProperty() title: string;
+  @ApiProperty() quantity: number;
+  @ApiProperty() receivedQuantity: number;
+  @ApiProperty({ description: 'Still to arrive (0 once received or cancelled)' }) openQuantity: number;
+  @ApiProperty(SN) unitCost: string | null;
+}
+
+export class PurchaseReceiptView {
+  @ApiProperty() id: string;
+  @ApiProperty(SN) movementId: string | null;
+  @ApiProperty(SN) note: string | null;
+  @ApiProperty(DT) receivedAt: string;
+  @ApiProperty(SN) createdBy: string | null;
+  @ApiProperty({ type: 'array', items: { type: 'object', properties: { lineId: { type: 'string' }, quantity: { type: 'integer' } } } }) lines: Array<{ lineId: string; quantity: number }>;
+}
+
+export class PurchaseOrderView {
+  @ApiProperty() id: string;
+  @ApiProperty({ example: 'PO-261209-001' }) number: string;
+  @ApiProperty({ enum: ['draft', 'ordered', 'partially_received', 'received', 'cancelled'] }) status: string;
+  @ApiProperty({ type: 'object', nullable: true, properties: { id: { type: 'string' }, code: { type: 'string' }, name: { type: 'string' }, currency: { type: 'string' } } }) supplier: unknown;
+  @ApiProperty({ type: 'object', nullable: true, properties: { id: { type: 'string' }, code: { type: 'string' }, name: { type: 'string' } } }) location: unknown;
+  @ApiProperty() currency: string;
+  @ApiProperty({ type: 'string', nullable: true, format: 'date' }) expectedAt: string | null;
+  @ApiProperty(SN) note: string | null;
+  @ApiProperty() lockVersion: number;
+  @ApiProperty({ type: [PurchaseOrderLineView] }) lines: PurchaseOrderLineView[];
+  @ApiProperty(SN) totalCost: string | null;
+  @ApiProperty({ type: [PurchaseReceiptView] }) receipts: PurchaseReceiptView[];
+  @ApiProperty(DTN) orderedAt: string | null;
+  @ApiProperty(DTN) closedAt: string | null;
+  @ApiProperty(SN) createdBy: string | null;
+  @ApiProperty(DT) createdAt: string;
+  @ApiProperty(DT) updatedAt: string;
+}
+
+export class PurchaseOrderListItemView {
+  @ApiProperty() id: string;
+  @ApiProperty() number: string;
+  @ApiProperty() status: string;
+  @ApiProperty({ type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' } } }) supplier: { id: string; name: string };
+  @ApiProperty() locationCode: string;
+  @ApiProperty() currency: string;
+  @ApiProperty() quantity: number;
+  @ApiProperty() receivedQuantity: number;
+  @ApiProperty({ type: 'string', nullable: true, format: 'date' }) expectedAt: string | null;
+  @ApiProperty(DTN) orderedAt: string | null;
+  @ApiProperty(DT) createdAt: string;
+}

@@ -11,6 +11,7 @@ import {
   Key,
   Location,
   Goods,
+  Checked,
   Grid,
   List,
   Picture,
@@ -38,8 +39,12 @@ const pwOpen = ref(false);
 const tfOpen = ref(false);
 const sessionsOpen = ref(false);
 const conflicts = ref(0);
+const held = ref(0);
 
 async function loadSummary() {
+  if (can('orders.review')) {
+    api.get('/order-review/summary').then((s) => (held.value = s.held)).catch(() => {});
+  }
   if (!can('channels.manage') && !can('sync.operate')) return;
   try {
     conflicts.value = (await api.get('/sync/summary')).openConflicts;
@@ -67,6 +72,7 @@ const menu = computed(() =>
     },
     { path: '/jobs', label: t('Jobs'), icon: Files },
     { path: '/orders', label: t('Orders'), icon: ShoppingCart, perm: 'orders.read' },
+    { path: '/orders/review', label: t('Order review'), icon: Checked, perm: 'orders.review', badge: held.value },
     { path: '/customers', label: t('Customers'), icon: Avatar, perm: 'customers.read' },
     { path: '/channels', label: t('Channels'), icon: Connection, any: ['channels.manage', 'sync.operate'] },
     {

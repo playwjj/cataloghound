@@ -446,6 +446,14 @@ export interface OrdersTable {
   location_id: string | null;
   has_unmatched_lines: number;
   inventory_error: string | null;
+  /** The buyer's order note. */
+  note: string | null;
+  /** auto_approved | held | approved | rejected | not_required (v2.1 review gate). */
+  review_status: string;
+  /** JSON: [{ ruleId, type, message }] for the rules the order hit. */
+  review_reasons: string | null;
+  reviewed_at: Date | null;
+  reviewed_by_name: string | null;
   placed_at: Date;
   channel_updated_at: Date;
   created_at: Date;
@@ -602,6 +610,27 @@ export interface CollectionMemberBaselineTable {
   product_id: string;
 }
 
+export interface ReviewRulesTable {
+  id: string;
+  type: string;
+  name: string;
+  enabled: number;
+  params: string;
+  position: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface OrderEventsTable {
+  id: Generated<number>;
+  order_id: string;
+  kind: string;
+  message: string;
+  data: string | null;
+  actor_name: string | null;
+  created_at: Date;
+}
+
 export interface DB {
   users: UsersTable;
   roles: RolesTable;
@@ -652,4 +681,6 @@ export interface DB {
   collection_rules: CollectionRulesTable;
   collection_channels: CollectionChannelsTable;
   collection_member_baseline: CollectionMemberBaselineTable;
+  review_rules: ReviewRulesTable;
+  order_events: OrderEventsTable;
 }

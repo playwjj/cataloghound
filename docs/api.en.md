@@ -3,7 +3,7 @@
 > English version. The [Chinese original](api.md) is canonical.
 > Companion docs: [Proposal](proposal.md), [Architecture and Authorisation](architecture-auth.md), [Deployment and Releases](deployment.en.md), [Outbound Webhooks](webhooks.md)
 
-CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v2.0.x (the collection endpoints are new in v2.0; everything else is unchanged since v1.4.1).
+CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v2.1.x (collection endpoints are new in v2.0, order review in v2.1; everything else is unchanged since v1.4.1).
 
 ## 1. Overview
 
@@ -41,7 +41,7 @@ Each operation in the spec carries one of two extension fields:
 
 ## 3. Permission Model at a Glance
 
-Authorisation is layered: identity (user or token) → role / permission set → **permission points**. There are 22 permission points in total:
+Authorisation is layered: identity (user or token) → role / permission set → **permission points**. There are 23 permission points in total:
 
 | Permission | Meaning |
 |---|---|
@@ -58,6 +58,7 @@ Authorisation is layered: identity (user or token) → role / permission set →
 | `sync.operate` | Trigger sync jobs and resolve conflicts |
 | `orders.read` | View orders pulled from channels |
 | `orders.fulfill` | Mark orders fulfilled and send tracking to the channel |
+| `orders.review` | Review held orders (approve / reject) and manage review rules (v2.1) |
 | `customers.read` | View customers and their contact details |
 | `customers.write` | Edit customer tags and notes |
 | `webhooks.manage` | Manage outbound webhooks |
@@ -73,10 +74,10 @@ Six preset roles (custom roles and combinations can be defined in the console):
 | Role | Permissions |
 |---|---|
 | `super_admin` | Everything (`*`) |
-| `admin` | All 21 except `roles.manage` (role management is reserved to super_admin) |
+| `admin` | All 22 except `roles.manage` (role management is reserved to super_admin) |
 | `editor` | catalog.read / catalog.write / catalog.publish / pricing.write / inventory.read / collections.read / collections.write |
 | `warehouse` | catalog.read / inventory.read / inventory.write / orders.read / orders.fulfill |
-| `sync_operator` | catalog.read / inventory.read / orders.read / orders.fulfill / customers.read / sync.operate / collections.read |
+| `sync_operator` | catalog.read / inventory.read / orders.read / orders.fulfill / orders.review / customers.read / sync.operate / collections.read |
 | `readonly` | catalog.read / inventory.read / orders.read / collections.read |
 
 Insufficient permission always returns `403`, with `details.missing` listing the missing permission points.
@@ -307,12 +308,29 @@ Sync follows the product rules: the library is authoritative; a store-only chang
 
 | Endpoint | Purpose | Permission |
 |---|---|---|
-| `GET /v1/orders` | Order list (paginated envelope) | orders.read |
-| `GET /v1/orders/{id}` | Order detail | orders.read |
-| `POST /v1/orders/{id}/fulfillments` | Fulfil and write tracking back to the channel | orders.fulfill |
+| `GET /v1/orders` | Order list (paginated envelope; filter by `reviewStatus`) | orders.read |
+| `GET /v1/orders/{id}` | Order detail (review status and reasons, `timeline`, buyer `note`) | orders.read |
+| `POST /v1/orders/{id}/fulfillments` | Fulfil and write tracking back to the channel (422 while the order is not released by review) | orders.fulfill |
 | `GET /v1/customers` | Customer list (paginated envelope) | customers.read |
 | `GET /v1/customers/{id}` | Customer detail | customers.read |
 | `PATCH /v1/customers/{id}` | Edit customer tags/notes | customers.write |
+
+### Order review (v2.1)
+
+Each order is checked once against the enabled rules when it is first pulled: hitting any rule makes it `held`, otherwise it is `auto_approved`; orders that arrive already shipped or cancelled are `not_required`; orders that existed before the upgrade are `approved`. Only `auto_approved`, `approved` and `not_required` orders can ship. Review gates shipping only: stock is still reserved when the order is pulled (unchanged) and the channel order is never modified; after rejecting, cancel the order in the store - its stock is released when the cancellation is pulled. With no enabled rules nothing is held.
+
+Rules are fixed types with parameters (no expression language): `amount_over {amount, currency}`, `risk_words {words[], fields[name|address|note|email]}`, `incomplete_address {require[name|address1|city|zip|country|phone], allowNoAddress}`, `duplicate_order {withinHours}` (same buyer, same items within the window), `stock_problem {unmatchedLines, stockErrors, oversold}`, `always_review {connectionIds[], customerIds[], customerTags[]}`.
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `GET /v1/order-review/rules` | Rules (bare array) | orders.review |
+| `POST /v1/order-review/rules` | Create a rule | orders.review |
+| `PATCH /v1/order-review/rules/{id}` | Edit a rule (name, enabled, params, position) | orders.review |
+| `DELETE /v1/order-review/rules/{id}` | Delete a rule (held orders keep their status) | orders.review |
+| `GET /v1/order-review/queue` | Review queue (paginated; `type` groups by rule type, `status=held|rejected`) | orders.review |
+| `GET /v1/order-review/summary` | Held count and counts per rule type | orders.read |
+| `POST /v1/order-review/approve` | Approve in bulk (`orderIds`, optional `note`; rejected orders can be approved too) | orders.review |
+| `POST /v1/order-review/reject` | Reject in bulk (`orderIds`, required `note`, written to the order timeline) | orders.review |
 
 ### Channels and Sync
 

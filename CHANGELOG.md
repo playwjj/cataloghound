@@ -3,6 +3,17 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 2.1.0
+
+- New: **order review** - a local gate between pulling an order and shipping it. Each new order is checked once, when it is first pulled, against review rules you enable; an order that hits a rule is held until someone approves it. With no rules enabled nothing is held, so upgrading changes nothing until you add rules. Orders that existed before the upgrade count as approved; orders that arrive already shipped or cancelled need no review.
+  - Rule types (fixed types with parameters): order total above an amount (per currency); risk words in the recipient, address, buyer note or email; incomplete shipping address; duplicate order (same buyer, same items within a time window); SKU or stock problems (unknown SKU, stock not booked, oversold); always review chosen stores, customers or customer tags.
+  - Review only gates shipping: stock is still reserved when the order is pulled, exactly as before, and the order in the store is never changed. Rejecting records the reason on the order; cancel the order in the store and its stock is released when the cancellation is pulled. A rejected order can still be approved later.
+  - Held and rejected orders cannot be sent for fulfillment (the API answers 422 with the review status).
+  - Console: a new Order review page (held orders grouped by reason, approve or reject in bulk, rules editor); orders show their review status, reasons, the buyer's note and a timeline of review decisions.
+  - New permission `orders.review` (granted to the sync operator role on upgrade; admins have it).
+- Orders now keep the buyer's order note from Shopify (`note`) and WooCommerce (`customer_note`).
+- API: new `/v1/order-review/*` endpoints; orders gain `reviewStatus`, `reviewReasons`, `reviewedAt`, `reviewedBy`, `note`, and the detail a `timeline` - see [the API guide](docs/api.md); migration `0009_order_review` runs on start.
+
 ## 2.0.0
 
 - New: **collections** - merchandising groups defined once in the library and synced to your stores. A product can be in any number of collections; categories stay separate (a rule may refer to a category, but a collection never enters the category tree).

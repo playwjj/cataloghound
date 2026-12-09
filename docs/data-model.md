@@ -55,6 +55,11 @@
 - 对标 Shopify：line_items、fulfillments、transactions、financial_status、fulfillment_status、discount、tax_lines、收货/账单地址。
 - 订单带来源渠道与外部订单号（经映射表关联）；v1 只聚合与状态回传，审单履约 v2 决策。
 
+### 审单（v2.1）
+- 订单上的审单状态（auto_approved / held / approved / rejected / not_required）与拦截原因，独立于渠道的支付/履约状态；只决定能否发货，不改库存口径（拉回即占用不变）、不改渠道订单。
+- ReviewRule：固定类型 + 参数（金额阈值、风险词、地址不完整、重复单、SKU/库存异常、指定一律人工审），不做表达式。
+- OrderEvent：订单时间线（审单拦截、放行、驳回及原因、操作人）。
+
 ### Customer（客户）
 - 对标 Shopify 经典客户对象：姓名、邮箱、电话、地址簿、标签、营销订阅状态。来自各渠道的客户按邮箱/电话做初步归一，保留来源映射。
 

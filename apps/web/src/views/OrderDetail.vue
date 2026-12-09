@@ -6,6 +6,7 @@ import { api, errorText } from '../api';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
+import { decide, reviewLabel, reviewTag } from '../review';
 
 const route = useRoute();
 const o = ref<any>(null);
@@ -69,6 +70,10 @@ async function sendFulfillment() {
 
 const statusTag = (s: string) => (s === 'success' ? 'success' : isInFlight(s) ? 'info' : s === 'cancelled' ? 'warning' : 'danger');
 
+async function review(decision: 'approve' | 'reject') {
+  if (await decide([o.value.id], decision)) await load();
+}
+
 let timer: ReturnType<typeof setTimeout> | null = null;
 async function load() {
   o.value = await api.get(`/orders/${route.params.id}`);
@@ -95,6 +100,21 @@ onMounted(async () => {
         <el-button v-if="o.canFulfill && openLines.length" type="primary" @click="openFulfill">{{ t('Fulfill items') }}</el-button>
       </div>
     </div>
+    <el-alert
+      v-if="o.reviewStatus === 'held' || o.reviewStatus === 'rejected'"
+      :type="o.reviewStatus === 'held' ? 'warning' : 'error'"
+      :closable="false"
+      style="margin-bottom: 12px"
+    >
+      <template #title>
+        {{ o.reviewStatus === 'held' ? t('Held for review: this order cannot ship until it is approved.') : t('Rejected in review: cancel this order in the store, or approve it to ship after all.') }}
+      </template>
+      <div v-for="r in o.reviewReasons" :key="r.ruleId + r.message">{{ r.message }}</div>
+      <div v-if="can('orders.review')" style="margin-top: 8px">
+        <el-button size="small" type="primary" @click="review('approve')">{{ t('Approve') }}</el-button>
+        <el-button v-if="o.reviewStatus === 'held'" size="small" type="danger" plain @click="review('reject')">{{ t('Reject') }}</el-button>
+      </div>
+    </el-alert>
     <el-alert v-if="o.hasUnmatchedLines" type="warning" :closable="false" style="margin-bottom: 12px"
       :title="t('Some lines have a SKU that is not in the library. Their stock is not tracked; add the SKU and pull orders again.')" />
     <el-alert v-if="o.inventoryError" type="error" :closable="false" style="margin-bottom: 12px" :title="o.inventoryError" />
@@ -107,14 +127,19 @@ onMounted(async () => {
         <el-descriptions-item :label="t('Payment')">{{ t(`financial.${o.financialStatus}`) }}</el-descriptions-item>
         <el-descriptions-item :label="t('Fulfillment')">{{ t(`fulfillment.${o.fulfillmentStatus}`) }}</el-descriptions-item>
         <el-descriptions-item :label="t('Stock location')">{{ locName(o.locationId) }}</el-descriptions-item>
+        <el-descriptions-item :label="t('Review')">
+          <el-tag :type="reviewTag(o.reviewStatus)" size="small">{{ reviewLabel(o.reviewStatus) }}</el-tag>
+          <span v-if="o.reviewedBy && o.reviewedBy !== 'review'" class="muted"> {{ o.reviewedBy }}</span>
+        </el-descriptions-item>
         <el-descriptions-item :label="t('Customer')">
           <router-link v-if="o.customer && can('customers.read')" :to="`/customers/${o.customer.id}`">{{ o.customer.displayName }}</router-link>
           <template v-else>{{ o.customerName ?? '—' }}</template>
         </el-descriptions-item>
         <el-descriptions-item :label="t('Email')">{{ o.email ?? '—' }}<template v-if="o.phone"> · {{ o.phone }}</template></el-descriptions-item>
         <el-descriptions-item :label="t('Updated in store')">{{ fmtDate(o.channelUpdatedAt) }}</el-descriptions-item>
+        <el-descriptions-item v-if="o.note" :label="t('Buyer note')" :span="3">{{ o.note }}</el-descriptions-item>
         <el-descriptions-item v-if="o.shippingAddress" :label="t('Ship to')" :span="3">
-          {{ [o.shippingAddress.name, o.shippingAddress.address1, o.shippingAddress.address2, o.shippingAddress.city, o.shippingAddress.province, o.shippingAddress.zip, o.shippingAddress.countryCode].filter(Boolean).join(', ') }}
+          {{ [o.shippingAddress.name, o.shippingAddress.address1, o.shippingAddress.address2, o.shippingAddress.city, o.shippingAddress.province, o.shippingAddress.zip, o.shippingAddress.countryCodeV2 ?? o.shippingAddress.countryCode].filter(Boolean).join(', ') }}
         </el-descriptions-item>
       </el-descriptions>
     </el-card>
@@ -166,6 +191,14 @@ onMounted(async () => {
           <template #default="{ row }"><span v-if="row.error" class="error">{{ row.error }}</span></template>
         </el-table-column>
       </el-table>
+    </el-card>
+
+    <el-card v-if="o.timeline?.length" shadow="never" :header="t('Timeline')" style="margin-top: 16px">
+      <el-timeline>
+        <el-timeline-item v-for="e in o.timeline" :key="e.id" :timestamp="fmtDate(e.createdAt)" :type="e.kind === 'review.held' ? 'warning' : e.kind === 'review.rejected' ? 'danger' : 'success'">
+          {{ e.message }}<span v-if="e.actor && e.actor !== 'review'" class="muted"> · {{ e.actor }}</span>
+        </el-timeline-item>
+      </el-timeline>
     </el-card>
 
     <el-card shadow="never" :header="t('Stock movements')" style="margin-top: 16px">

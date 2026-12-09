@@ -15,6 +15,7 @@ import type { ChannelOrder } from '../channels/model.js';
 import { formatMoney, parseMoney } from '../pricing/money.js';
 import { ChangeFeed, TOPICS } from '../events/change-feed.js';
 import { CustomersService } from './customers.service.js';
+import { ReviewService, type ReviewReason } from './review.js';
 import type { OrderFulfillmentsTable } from '../db/schema.js';
 
 const MAX_DEADLOCK_RETRIES = 5;
@@ -65,6 +66,11 @@ export function orderView(o: OrdersTable & { connection_name?: string; platform?
     locationId: o.location_id,
     hasUnmatchedLines: o.has_unmatched_lines === 1,
     inventoryError: o.inventory_error,
+    note: o.note,
+    reviewStatus: o.review_status as string,
+    reviewReasons: parseJson<ReviewReason[]>(o.review_reasons, []),
+    reviewedAt: o.reviewed_at,
+    reviewedBy: o.reviewed_by_name,
     placedAt: o.placed_at,
     channelUpdatedAt: o.channel_updated_at,
     createdAt: o.created_at,
@@ -119,6 +125,7 @@ export class OrdersService {
     private readonly mappings: MappingsService,
     private readonly customers: CustomersService,
     private readonly feed: ChangeFeed,
+    private readonly review: ReviewService,
   ) {}
 
   private async defaultLocation(executor: Executor, preferred: string | null) {
@@ -204,6 +211,7 @@ export class OrdersService {
       phone: o.phone ?? null,
       customer_id: customerId,
       customer_name: o.customerName,
+      note: o.note ? o.note.slice(0, 5000) : null,
       shipping_address: o.shippingAddress ? JSON.stringify(o.shippingAddress) : null,
       billing_address: o.billingAddress ? JSON.stringify(o.billingAddress) : null,
       has_unmatched_lines: unmatched ? 1 : 0,
@@ -216,7 +224,19 @@ export class OrdersService {
     } else {
       await trx
         .insertInto('orders')
-        .values({ id, connection_id: connectionId, location_id: locationId, inventory_error: null, created_at: now, ...row })
+        .values({
+          id,
+          connection_id: connectionId,
+          location_id: locationId,
+          inventory_error: null,
+          // Decided below, once stock is booked.
+          review_status: 'held',
+          review_reasons: null,
+          reviewed_at: null,
+          reviewed_by_name: null,
+          created_at: now,
+          ...row,
+        })
         .execute();
       await this.mappings.link(connectionId, 'order', id, o.externalId, { synced: true }, trx);
     }
@@ -317,6 +337,8 @@ export class OrdersService {
         ? errors.join('; ').slice(0, 1024)
         : null;
     await trx.updateTable('orders').set({ inventory_error: inventoryError }).where('id', '=', id).execute();
+    // Review once, on arrival (after stock is booked, so stock problems are known).
+    if (!existing) await this.review.reviewNewOrder(trx, id, { cancelled: !!o.cancelledAt, fulfillmentStatus: o.fulfillmentStatus });
     const fulfillmentsChanged = await this.syncFulfillments(trx, id, o.fulfillments ?? []);
     const changed =
       !existing ||
@@ -381,6 +403,7 @@ export class OrdersService {
     financialStatus?: string;
     fulfillmentStatus?: string;
     problems?: boolean;
+    reviewStatus?: string;
     customerId?: string;
     since?: Date;
   }): Promise<Page<ReturnType<typeof orderView>>> {
@@ -389,6 +412,7 @@ export class OrdersService {
     if (q.customerId) query = query.where('orders.customer_id', '=', q.customerId);
     if (q.since) query = query.where('orders.placed_at', '>=', q.since);
     if (q.financialStatus) query = query.where('orders.financial_status', '=', q.financialStatus);
+    if (q.reviewStatus) query = query.where('orders.review_status', '=', q.reviewStatus);
     if (q.fulfillmentStatus) query = query.where('orders.fulfillment_status', '=', q.fulfillmentStatus);
     if (q.problems) {
       query = query.where((eb) =>
@@ -467,6 +491,7 @@ export class OrdersService {
       fulfillments: fulfillments.map(fulfillmentView),
       lineItems: lines.map(lineView),
       movements: movements.map((m) => ({ id: m.id, action: m.action, note: m.note, createdAt: m.created_at })),
+      timeline: await this.review.timeline(id),
     };
   }
 }

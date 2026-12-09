@@ -78,6 +78,11 @@ export const router = createRouter({
           meta: { anyPermission: ['channels.manage', 'sync.operate'] },
         },
         { path: 'orders', component: () => import('./views/Orders.vue'), meta: { permission: 'orders.read' } },
+        {
+          path: 'orders/review',
+          component: () => import('./views/OrderReview.vue'),
+          meta: { permission: 'orders.review' },
+        },
         { path: 'orders/:id', component: () => import('./views/OrderDetail.vue'), meta: { permission: 'orders.read' } },
         { path: 'customers', component: () => import('./views/Customers.vue'), meta: { permission: 'customers.read' } },
         {

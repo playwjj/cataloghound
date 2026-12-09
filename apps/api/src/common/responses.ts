@@ -331,6 +331,12 @@ export class OrderView {
   @ApiProperty(SN) locationId: string | null;
   @ApiProperty() hasUnmatchedLines: boolean;
   @ApiProperty(SN) inventoryError: string | null;
+  @ApiProperty({ ...SN, description: "The buyer's order note" }) note: string | null;
+  @ApiProperty({ enum: ['auto_approved', 'held', 'approved', 'rejected', 'not_required'], description: 'Review gate (v2.1): only auto_approved, approved and not_required orders can ship' })
+  reviewStatus: string;
+  @ApiProperty({ type: () => [ReviewReasonView] }) reviewReasons: ReviewReasonView[];
+  @ApiProperty(DTN) reviewedAt: string | null;
+  @ApiProperty(SN) reviewedBy: string | null;
   @ApiProperty(DT) placedAt: string;
   @ApiProperty(DTN) channelUpdatedAt: string | null;
   @ApiProperty(DT) createdAt: string;
@@ -387,7 +393,17 @@ export class OrderMovementRefView {
   @ApiProperty(DT) createdAt: string;
 }
 
+export class OrderEventView {
+  @ApiProperty() id: number;
+  @ApiProperty({ example: 'review.held' }) kind: string;
+  @ApiProperty() message: string;
+  @ApiPropertyOptional() data?: unknown;
+  @ApiProperty(SN) actor: string | null;
+  @ApiProperty(DT) createdAt: string;
+}
+
 export class OrderDetailView extends OrderView {
+  @ApiProperty({ type: [OrderEventView], description: 'Order timeline (review decisions with reasons)' }) timeline: OrderEventView[];
   @ApiPropertyOptional({ description: 'Whether the console may offer fulfilment for this order (detail reads only)' })
   canFulfill?: boolean;
   @ApiProperty(SN) externalId: string | null;
@@ -889,4 +905,49 @@ export class CollectionChannelView {
   @ApiProperty(DTN) lastSyncedAt: string | null;
   @ApiProperty(SN) lastError: string | null;
   @ApiProperty() openConflicts: number;
+}
+
+// ------------------------------------------------------------- order review
+
+export class ReviewReasonView {
+  @ApiProperty() ruleId: string;
+  @ApiProperty({ enum: ['amount_over', 'risk_words', 'incomplete_address', 'duplicate_order', 'stock_problem', 'always_review'] }) type: string;
+  @ApiProperty() message: string;
+}
+
+export class ReviewRuleView {
+  @ApiProperty() id: string;
+  @ApiProperty({ enum: ['amount_over', 'risk_words', 'incomplete_address', 'duplicate_order', 'stock_problem', 'always_review'] }) type: string;
+  @ApiProperty() name: string;
+  @ApiProperty() enabled: boolean;
+  @ApiProperty({ type: 'object', additionalProperties: true }) params: Record<string, unknown>;
+  @ApiProperty() position: number;
+  @ApiProperty(DT) createdAt: string;
+  @ApiProperty(DT) updatedAt: string;
+}
+
+export class ReviewQueueItemView {
+  @ApiProperty() id: string;
+  @ApiProperty() name: string;
+  @ApiProperty(DT) placedAt: string;
+  @ApiProperty() totalPrice: string;
+  @ApiProperty() currency: string;
+  @ApiProperty(SN) customerName: string | null;
+  @ApiProperty(SN) email: string | null;
+  @ApiProperty({ type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' } } }) connection: { id: string; name: string };
+  @ApiProperty() reviewStatus: string;
+  @ApiProperty({ type: [ReviewReasonView] }) reviewReasons: ReviewReasonView[];
+  @ApiProperty(DTN) reviewedAt: string | null;
+  @ApiProperty(SN) reviewedBy: string | null;
+  @ApiProperty(DTN) cancelledAt: string | null;
+}
+
+export class ReviewSummaryView {
+  @ApiProperty() held: number;
+  @ApiProperty({ type: 'object', additionalProperties: { type: 'integer' }, description: 'Held orders per rule type' }) byType: Record<string, number>;
+}
+
+export class ReviewDecisionView {
+  @ApiProperty() updated: number;
+  @ApiProperty({ enum: ['approved', 'rejected'] }) reviewStatus: string;
 }

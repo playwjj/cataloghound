@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router';
 import { api, type Page } from '../api';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
+import { REVIEW_STATUSES, reviewLabel, reviewTag } from '../review';
 
 const route = useRoute();
 const q = reactive({
@@ -12,6 +13,7 @@ const q = reactive({
   customerId: (route.query.customerId as string) ?? '',
   fulfillmentStatus: (route.query.fulfillmentStatus as string) ?? '',
   problems: route.query.problems === 'true',
+  reviewStatus: (route.query.reviewStatus as string) ?? '',
   page: 1,
   pageSize: 30,
 });
@@ -49,6 +51,9 @@ onMounted(async () => {
         <el-select v-model="q.fulfillmentStatus" :placeholder="t('Fulfillment')" clearable style="width: 160px" @change="search">
           <el-option v-for="s in FULFILLMENT" :key="s" :label="t(`fulfillment.${s}`)" :value="s" />
         </el-select>
+        <el-select v-model="q.reviewStatus" :placeholder="t('Review')" clearable style="width: 150px" @change="search">
+          <el-option v-for="s in REVIEW_STATUSES" :key="s" :label="reviewLabel(s)" :value="s" />
+        </el-select>
         <el-checkbox v-model="q.problems" @change="search">{{ t('Needs attention') }}</el-checkbox>
         <el-tag v-if="q.customerId" closable @close="(q.customerId = ''), search()">{{ t('One customer') }}</el-tag>
       </div>
@@ -72,6 +77,14 @@ onMounted(async () => {
           <template #default="{ row }">
             <el-tag v-if="row.cancelledAt" type="danger" size="small">{{ t('Cancelled') }}</el-tag>
             <el-tag v-else :type="fulfillmentTag(row.fulfillmentStatus)" size="small">{{ t(`fulfillment.${row.fulfillmentStatus}`) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('Review')" width="120">
+          <template #default="{ row }">
+            <el-tooltip v-if="row.reviewReasons?.length" :content="row.reviewReasons.map((r: any) => r.message).join('; ')">
+              <el-tag :type="reviewTag(row.reviewStatus)" size="small">{{ reviewLabel(row.reviewStatus) }}</el-tag>
+            </el-tooltip>
+            <el-tag v-else :type="reviewTag(row.reviewStatus)" size="small">{{ reviewLabel(row.reviewStatus) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column width="150">

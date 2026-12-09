@@ -101,6 +101,7 @@ export function toWooOrder(o: any): ChannelOrder {
     email: o.billing?.email || null,
     phone: o.billing?.phone || null,
     customerName: name,
+    note: o.customer_note || null,
     shippingAddress: wooAddress(ship),
     billingAddress: wooAddress(o.billing ?? {}),
     customer:

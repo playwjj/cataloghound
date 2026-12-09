@@ -3,7 +3,7 @@
 > English version: [API Guide](api.en.md)（中文版为准）
 > 配套：[总体提案](proposal.md)、[架构与授权设计](architecture-auth.md)、[部署与发布](deployment.md)、[出站 Webhook](webhooks.md)
 
-CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同一套 REST API，第三方系统（自研商城、ERP、脚本）也用这套 API 对接。本文是给人看的接入说明——认证、权限、分页、错误与幂等口径都在这里定死；逐端点的请求/响应字段以实例自带的在线 OpenAPI 为准。本文口径对应 v2.0.x（集合端点为 v2.0 新增；其余口径自 v1.4.1 起未变）。
+CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同一套 REST API，第三方系统（自研商城、ERP、脚本）也用这套 API 对接。本文是给人看的接入说明——认证、权限、分页、错误与幂等口径都在这里定死；逐端点的请求/响应字段以实例自带的在线 OpenAPI 为准。本文口径对应 v2.1.x（集合端点为 v2.0 新增，审单端点为 v2.1 新增；其余口径自 v1.4.1 起未变）。
 
 ## 1. 概览
 
@@ -41,7 +41,7 @@ CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同�
 
 ## 3. 权限模型速览
 
-授权是四层里的 API 层：身份（用户或令牌）→ 角色/权限集合 → **权限点**。全站共 22 个权限点：
+授权是四层里的 API 层：身份（用户或令牌）→ 角色/权限集合 → **权限点**。全站共 23 个权限点：
 
 | 权限点 | 含义 |
 |---|---|
@@ -58,6 +58,7 @@ CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同�
 | `sync.operate` | 触发同步任务、处理同步冲突 |
 | `orders.read` | 查看从渠道拉回的订单 |
 | `orders.fulfill` | 标记发货并把运单回传渠道 |
+| `orders.review` | 审单：放行/驳回被拦截的订单、管理审单规则（v2.1） |
 | `customers.read` | 查看客户及其联系方式 |
 | `customers.write` | 编辑客户标签与备注 |
 | `webhooks.manage` | 管理出站 Webhook |
@@ -73,10 +74,10 @@ CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同�
 | 角色 | 权限 |
 |---|---|
 | `super_admin` | 全部（`*`） |
-| `admin` | 除 `roles.manage` 外的全部 21 个（角色管理保留给 super_admin） |
+| `admin` | 除 `roles.manage` 外的全部 22 个（角色管理保留给 super_admin） |
 | `editor` | catalog.read / catalog.write / catalog.publish / pricing.write / inventory.read / collections.read / collections.write |
 | `warehouse` | catalog.read / inventory.read / inventory.write / orders.read / orders.fulfill |
-| `sync_operator` | catalog.read / inventory.read / orders.read / orders.fulfill / customers.read / sync.operate / collections.read |
+| `sync_operator` | catalog.read / inventory.read / orders.read / orders.fulfill / orders.review / customers.read / sync.operate / collections.read |
 | `readonly` | catalog.read / inventory.read / orders.read / collections.read |
 
 权限不足统一回 `403`，`details.missing` 列出所缺权限点。
@@ -307,12 +308,29 @@ CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同�
 
 | 端点 | 用途 | 权限 |
 |---|---|---|
-| `GET /v1/orders` | 订单列表（分页信封） | orders.read |
-| `GET /v1/orders/{id}` | 订单详情 | orders.read |
-| `POST /v1/orders/{id}/fulfillments` | 发货并回传渠道 | orders.fulfill |
+| `GET /v1/orders` | 订单列表（分页信封；`reviewStatus` 可过滤审单状态） | orders.read |
+| `GET /v1/orders/{id}` | 订单详情（含审单状态、拦截原因、`timeline` 时间线、买家留言 `note`） | orders.read |
+| `POST /v1/orders/{id}/fulfillments` | 发货并回传渠道（审单未放行的订单回 422） | orders.fulfill |
 | `GET /v1/customers` | 客户列表（分页信封） | customers.read |
 | `GET /v1/customers/{id}` | 客户详情 | customers.read |
 | `PATCH /v1/customers/{id}` | 改客户标签/备注 | customers.write |
+
+### 审单（v2.1）
+
+订单首次拉回时按已启用的规则检查一次：命中任一规则 → `held`（待审），否则 `auto_approved`；拉回时已发货或已取消的订单为 `not_required`；升级前已有的订单为 `approved`。只有 `auto_approved` / `approved` / `not_required` 可发货。审单只卡发货：库存仍在拉回时占用（口径不变），不改渠道订单；驳回后请到店铺后台取消，取消拉回后库存自动释放。没有启用的规则时不拦截任何订单。
+
+规则是固定类型 + 参数（不做表达式）：`amount_over {amount, currency}`、`risk_words {words[], fields[name|address|note|email]}`、`incomplete_address {require[name|address1|city|zip|country|phone], allowNoAddress}`、`duplicate_order {withinHours}`（同一买家在时间窗内下同样商品）、`stock_problem {unmatchedLines, stockErrors, oversold}`、`always_review {connectionIds[], customerIds[], customerTags[]}`。
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `GET /v1/order-review/rules` | 规则列表（裸数组） | orders.review |
+| `POST /v1/order-review/rules` | 新建规则 | orders.review |
+| `PATCH /v1/order-review/rules/{id}` | 改规则（名称、启用、参数、顺序） | orders.review |
+| `DELETE /v1/order-review/rules/{id}` | 删规则（已拦截订单不变） | orders.review |
+| `GET /v1/order-review/queue` | 待审队列（分页信封；`type` 按规则类型分组，`status=held|rejected`） | orders.review |
+| `GET /v1/order-review/summary` | 待审数及按规则类型计数 | orders.read |
+| `POST /v1/order-review/approve` | 批量放行（`orderIds`，`note` 可选；已驳回的也可放行） | orders.review |
+| `POST /v1/order-review/reject` | 批量驳回（`orderIds`，`note` 必填，写入订单时间线） | orders.review |
 
 ### 渠道与同步
 

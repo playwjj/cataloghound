@@ -13,6 +13,7 @@ export const PERMISSIONS = {
   'sync.operate': 'Trigger sync jobs and resolve conflicts',
   'orders.read': 'View orders pulled from channels',
   'orders.fulfill': 'Mark orders fulfilled and send tracking to the channel',
+  'orders.review': 'Review held orders (approve or reject) and manage review rules',
   'customers.read': 'View customers and their contact details',
   'customers.write': 'Edit customer tags and notes',
   'webhooks.manage': 'Manage outbound webhooks',
@@ -63,7 +64,7 @@ export const PRESET_ROLES: Array<{
     code: 'sync_operator',
     name: 'Sync operator',
     description: 'Triggers sync and resolves conflicts; cannot edit product data',
-    permissions: ['catalog.read', 'inventory.read', 'sync.operate', 'orders.read', 'orders.fulfill', 'customers.read', 'collections.read'],
+    permissions: ['catalog.read', 'inventory.read', 'sync.operate', 'orders.read', 'orders.fulfill', 'orders.review', 'customers.read', 'collections.read'],
   },
   {
     code: 'readonly',

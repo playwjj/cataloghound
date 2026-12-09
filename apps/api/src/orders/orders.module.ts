@@ -1,7 +1,7 @@
-import { Body, Controller, Get, Inject, Module, Param, Patch, Query } from '@nestjs/common';
-import { ApiOkResponse, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Module, Param, Patch, Post, Query } from '@nestjs/common';
+import { ApiCreatedResponse, ApiNoContentResponse, ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
 import { can, CurrentActor, type Actor } from '../auth/actor.js';
 import { RequirePermissions } from '../auth/decorators.js';
 import { AdapterRegistry } from '../channels/adapters.js';
@@ -9,7 +9,18 @@ import { ChannelsModule } from '../channels/channels.module.js';
 import { PageQuery } from '../common/pagination.js';
 import { DATABASE, type Database } from '../db/database.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
-import { ApiErrorResponses, CustomerView, OrderDetailView, OrderView, PageDto } from '../common/responses.js';
+import {
+  ApiErrorResponses,
+  CustomerView,
+  OrderDetailView,
+  OrderView,
+  PageDto,
+  ReviewDecisionView,
+  ReviewQueueItemView,
+  ReviewRuleView,
+  ReviewSummaryView,
+} from '../common/responses.js';
+import { REVIEW_STATUSES, RULE_TYPES, ReviewService, SHIPPABLE } from './review.js';
 import { CustomersService } from './customers.service.js';
 import { OrdersService } from './orders.service.js';
 
@@ -26,6 +37,7 @@ class OrderQuery extends PageQuery {
   @Transform(toBoolean)
   @IsBoolean()
   problems?: boolean;
+  @ApiPropertyOptional({ enum: REVIEW_STATUSES }) @IsOptional() @IsIn(REVIEW_STATUSES) reviewStatus?: string;
 }
 
 class CustomerQuery extends PageQuery {
@@ -73,7 +85,8 @@ export class OrdersController {
       ...o,
       // Customer contact details beyond what the order itself carries need customers.read.
       customer: o.customer && !can(actor, 'customers.read') ? { id: o.customer.id, displayName: o.customer.displayName } : o.customer,
-      canFulfill: can(actor, 'orders.fulfill') && supports && c?.status === 'active' && !c.archived_at && !o.cancelledAt && open,
+      canFulfill:
+        can(actor, 'orders.fulfill') && supports && c?.status === 'active' && !c.archived_at && !o.cancelledAt && open && SHIPPABLE.includes(o.reviewStatus),
     };
   }
 }
@@ -106,11 +119,114 @@ export class CustomersController {
   }
 }
 
+class ReviewRuleDto {
+  @ApiProperty({ enum: RULE_TYPES }) @IsIn(RULE_TYPES) type: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120) name?: string;
+  @ApiPropertyOptional({ default: true }) @IsOptional() @IsBoolean() enabled?: boolean;
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: true,
+    description:
+      'amount_over {amount, currency}; risk_words {words[], fields[name|address|note|email]}; incomplete_address {require[name|address1|city|zip|country|phone], allowNoAddress}; duplicate_order {withinHours}; stock_problem {unmatchedLines, stockErrors, oversold}; always_review {connectionIds[], customerIds[], customerTags[]}',
+  })
+  @IsOptional()
+  @IsObject()
+  params?: Record<string, unknown>;
+}
+
+class UpdateReviewRuleDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120) name?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() enabled?: boolean;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true }) @IsOptional() @IsObject() params?: Record<string, unknown>;
+  @ApiPropertyOptional() @IsOptional() @IsInt() position?: number;
+}
+
+class ReviewQueueQuery extends PageQuery {
+  @ApiPropertyOptional({ enum: RULE_TYPES, description: 'Only orders held by this rule type' }) @IsOptional() @IsIn(RULE_TYPES) type?: string;
+  @ApiPropertyOptional({ enum: ['held', 'rejected'], default: 'held' }) @IsOptional() @IsIn(['held', 'rejected']) status?: string;
+}
+
+class ReviewDecisionDto {
+  @ApiProperty({ type: [String] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @IsString({ each: true }) orderIds: string[];
+  @ApiPropertyOptional({ description: 'Required when rejecting; written to the order timeline' }) @IsOptional() @IsString() @MaxLength(900) note?: string;
+}
+
+/**
+ * Order review (v2.1): orders held by review rules wait here before they may
+ * ship. Approving releases them to shipping; rejecting records why (cancel the
+ * order in the store - stock is released when the cancellation is pulled).
+ */
+@ApiTags('order review')
+@ApiErrorResponses()
+@Controller('order-review')
+export class ReviewController {
+  constructor(private readonly review: ReviewService) {}
+
+  @Get('rules')
+  @RequirePermissions('orders.review')
+  @ApiOkResponse({ type: [ReviewRuleView] })
+  rules() {
+    return this.review.listRules();
+  }
+
+  @Post('rules')
+  @RequirePermissions('orders.review')
+  @ApiCreatedResponse({ type: ReviewRuleView })
+  createRule(@CurrentActor() actor: Actor, @Body() dto: ReviewRuleDto) {
+    return this.review.createRule(actor, dto);
+  }
+
+  @Patch('rules/:id')
+  @RequirePermissions('orders.review')
+  @ApiOkResponse({ type: ReviewRuleView })
+  updateRule(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: UpdateReviewRuleDto) {
+    return this.review.updateRule(actor, id, dto);
+  }
+
+  @Delete('rules/:id')
+  @HttpCode(204)
+  @RequirePermissions('orders.review')
+  @ApiNoContentResponse()
+  async deleteRule(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    await this.review.deleteRule(actor, id);
+  }
+
+  @Get('queue')
+  @RequirePermissions('orders.review')
+  @ApiOkResponse({ type: PageDto(ReviewQueueItemView, 'ReviewQueuePage') })
+  queue(@Query() q: ReviewQueueQuery) {
+    return this.review.queue(q);
+  }
+
+  @Get('summary')
+  @RequirePermissions('orders.read')
+  @ApiOkResponse({ type: ReviewSummaryView })
+  summary() {
+    return this.review.summary();
+  }
+
+  @Post('approve')
+  @HttpCode(200)
+  @RequirePermissions('orders.review')
+  @ApiOkResponse({ type: ReviewDecisionView })
+  approve(@CurrentActor() actor: Actor, @Body() dto: ReviewDecisionDto) {
+    return this.review.decide(actor, dto.orderIds, 'approve', dto.note);
+  }
+
+  @Post('reject')
+  @HttpCode(200)
+  @RequirePermissions('orders.review')
+  @ApiOkResponse({ type: ReviewDecisionView })
+  reject(@CurrentActor() actor: Actor, @Body() dto: ReviewDecisionDto) {
+    return this.review.decide(actor, dto.orderIds, 'reject', dto.note);
+  }
+}
+
 @Module({
   imports: [InventoryModule, ChannelsModule],
-  controllers: [OrdersController, CustomersController],
-  providers: [OrdersService, CustomersService],
-  exports: [OrdersService, CustomersService],
+  controllers: [OrdersController, CustomersController, ReviewController],
+  providers: [OrdersService, CustomersService, ReviewService],
+  exports: [OrdersService, CustomersService, ReviewService],
 })
 export class OrdersModule {}
 

@@ -143,6 +143,8 @@ export interface ChannelOrder {
   email: string | null;
   phone?: string | null;
   customerName: string | null;
+  /** The buyer's order note, when the channel has one. */
+  note?: string | null;
   shippingAddress: Address | null;
   billingAddress?: Address | null;
   /** The buyer as the channel knows them; null for guests without contact data or without customer-data access. */

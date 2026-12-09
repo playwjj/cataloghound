@@ -11,6 +11,7 @@ import { DATABASE, type Database } from '../db/database.js';
 import { JobsService } from '../jobs/jobs.service.js';
 import { JobDeferred, PermanentJobError, type JobContext, type JobHandler } from '../jobs/jobs.types.js';
 import { fulfillmentView, OrdersService } from '../orders/orders.service.js';
+import { SHIPPABLE } from '../orders/review.js';
 import { SyncBase } from './sync-base.js';
 import { SYNC_JOB } from './sync-jobs.js';
 
@@ -76,6 +77,14 @@ export class FulfillmentsService {
     const order = await this.db.selectFrom('orders').selectAll().where('id', '=', orderId).executeTakeFirst();
     if (!order) throw notFound('Order');
     if (order.cancelled_at) throw invalid('The order is cancelled');
+    if (!SHIPPABLE.includes(order.review_status)) {
+      throw invalid(
+        order.review_status === 'rejected'
+          ? 'The order was rejected in review; approve it before shipping'
+          : 'The order is waiting for review; approve it before shipping',
+        { reviewStatus: order.review_status },
+      );
+    }
     const conn = await this.db.selectFrom('channel_connections').selectAll().where('id', '=', order.connection_id).executeTakeFirstOrThrow();
     if (!(await this.base.connections.canSee(actor, conn.id))) throw notFound('Order');
     if (conn.archived_at || conn.status !== 'active') throw invalid('The store connection is not active');

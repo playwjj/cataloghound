@@ -54,7 +54,7 @@ const LEVELS_FIELDS = `inventoryLevels(first: 25) { nodes { location { id } quan
 
 const ADDRESS_FIELDS = 'name firstName lastName company address1 address2 city province provinceCode zip countryCodeV2 phone';
 
-const ORDER_FIELDS = (pii: boolean) => `id name createdAt updatedAt cancelledAt currencyCode
+const ORDER_FIELDS = (pii: boolean) => `id name note createdAt updatedAt cancelledAt currencyCode
   displayFinancialStatus displayFulfillmentStatus
   subtotalPriceSet { shopMoney { amount } }
   totalDiscountsSet { shopMoney { amount } }
@@ -203,6 +203,7 @@ export function toChannelOrder(o: any): ChannelOrder {
     email: o.email ?? c?.email ?? null,
     phone: o.phone ?? c?.phone ?? null,
     customerName: c?.displayName ?? addr?.name ?? null,
+    note: o.note ?? null,
     shippingAddress: toAddress(addr),
     billingAddress: toAddress(o.billingAddress),
     customer:

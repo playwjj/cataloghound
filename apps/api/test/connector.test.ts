@@ -184,3 +184,62 @@ describe('the reference WooCommerce connector', () => {
     assert.deepEqual(woo.members(term.id), [101]);
   });
 });
+
+describe('idempotency and retries', () => {
+  it('replays a write retried with the same key; a new key writes again', async () => {
+    let upserts = 0;
+    const client = new FakeClient();
+    const orig = client.upsertProduct.bind(client);
+    client.upsertProduct = async (p: any, id: string | null) => (upserts++, orig(p, id));
+    const endpoint = await listen(connectorHandler({ client, secret: SECRET, describe: { platform: 'fakeshop', displayName: 'Fake', capabilities: ['product.push'], comparableFields: [] } }));
+    const product = { title: 'Replay', descriptionHtml: '', vendor: null, productType: null, status: 'active', tags: [], options: [{ name: 'Size', values: ['S'] }], variants: [{ sku: 'REPLAY-S', price: '1.00', compareAtPrice: null, barcode: null, weightGrams: null, optionValues: { Size: 'S' } }], images: [] };
+    const post = (key: string) =>
+      fetch(`${endpoint}/chp/v1/products.upsert`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${SECRET}`, 'content-type': 'application/json', 'idempotency-key': key },
+        body: JSON.stringify({ product, externalId: null }),
+      }).then(async (r) => ({ status: r.status, body: (await r.json()) as any }));
+    const [a, b] = await Promise.all([post('k1'), post('k1')]);
+    const c = await post('k1');
+    assert.equal(upserts, 1, 'concurrent and later replays reach the platform once');
+    assert.equal(a.status, 200);
+    assert.deepEqual(b.body, a.body);
+    assert.deepEqual(c.body, a.body);
+    await post('k2');
+    assert.equal(upserts, 2, 'a new key is a new write');
+  });
+
+  it('retries temporary failures and fails at once on a refused secret', async () => {
+    let calls = 0;
+    const flaky = await listen((req, res) => {
+      calls++;
+      if (calls <= 2) {
+        res.writeHead(calls === 1 ? 503 : 429, { 'content-type': 'application/json' }).end('{"error":{"code":"unavailable","message":"busy"}}');
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' }).end('[{"id":"L1","name":"Main"}]');
+    });
+    const { RemoteClient } = await import('../src/channels/remote-connector.js');
+    const describe = JSON.stringify({ protocol: '1', platform: 'x', displayName: 'X', capabilities: [], comparableFields: [] });
+    const env = { fetch, log: () => undefined, store: { get: async () => null, set: async () => undefined } } as any;
+    const ok = new RemoteClient({ settings: { endpoint: flaky, describe }, credentials: { secret: 's' }, connectionId: 'c' }, env);
+    assert.deepEqual(await ok.listLocations(), [{ id: 'L1', name: 'Main' }]);
+    assert.equal(calls, 3);
+
+    let denied = 0;
+    const refusing = await listen((req, res) => {
+      denied++;
+      res.writeHead(401, { 'content-type': 'application/json' }).end('{"error":{"code":"unauthorized","message":"Bad connector secret"}}');
+    });
+    const bad = new RemoteClient({ settings: { endpoint: refusing, describe }, credentials: { secret: 's' }, connectionId: 'c' }, env);
+    await assert.rejects(bad.listLocations(), (e: any) => e.name === 'PermanentJobError' || /refused/.test(e.message));
+    assert.equal(denied, 1);
+  });
+
+  it('the reference connector refuses to start without a writable state file', () => {
+    assert.throws(
+      () => wooConnector({ CONNECTOR_SECRET: SECRET, CONNECTOR_STATE_FILE: '/proc/no-such-dir/state.json' }),
+      /Cannot write the connector state file/,
+    );
+  });
+});

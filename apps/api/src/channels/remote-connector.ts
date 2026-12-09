@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { PermanentJobError } from '../jobs/jobs.types.js';
 import type { ChannelAdapter, ConnectionConfig, TestResult } from './adapter.js';
 import { networkFailure } from './adapter.js';
@@ -39,8 +39,9 @@ async function call<T>(
 ): Promise<T> {
   const write = WRITE_OPERATIONS.includes(op as Operation);
   const json = body === undefined ? undefined : JSON.stringify(body);
-  // Stable across retries of the same change, so a connector can drop duplicates.
-  const key = write ? createHash('sha256').update(`${config.connectionId ?? ''}|${op}|${json ?? ''}`).digest('hex') : null;
+  // One key per call, kept across its retries: a connector replays a retried
+  // write, while a later write with the same content is a new change.
+  const key = write ? randomUUID() : null;
   for (let attempt = 1; ; attempt++) {
     let res: Response;
     try {

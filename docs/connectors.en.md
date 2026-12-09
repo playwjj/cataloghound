@@ -16,7 +16,7 @@ CatalogHound has Shopify, WooCommerce, the file channel and the manual store bui
 
 - `GET {endpoint}/chp/v1/describe` -> the connector's self-description (protocol version, platform, capabilities, comparable fields, collection capabilities);
 - `POST {endpoint}/chp/v1/{operation}`, JSON request and response.
-- Headers: `Authorization: Bearer <connector secret>` (the secret entered on the connection, same as in the connector), `CatalogHound-Protocol: 1`, `CatalogHound-Connection: <connection id>`; writes also carry an `Idempotency-Key` that stays the same when the same change is retried (connectors should drop duplicates by it).
+- Headers: `Authorization: Bearer <connector secret>` (the secret entered on the connection, same as in the connector), `CatalogHound-Protocol: 1`, `CatalogHound-Connection: <connection id>`; writes also carry an `Idempotency-Key`: a new key per call, kept by that call's retries. A connector that sees a key it has already handled should **replay the first result** without writing to the platform again (keep keys at least 24 hours); the same content under a new key is a new write (for example overwriting a channel-side change) and must be performed. Temporary failures (429 / 5xx) and authentication failures are not replayed. `serveConnector` does this for you.
 - A connector whose `describe.protocol` major version is not 1 is refused.
 
 ### Capabilities
@@ -71,7 +71,7 @@ Connectors push no business data; they can only **report changes**: `POST /v1/ch
 - [ ] stock: pushed per location; compare-and-set conflicts are retried;
 - [ ] orders: pulled (including cancellations and partial shipments); after a shipment write-back the channel status agrees;
 - [ ] collections (if declared): members-synced and rules-synced landing, taking over opens no conflicts, objects not taken over are never read or written;
-- [ ] retrying the same write creates no duplicate (idempotency key);
+- [ ] a write replayed with the same idempotency key returns the first result without writing again; the same content under a new key is written;
 - [ ] on 5xx / 429 the job succeeds after retrying; on 401 it fails at once.
 
 ## Reference connector: WooCommerce
@@ -84,7 +84,7 @@ WOO_SITE_URL=https://shop.example.com WOO_CONSUMER_KEY=ck_… WOO_CONSUMER_SECRE
 CONNECTOR_PORT=8790 node dist/connectors/woocommerce.js
 ```
 
-From the image: `docker run -e CONNECTOR_SECRET=… -e WOO_SITE_URL=… -e WOO_CONSUMER_KEY=… -e WOO_CONSUMER_SECRET=… -p 8790:8790 --entrypoint node passport888/cataloghound dist/connectors/woocommerce.js` (mount a volume for the state file and point `CONNECTOR_STATE_FILE` at it).
+From the image: `docker run -e CONNECTOR_SECRET=… -e WOO_SITE_URL=… -e WOO_CONSUMER_KEY=… -e WOO_CONSUMER_SECRET=… -p 8790:8790 --entrypoint node passport888/cataloghound dist/connectors/woocommerce.js` (the state file goes to the image's writable volume `/data/connector/` by default - mount `/data` to keep it - or wherever `CONNECTOR_STATE_FILE` says; the connector checks at start that it can write it and exits with a message if not).
 
 In CatalogHound create a connection on the "Connector" platform with the connector's address and the same secret; after testing it, it works like a built-in channel. For orders pulled at once (optional) give the connector `CATALOGHOUND_URL`, `CATALOGHOUND_TOKEN` (`sync.operate`), `CATALOGHOUND_CONNECTION_ID` and `WOO_WEBHOOK_SECRET`, and point a WooCommerce "Order updated" webhook at `{connector}/woo-webhook`.
 

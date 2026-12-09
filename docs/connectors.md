@@ -16,7 +16,7 @@ CatalogHound 内置 Shopify、WooCommerce、文件通道与手工店。其他平
 
 - `GET {endpoint}/chp/v1/describe` → 连接器自述（协议版本、平台、能力、可比较字段、集合能力）；
 - `POST {endpoint}/chp/v1/{operation}`，请求与响应均为 JSON。
-- 请求头：`Authorization: Bearer <连接器密钥>`（连接上填写的密钥，与连接器配置一致）、`CatalogHound-Protocol: 1`、`CatalogHound-Connection: <连接 id>`；写操作另带 `Idempotency-Key`（同一变更的重试保持不变，连接器应据此去重）。
+- 请求头：`Authorization: Bearer <连接器密钥>`（连接上填写的密钥，与连接器配置一致）、`CatalogHound-Protocol: 1`、`CatalogHound-Connection: <连接 id>`；写操作另带 `Idempotency-Key`：每次调用一个新键，该调用的重试沿用同一键。连接器收到已处理过的键时应**回放首次结果**而不再写平台（至少保留 24 小时）；内容相同但键不同的是新的写入（例如覆盖渠道侧改动），必须真正执行。临时失败（429 / 5xx）与鉴权失败不回放。`serveConnector` 已内置此行为。
 - 主版本不同（`describe.protocol` 的主版本 ≠ 1）时 CatalogHound 拒绝该连接器。
 
 ### 能力（capabilities）
@@ -71,7 +71,7 @@ CatalogHound 内置 Shopify、WooCommerce、文件通道与手工店。其他平
 - [ ] 库存：按地点推送、比较后设置的冲突重试；
 - [ ] 订单：拉取（含取消、部分发货）、发货回传后渠道状态一致；
 - [ ] 集合（若声明）：物化 / 规则两种落地、接管零冲突、未接管对象未被读写；
-- [ ] 重试同一写请求不产生重复（幂等键）；
+- [ ] 同一幂等键重放写请求返回首次结果、不再写平台；新键的相同内容照常写入；
 - [ ] 5xx / 429 时任务重试后成功，401 时任务直接失败。
 
 ## 参考连接器：WooCommerce
@@ -84,7 +84,7 @@ WOO_SITE_URL=https://shop.example.com WOO_CONSUMER_KEY=ck_… WOO_CONSUMER_SECRE
 CONNECTOR_PORT=8790 node dist/connectors/woocommerce.js
 ```
 
-用镜像运行：`docker run -e CONNECTOR_SECRET=… -e WOO_SITE_URL=… -e WOO_CONSUMER_KEY=… -e WOO_CONSUMER_SECRET=… -p 8790:8790 --entrypoint node passport888/cataloghound dist/connectors/woocommerce.js`（状态文件请挂卷并用 `CONNECTOR_STATE_FILE` 指向它）。
+用镜像运行：`docker run -e CONNECTOR_SECRET=… -e WOO_SITE_URL=… -e WOO_CONSUMER_KEY=… -e WOO_CONSUMER_SECRET=… -p 8790:8790 --entrypoint node passport888/cataloghound dist/connectors/woocommerce.js`（状态文件默认写在镜像的可写卷 `/data/connector/`，需持久化时挂卷 `/data`；也可用 `CONNECTOR_STATE_FILE` 指定。连接器启动时检查状态文件可写，不可写即退出并提示）。
 
 在 CatalogHound 新建连接，平台选「Connector」，填连接器地址与同一密钥，测试连接后即可像内置渠道一样使用。新订单即时拉取（可选）：给连接器配置 `CATALOGHOUND_URL`、`CATALOGHOUND_TOKEN`（`sync.operate`）、`CATALOGHOUND_CONNECTION_ID` 与 `WOO_WEBHOOK_SECRET`，并把 WooCommerce「订单更新」webhook 指向 `{连接器}/woo-webhook`。
 

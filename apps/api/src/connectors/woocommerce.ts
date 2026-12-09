@@ -12,13 +12,15 @@
  *   WOO_SITE_URL          https://shop.example.com
  *   WOO_CONSUMER_KEY / WOO_CONSUMER_SECRET   WooCommerce REST API keys (Read/Write)
  *   WOO_WEIGHT_UNIT       kg (default) | g | lbs | oz - as in WooCommerce settings
- *   CONNECTOR_STATE_FILE  where the connector keeps its small state (default ./woo-connector-state.json)
+ *   CONNECTOR_STATE_FILE  where the connector keeps its small state (default /data/connector/woo-connector-state.json
+ *                         when /data is writable, as in the image; otherwise ./woo-connector-state.json). Checked at start.
  * Optional, to have new orders pulled at once (WooCommerce webhook -> event):
  *   CATALOGHOUND_URL, CATALOGHOUND_TOKEN (API token with sync.operate), CATALOGHOUND_CONNECTION_ID,
  *   WOO_WEBHOOK_SECRET    the secret of a WooCommerce "Order updated" webhook pointed at {connector}/woo-webhook
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { connectorHandler } from '../channels/connector-server.js';
@@ -39,6 +41,33 @@ export interface WooConnectorEnv {
   WOO_WEBHOOK_SECRET?: string;
 }
 
+/** Where the state lives: the given file, else the image's writable /data volume, else the working directory. */
+export function stateFile(given?: string) {
+  if (given) return given;
+  try {
+    accessSync('/data', constants.W_OK);
+    return '/data/connector/woo-connector-state.json';
+  } catch {
+    return './woo-connector-state.json';
+  }
+}
+
+/** Fail at start, not halfway through a collection, when the state cannot be written. */
+export function checkWritable(path: string) {
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    let current = '{}';
+    try {
+      current = readFileSync(path, 'utf8');
+    } catch {
+      /* new file */
+    }
+    writeFileSync(path, current);
+  } catch (e) {
+    throw new Error(`Cannot write the connector state file ${path} (${(e as Error).message}); set CONNECTOR_STATE_FILE to a writable path or mount a volume`);
+  }
+}
+
 /** A file-backed key/value store for the connector's own state (e.g. the collections root id). */
 function fileStore(path: string) {
   const read = (): Record<string, string> => {
@@ -57,6 +86,8 @@ function fileStore(path: string) {
 /** The connector's request handler (exported for tests: give it a fetch that reaches a test store). */
 export function wooConnector(env: WooConnectorEnv, fetchImpl: typeof fetch = fetch) {
   if (!env.CONNECTOR_SECRET || env.CONNECTOR_SECRET.length < 16) throw new Error('Set CONNECTOR_SECRET (at least 16 characters)');
+  const state = stateFile(env.CONNECTOR_STATE_FILE);
+  checkWritable(state);
   const config = {
     settings: { siteUrl: env.WOO_SITE_URL ?? '', weightUnit: env.WOO_WEIGHT_UNIT ?? 'kg' },
     credentials: { consumerKey: env.WOO_CONSUMER_KEY ?? '', consumerSecret: env.WOO_CONSUMER_SECRET ?? '' },
@@ -65,7 +96,7 @@ export function wooConnector(env: WooConnectorEnv, fetchImpl: typeof fetch = fet
   const client = new WooClient(config, {
     fetch: fetchImpl,
     log: (level, message) => console.log(`[${level}] ${message}`),
-    store: fileStore(env.CONNECTOR_STATE_FILE ?? './woo-connector-state.json'),
+    store: fileStore(state),
   });
   const protocol = connectorHandler({
     client,

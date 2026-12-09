@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import type { ChannelClient } from './model.js';
-import { PROTOCOL_PATH, PROTOCOL_VERSION, type Describe, type Operation } from './connector-protocol.js';
+import { PROTOCOL_PATH, PROTOCOL_VERSION, WRITE_OPERATIONS, type Describe, type Operation } from './connector-protocol.js';
 
 /**
  * Connector kit (v2.7): serve any ChannelClient - the interface built-in
@@ -81,6 +81,30 @@ export function connectorHandler(opts: ConnectorOptions) {
     'collections.delete': async (b) => (await col().deleteCollection(b.externalId), {}),
   };
   const expected = Buffer.from(`Bearer ${opts.secret}`);
+  // Idempotency: a write retried with the same key gets the first answer back
+  // (also while the first is still running) instead of reaching the platform twice.
+  const replay = new Map<string, { at: number; result: Promise<{ status: number; body: unknown }> }>();
+  const REPLAY_MS = 24 * 3600_000;
+  const REPLAY_MAX = 5000;
+  const remember = (key: string, run: () => Promise<{ status: number; body: unknown }>) => {
+    const now = Date.now();
+    const hit = replay.get(key);
+    if (hit && now - hit.at < REPLAY_MS) return hit.result;
+    const result = run().then((r) => {
+      // Only settled outcomes are replayed; temporary failures may be retried for real.
+      if (r.status >= 500 || r.status === 429 || r.status === 401 || r.status === 403) replay.delete(key);
+      return r;
+    });
+    replay.set(key, { at: now, result });
+    while (replay.size > REPLAY_MAX) replay.delete(replay.keys().next().value!);
+    return result;
+  };
+
+  const failure = (name: string, e: unknown) => {
+    const status = (e as { status?: number }).status === 413 ? 413 : errorStatus(e);
+    opts.log?.(`${name}: ${status} ${(e as Error).message}`);
+    return { status, body: { error: { code: status === 503 ? 'unavailable' : status === 422 ? 'rejected' : 'error', message: (e as Error).message } } };
+  };
 
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? '/', 'http://connector');
@@ -96,12 +120,21 @@ export function connectorHandler(opts: ConnectorOptions) {
       }
       const op = ops[name as Operation];
       if (!op || req.method !== 'POST') return send(res, 404, { error: { code: 'not_found', message: `Unknown operation ${name}` } });
-      const result = await op(await readJson(req));
-      return send(res, 200, result === undefined ? null : result);
+      const body = await readJson(req);
+      const run = async () => {
+        try {
+          const result = await op(body);
+          return { status: 200, body: result === undefined ? null : result };
+        } catch (e) {
+          return failure(name, e);
+        }
+      };
+      const key = req.headers['idempotency-key'];
+      const out = WRITE_OPERATIONS.includes(name as Operation) && typeof key === 'string' && key ? await remember(`${name}|${key}`, run) : await run();
+      return send(res, out.status, out.body);
     } catch (e) {
-      const status = (e as { status?: number }).status === 413 ? 413 : errorStatus(e);
-      opts.log?.(`${name}: ${status} ${(e as Error).message}`);
-      return send(res, status, { error: { code: status === 503 ? 'unavailable' : status === 422 ? 'rejected' : 'error', message: (e as Error).message } });
+      const out = failure(name, e);
+      return send(res, out.status, out.body);
     }
   };
 }

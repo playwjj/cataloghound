@@ -3,6 +3,14 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 2.7.1
+
+Fixes from running the reference connector against a real WooCommerce store (the protocol stays experimental until this release has passed that run):
+
+- Fixed: the reference WooCommerce connector started from the image failed on collections (EACCES) because it wrote its state file into the read-only app directory, leaving the reserved root half created. The state now goes to the image's writable volume (`/data/connector/`) by default, and the connector checks at start that it can write it and exits with a clear message otherwise.
+- Fixed: idempotency keys were not replayed - a write repeated with the same `Idempotency-Key` reached the platform again. Connectors built with `serveConnector()` now return the first result (also while the first call is still running; kept 24 hours; temporary and authentication failures are not replayed). CatalogHound now sends a new key per call, kept across that call's retries, so the same content written later (e.g. overwriting a channel-side change) is still a real write. The guide spells this out.
+- Tests: retries on 5xx / 429 and no retry on a refused secret are covered.
+
 ## 2.7.0
 
 - New (experimental): **Channel connector protocol v1** - platforms without a built-in adapter connect through a separate connector process over a versioned HTTP contract (`/chp/v1`), authenticated with a shared secret. CatalogHound keeps the sync engine (what to send, three-way conflicts, collection take-over and sync modes, booking, per-connection lock, retries); the connector only performs platform operations. See [the connector guide](docs/connectors.md) ([English](docs/connectors.en.md)): operations, error classes, idempotency keys, the three compliance rules and the acceptance checklist.

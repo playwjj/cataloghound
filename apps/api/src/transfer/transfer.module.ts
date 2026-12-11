@@ -120,7 +120,7 @@ class UpdateSessionDto {
 }
 
 class RowsQuery extends PageQuery {
-  @ApiPropertyOptional({ enum: ['all', 'errors', 'pending'] }) @IsOptional() @IsIn(['all', 'errors', 'pending']) filter?: string;
+  @ApiPropertyOptional({ enum: ['all', 'errors', 'pending', 'changes'] }) @IsOptional() @IsIn(['all', 'errors', 'pending', 'changes']) filter?: string;
 }
 
 class CellEditDto {

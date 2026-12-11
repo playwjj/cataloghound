@@ -54,4 +54,43 @@ body,
   display: flex;
   justify-content: flex-end;
 }
+/* Phones (v3.2): one column, full-width dialogs, tables scroll sideways. */
+@media (max-width: 768px) {
+  .el-main {
+    padding: 12px 10px !important;
+  }
+  .page-header h2 {
+    font-size: 17px;
+  }
+  .el-dialog {
+    width: 94vw !important;
+    --el-dialog-margin-top: 4vh;
+  }
+  .el-drawer.rtl {
+    width: 100vw !important;
+  }
+  .el-dialog .el-form-item {
+    flex-wrap: wrap;
+  }
+  .el-dialog .el-form-item__label {
+    width: 100% !important;
+    justify-content: flex-start;
+  }
+  .el-dialog .el-form-item__content {
+    margin-left: 0 !important;
+  }
+  .el-card__body {
+    padding: 12px;
+  }
+  .el-table {
+    font-size: 12px;
+  }
+  .toolbar > .el-input,
+  .toolbar > .el-select {
+    width: 100% !important;
+  }
+  .pager .el-pagination {
+    flex-wrap: wrap;
+  }
+}
 </style>

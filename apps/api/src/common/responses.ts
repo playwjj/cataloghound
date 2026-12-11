@@ -158,6 +158,7 @@ export class ListPriceView {
 
 export class ProductListItemView extends ProductSummaryView {
   @ApiProperty() skuCount: number;
+  @ApiProperty({ type: [String], description: 'Library tags (v3.2)' }) tags: string[];
   @ApiPropertyOptional({ type: 'array', items: { type: 'object', additionalProperties: true }, description: 'With withReadiness: per connection {connectionId, status, issues}' })
   readiness?: unknown[];
   @ApiPropertyOptional({ type: [ListPriceView], description: 'With withPrices: active variants and their price in priceCurrency (v3.1)' })
@@ -262,6 +263,7 @@ export class ProductDetailView extends ProductSummaryView {
     description: 'locale -> translated content (v3.1); a null field falls back to the main content',
   })
   translations: Record<string, ProductTranslationView>;
+  @ApiProperty({ type: [String], description: 'Library tags (v3.2)' }) tags: string[];
   @ApiProperty({ type: [ProductOptionView] }) options: ProductOptionView[];
   @ApiProperty({ type: [ProductAttributeValueView] }) attributes: ProductAttributeValueView[];
   @ApiProperty({ type: 'object', additionalProperties: true, description: 'Values of attributes outside the category template, by code' })

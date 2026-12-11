@@ -3,6 +3,27 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 3.2.0
+
+Work on many products at once, safely: every bulk change is previewed, recorded and can be undone. Also saved views, a sync health panel, reorder alerts and a console that works on a phone.
+
+- New: **Bulk changes** - select products in the list (or "select all matching", up to 500) and choose *Bulk actions*:
+  - **Edit in a grid**: name, brand, category, tags and price of each product in one table; changed cells are highlighted, fill a column for every row at once.
+  - **Change prices**: by a percentage or fixed amount up or down, or set to a value; price or compare-at price; per currency; round to .00, .99 or .95.
+  - **Adjust stock**: add, take off or set on hand at one warehouse, with a required reason; recorded as stock movements.
+  - **Category, brand, tags, find & replace** in names or descriptions (SKU codes are never changed in bulk), **publish / archive / restore**, **add to / remove from a collection**, **push to a store**.
+  - Every change is **previewed first** - each row with its value before and after, rows that would not change and rows that cannot be done - and applied as one batch. A row someone changed after the preview is refused and reported instead of overwritten.
+  - **Bulk changes** page: who changed how many rows and what failed; **retry** the failed rows; **undo** a whole batch (rows changed since are kept as they are; publishing and pushes are not undone; stock is reversed with a correction movement). Everything is in the audit log.
+- New: **Tags** on products - for finding and grouping in the library (filters, views, bulk changes); not sent to stores.
+- New: **Saved views** - save the product list's filters, sort and columns under a name, switch between them, and make one the default when you open Products. New filters: tag, missing barcode, to reorder.
+- New: **Sync health** - per store connection on one screen: job success rate, the main reasons jobs failed, failed jobs and failed shipments with a *Retry* button, open conflicts, products not ready, the last connection test (*Test now*) and the connector's protocol and capabilities.
+- New: **Reorder alerts** - a reorder point per SKU and warehouse (one by one or pasted from Excel). SKUs whose available plus on-order stock is at or below it are listed, also in the to-do inbox; choose quantities and suppliers and create **draft purchase orders** in one step. Nothing is ordered automatically.
+- New: **Import check shows the differences** - checking a product import now says for each existing product what would change (old → new value), marks rows that change nothing, and colours rows new / update / no change / error; filter on *New and changed*. An import can be rolled back from its session page.
+- Changed: **Undo instead of "are you sure?"** - archiving a product and deleting a saved view, review rule or gift rule happen at once with an *Undo* button for a few seconds. Only what cannot be undone still asks first.
+- Changed: **Phone layout** - below 768 px the menu opens from a button, dialogs use the full width and lists scroll sideways, so stock, order review, jobs, notifications and price changes work on a phone.
+- Fixed: creating a supplier without a currency through the API returned an internal error; it now says that the currency is required.
+- API: see [the API reference](docs/api.en.md#bulk-changes-saved-views-sync-health-reorder-alerts-v32) - `/v1/bulk/*`, `/v1/views`, `/v1/reorder-points`, `POST /v1/reorder/purchase-orders`, `GET /v1/sync/health`, `GET /v1/products/tags`, `tags` on products, the product filters `tag`, `missingBarcode`, `belowReorderPoint` and `ids`, import row `changes` and status `unchanged`. Migration `0016_bulk` adds five tables and runs on start.
+
 ## 3.1.0
 
 Multi-language content, and a faster editor and product list.

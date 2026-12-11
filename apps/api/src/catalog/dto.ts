@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsIn,
@@ -136,6 +137,12 @@ export class CreateProductDto {
   @ApiPropertyOptional({ type: 'string', nullable: true, description: 'Rich text (HTML)' }) @IsOptional() @IsString() description?: string | null;
   @ApiPropertyOptional({ type: 'string', nullable: true, description: 'Search-engine title (v3.1)' }) @IsOptional() @IsString() @MaxLength(255) seoTitle?: string | null;
   @ApiPropertyOptional({ type: 'string', nullable: true, description: 'Search-engine description (v3.1)' }) @IsOptional() @IsString() @MaxLength(1024) seoDescription?: string | null;
+  @ApiPropertyOptional({ type: [String], description: 'Library tags, replacing the current ones (v3.2; not sent to stores)' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  tags?: string[];
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'locale -> {name, description, seoTitle, seoDescription}; null removes the locale (v3.1)' })
   @IsOptional()
   @IsObject()
@@ -162,6 +169,12 @@ export class UpdateProductDto {
   @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() description?: string | null;
   @ApiPropertyOptional({ type: 'string', nullable: true, description: 'Search-engine title (v3.1)' }) @IsOptional() @IsString() @MaxLength(255) seoTitle?: string | null;
   @ApiPropertyOptional({ type: 'string', nullable: true, description: 'Search-engine description (v3.1)' }) @IsOptional() @IsString() @MaxLength(1024) seoDescription?: string | null;
+  @ApiPropertyOptional({ type: [String], description: 'Library tags, replacing the current ones (v3.2; not sent to stores)' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  tags?: string[];
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'locale -> {name, description, seoTitle, seoDescription}; a locale given replaces it, null removes it (v3.1)' })
   @IsOptional()
   @IsObject()
@@ -216,6 +229,16 @@ export class ProductListQuery extends PageQuery {
   @IsBoolean()
   withPrices?: boolean;
   @ApiPropertyOptional({ description: 'Currency for withPrices' }) @IsOptional() @IsString() @Length(3, 3) priceCurrency?: string;
+  @ApiPropertyOptional({ description: 'Only products with this tag (v3.2)' }) @IsOptional() @IsString() tag?: string;
+  @ApiPropertyOptional({ type: String, description: 'Only these product ids, comma-separated (at most 200; v3.2)' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.split(',').map((s) => s.trim()).filter(Boolean) : value))
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  ids?: string[];
+  @ApiPropertyOptional({ description: 'Only products with an active SKU without a barcode (v3.2)' }) @IsOptional() @Transform(toBoolean) @IsBoolean() missingBarcode?: boolean;
+  @ApiPropertyOptional({ description: 'Only products with a SKU at or below its reorder point (v3.2)' }) @IsOptional() @Transform(toBoolean) @IsBoolean() belowReorderPoint?: boolean;
 }
 
 export class CreateVariantDto {

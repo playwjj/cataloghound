@@ -425,6 +425,29 @@ All local; orders in the stores are never changed. **Warehouses**: an order line
 - **Files**: the generic product CSV/XLSX has the optional columns `seo_title`, `seo_description` and `<field>@<locale>` (`name@fr`, `description@fr`, `seo_title@fr`, `seo_description@fr`); export includes them when some product has values (or with `columns` containing `seo` / `translations`); on import empty cells leave values unchanged. The mapper recognises headers such as `Title (fr)` or `Description [pt-BR]`.
 - `GET /v1/products?withPrices=true[&priceCurrency=EUR]`: each row carries `prices: [{variantId, sku, currency, amount, compareAtAmount}]` for its active variants (library currency by default) - used by the list's inline price editing; save with `POST /v1/prices/batch`.
 
+### Bulk changes, saved views, sync health, reorder alerts (v3.2)
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `POST /v1/bulk/preview` | Plan a bulk change without saving: `{operation, productIds}` → `{summary:{items, changes, unchanged, errors, products}, items}`; each item has `key`, `kind`, `label`, `before`, `after`, `status` (`change` / `same` / `error`), `message` and `fingerprint` | per operation (below) |
+| `POST /v1/bulk/apply` | Apply it as one batch: `{operation, productIds, expected}` where `expected` maps item `key` → the preview's `fingerprint`; an item whose value or lock version changed since the preview is refused ("Changed since the preview") and the rest applied. Returns the batch with its items | per operation |
+| `GET /v1/bulk/batches` | Batch history (page envelope; `operation` filter): operator, rows, succeeded, failed, status `done` / `partial` / `failed` / `undone` / `partly_undone`, `undoable` | catalog.read |
+| `GET /v1/bulk/batches/{id}` | One batch with every item (before / after / status / message) | catalog.read |
+| `POST /v1/bulk/batches/{id}/retry` | Run the operation again for the products whose items failed (a new batch with `retryOf`) | per operation |
+| `POST /v1/bulk/batches/{id}/undo` | Put back the values from before, newest first. Items changed since the batch are `kept`; publishing and pushes are not undone; stock is reversed by a `correction` movement. Adds `undoResult: {undone, kept, failed}` | per operation |
+| `GET /v1/views?list=products\|orders\|inventory` | Your saved views (filters `query`, `columns`, `isDefault`) | signed-in user (not API tokens) |
+| `POST /v1/views`, `PATCH /v1/views/{id}`, `DELETE /v1/views/{id}` | Save / change / delete a view (name unique per list, one default per list, at most 50); `DELETE` returns the deleted view so it can be re-created (undo) | signed-in user |
+| `GET /v1/reorder-points` | Reorder points with `available`, `incoming`, `projected`, `below`, `suggestedQuantity`, supplier (own or last ordered from, `supplierFromHistory`); filters `q`, `locationId`, `below=true` | inventory.read |
+| `PUT /v1/reorder-points` | `{items:[{sku, locationId, minQuantity, reorderQuantity?, supplierId?}]}`, all or nothing; `minQuantity: null` removes; returns `{set, removed}` | inventory.write |
+| `POST /v1/reorder/purchase-orders` | `{items:[{sku, locationId, quantity, supplierId}]}` → draft purchase orders, one per supplier and warehouse, at the last unit cost; nothing is placed | purchasing.write |
+| `GET /v1/sync/health?days=7` | Per connection: `state` (`healthy` / `attention` / `failing` / `disabled`), last connection test, connector describe (protocol, capabilities), jobs (total / succeeded / failed / running / `successRate`), last job and last success, top failure reasons, latest failed jobs and failed shipments (each retryable), open conflicts, products not ready | sync.operate or channels.manage |
+
+- **Operations** (`operation.type`): `edit` (grid: `{currency?, rows:[{productId, name?, brand?, categoryId?, tags?, prices?:[{variantId, amount}]}]}`; catalog.write and/or pricing.write), `price` (`{currency, field: price|compareAt, mode: percent|amount|set, value, rounding: none|00|99|95}`; pricing.write), `stock` (`{locationId, mode: add|subtract|set, quantity, reason, note?}`, reason required, through the ledger; inventory.write), `fields` (`{categoryId?, brand?, addTags?, removeTags?, attributes?, replace?:{field: name|description, find, replace, matchCase?}}`; catalog.write; SKU codes are never changed), `status` (`{action: publish|archive|restore}`; catalog.publish for publish), `collection` (`{collectionId, action: add|remove}`, manual collections; collections.write), `push` (`{connectionId}`, one sync job; sync.operate). At most 500 products per change; runs synchronously; every batch is audited (`bulk.applied`, `bulk.undone`).
+- **Tags**: products have `tags` (up to 50, 64 characters each, case-insensitive unique), set with `POST`/`PATCH /v1/products`; library-only - not versioned and not sent to stores. `GET /v1/products/tags` lists them with counts.
+- `GET /v1/products` gains the filters `tag`, `missingBarcode=true` (an active variant without barcode), `belowReorderPoint=true` and `ids` (comma-separated, at most 200).
+- The to-do inbox gains `reorder` (SKUs at or below their reorder point; inventory.read).
+- **Import check diff**: checking a product import session records, for products that exist, what would change: each row outcome may carry `changes: [{field, from, to}]` (on the product's first row) and the new status `unchanged`; `GET /v1/imports/sessions/{id}/rows?filter=changes` lists new and changed rows; `lastCheck.counts` gains `unchanged`.
+
 ### Notifications and To-do (v3.0)
 
 | Endpoint | Purpose | Permission |

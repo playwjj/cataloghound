@@ -128,6 +128,8 @@ export class PurchasingService {
   }
 
   async createSupplier(actor: Actor, dto: SupplierInput & { code: string; name: string; currency: string }) {
+    // The DTO inherits @IsOptional from the update shape, so check here (was a database error).
+    if (!dto.currency) throw invalid('currency is required (3-letter ISO code)');
     const fields = this.supplierFields(dto);
     if (await this.db.selectFrom('suppliers').select('id').where('code', '=', dto.code).executeTakeFirst()) throw conflict(`Supplier code ${dto.code} is already used`);
     const id = newId();

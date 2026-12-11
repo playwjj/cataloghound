@@ -32,6 +32,9 @@ import { ChangeFeedModule } from './events/change-feed.js';
 import { SyncModule } from './sync/sync.module.js';
 import { CollectionsModule } from './collections/collections.module.js';
 import { PurchasingModule } from './purchasing/purchasing.module.js';
+import { ReorderModule } from './reorder/reorder.module.js';
+import { BulkModule } from './bulk/bulk.module.js';
+import { ViewsModule } from './views/views.module.js';
 import { SyncDispatcher } from './sync/dispatcher.js';
 import { OrdersModule } from './orders/orders.module.js';
 import { CustomersService } from './orders/customers.service.js';
@@ -224,6 +227,9 @@ export class SystemController {
     MetafieldsModule,
     CollectionsModule,
     PurchasingModule,
+    ReorderModule,
+    BulkModule,
+    ViewsModule,
     SyncModule,
     OrdersModule,
     WebhooksModule,

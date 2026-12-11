@@ -425,6 +425,29 @@ WooCommerce（v2.3 起）：Woo 没有集合对象，集合落在商品类目里
 - **文件**：通用产品 CSV/XLSX 新增可选列 `seo_title`、`seo_description` 和 `<字段>@<语言>`（`name@fr`、`description@fr`、`seo_title@fr`、`seo_description@fr`）；有产品含这些值时导出才带这些列（或在 `columns` 中指定 `seo` / `translations`）；导入时空单元格不改动已有值。映射器能识别 `Title (fr)`、`Description [pt-BR]` 这类表头。
 - `GET /v1/products?withPrices=true[&priceCurrency=EUR]`：每行附带其启用变体的 `prices: [{variantId, sku, currency, amount, compareAtAmount}]`（默认产品库币种），供列表内联改价使用；保存用 `POST /v1/prices/batch`。
 
+### 批量修改、保存视图、同步健康、补货提醒（v3.2）
+
+| 接口 | 用途 | 权限 |
+|---|---|---|
+| `POST /v1/bulk/preview` | 预演批量修改，不保存：`{operation, productIds}` → `{summary:{items, changes, unchanged, errors, products}, items}`；每项有 `key`、`kind`、`label`、`before`、`after`、`status`（`change` / `same` / `error`）、`message` 和 `fingerprint` | 按操作（见下） |
+| `POST /v1/bulk/apply` | 作为一个批次执行：`{operation, productIds, expected}`，`expected` 为 项 `key` → 预览返回的 `fingerprint`；预览后值或锁版本已变的项被拒绝（“Changed since the preview”），其余照常执行。返回批次及明细 | 按操作 |
+| `GET /v1/bulk/batches` | 批次记录（分页；可按 `operation` 过滤）：操作人、行数、成功、失败、状态 `done` / `partial` / `failed` / `undone` / `partly_undone`、`undoable` | catalog.read |
+| `GET /v1/bulk/batches/{id}` | 单个批次及每一项（前 / 后 / 状态 / 信息） | catalog.read |
+| `POST /v1/bulk/batches/{id}/retry` | 对失败项所属商品重跑该操作（新批次，带 `retryOf`） | 按操作 |
+| `POST /v1/bulk/batches/{id}/undo` | 按倒序恢复修改前的值。之后又被改动的项为 `kept`；发布和推送不撤销；库存以 `correction` 流水冲回。附 `undoResult: {undone, kept, failed}` | 按操作 |
+| `GET /v1/views?list=products\|orders\|inventory` | 本人的保存视图（筛选 `query`、列设置 `columns`、`isDefault`） | 登录用户（API 令牌不可用） |
+| `POST /v1/views`、`PATCH /v1/views/{id}`、`DELETE /v1/views/{id}` | 保存 / 修改 / 删除视图（同一列表内名称唯一、只有一个默认、最多 50 个）；`DELETE` 返回被删视图以便重建（撤销） | 登录用户 |
+| `GET /v1/reorder-points` | 补货点及 `available`、`incoming`、`projected`、`below`、`suggestedQuantity`、供应商（自身设置或上次采购的，`supplierFromHistory`）；过滤 `q`、`locationId`、`below=true` | inventory.read |
+| `PUT /v1/reorder-points` | `{items:[{sku, locationId, minQuantity, reorderQuantity?, supplierId?}]}`，全部成功或全部不改；`minQuantity: null` 删除；返回 `{set, removed}` | inventory.write |
+| `POST /v1/reorder/purchase-orders` | `{items:[{sku, locationId, quantity, supplierId}]}` → 按供应商和仓库生成采购单草稿，单价取上次采购价；不会下单 | purchasing.write |
+| `GET /v1/sync/health?days=7` | 每个连接：`state`（`healthy` / `attention` / `failing` / `disabled`）、最近连接测试、连接器 describe（协议、能力）、任务（总数 / 成功 / 失败 / 进行中 / `successRate`）、最近任务与最近成功、主要失败原因、最近失败任务和发货回传失败（均可重试）、未处理冲突、未就绪商品 | sync.operate 或 channels.manage |
+
+- **操作**（`operation.type`）：`edit`（表格：`{currency?, rows:[{productId, name?, brand?, categoryId?, tags?, prices?:[{variantId, amount}]}]}`；catalog.write 和/或 pricing.write）、`price`（`{currency, field: price|compareAt, mode: percent|amount|set, value, rounding: none|00|99|95}`；pricing.write）、`stock`（`{locationId, mode: add|subtract|set, quantity, reason, note?}`，原因必填，走库存流水；inventory.write）、`fields`（`{categoryId?, brand?, addTags?, removeTags?, attributes?, replace?:{field: name|description, find, replace, matchCase?}}`；catalog.write；SKU 编码不可批量修改）、`status`（`{action: publish|archive|restore}`；发布需 catalog.publish）、`collection`（`{collectionId, action: add|remove}`，仅手动集合；collections.write）、`push`（`{connectionId}`，一个同步任务；sync.operate）。每次最多 500 个商品，同步执行；每个批次记入审计（`bulk.applied`、`bulk.undone`）。
+- **标签**：商品新增 `tags`（最多 50 个，每个 64 字符以内，不区分大小写去重），通过 `POST`/`PATCH /v1/products` 设置；只在商品库内使用——不进版本、不发往店铺。`GET /v1/products/tags` 列出标签及数量。
+- `GET /v1/products` 新增过滤 `tag`、`missingBarcode=true`（有启用变体缺条码）、`belowReorderPoint=true` 和 `ids`（逗号分隔，最多 200）。
+- 待办新增 `reorder`（已到补货点的 SKU；inventory.read）。
+- **导入检查差异**：检查商品导入会话时，对已存在的商品记录将要发生的变化：行结果可带 `changes: [{field, from, to}]`（在该商品的第一行）和新状态 `unchanged`；`GET /v1/imports/sessions/{id}/rows?filter=changes` 只列新建和有变化的行；`lastCheck.counts` 新增 `unchanged`。
+
 ### 通知与待办（v3.0）
 
 | 端点 | 用途 | 权限 |

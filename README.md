@@ -147,7 +147,7 @@ Tests need a real MariaDB/MySQL (`TEST_DB_HOST`, `TEST_DB_PORT`, `TEST_DB_USER` 
 - **v2**: collections & takeover, order review, file channel, allocation/shipping & gift rules, purchasing, channel connector protocol v1 ✅
 - **v3.0**: data quality and channel readiness, notifications and to-do inbox, command palette, plain-language errors ✅
 - **v3.1**: multi-language content (per-locale name, description and SEO; Shopify translations; connector protocol 1.1), autosave and keyboard-first editing, list column/density memory and inline price/status edits ✅
-- **v3.2** (planned): grid bulk edit, saved views, sync health and reorder alerts
+- **v3.2**: grid bulk edit with preview, batch history, retry and undo; saved views; sync health panel; reorder alerts with draft purchase orders; import diff preview; phone layout ✅
 - **Next**: new platforms (Amazon, eBay, …) arrive as standalone connectors, developed and accepted on demand — they no longer ride the core release train; the core evolves the product library and the sync engine
 
 ## License

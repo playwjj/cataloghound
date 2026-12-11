@@ -124,7 +124,7 @@ describe('file channel: sessions', () => {
     const errors = (await root.get(`/v1/imports/sessions/${ids.session}/rows?filter=errors`)).body;
     assert.equal(errors.total, 1);
     const session = (await root.get(`/v1/imports/sessions/${ids.session}`)).body;
-    assert.deepEqual(session.lastCheck.counts, { created: 2, updated: 0, skipped: 0, error: 1, applied: 0 });
+    assert.deepEqual(session.lastCheck.counts, { created: 2, updated: 0, unchanged: 0, skipped: 0, error: 1, applied: 0 });
   });
 
   it('exports the error rows with the reason', async () => {
@@ -161,6 +161,28 @@ describe('file channel: sessions', () => {
     // Prices came in with the products (library default currency).
     const p = await root.get('/v1/prices?sku=TEE-0001');
     assert.equal(p.body.data[0].amount, '19.90');
+  });
+
+  it('checks a re-import field by field: what changes, old and new, and rows that change nothing (v3.2)', async () => {
+    const file = await xlsx((ws) => {
+      ws.addRow(['商品编码', '商品名称', '品牌', '类目编码', '商家编码', '条码', '售价', '尺码']);
+      ws.addRow(['TEE', 'Basic tee v2', 'Hound', 'tees', 'TEE-0001', '0012345678905', '21.00', 'S']);
+      ws.addRow(['TEE', 'Basic tee v2', 'Hound', 'tees', 'TEE-0002', '0098765432109', '19.90', 'M']);
+      ws.addRow(['CAP', 'Cap', 'Hound', 'tees', 'CAP-1', '4006381333931', '9.50', '']);
+    });
+    const s = await upload('products', file, 'again.xlsx');
+    assert.equal(s.status, 201, JSON.stringify(s.body));
+    await run(`/v1/imports/sessions/${s.body.id}/check`);
+    const rows = (await root.get(`/v1/imports/sessions/${s.body.id}/rows`)).body.data;
+    assert.deepEqual(rows.map((r: any) => r.outcome.status), ['updated', 'updated', 'unchanged']);
+    assert.deepEqual(rows[0].outcome.changes, [
+      { field: 'name', from: 'Basic tee', to: 'Basic tee v2' },
+      { field: 'TEE-0001 price USD', from: '19.90', to: '21.00' },
+    ]);
+    assert.equal(rows[1].outcome.changes, undefined, 'shown once per product');
+    const changed = (await root.get(`/v1/imports/sessions/${s.body.id}/rows?filter=changes`)).body;
+    assert.equal(changed.total, 2);
+    assert.equal((await root.get('/v1/prices?sku=TEE-0001')).body.data[0].amount, '19.90', 'a check saves nothing');
   });
 
   it('maps a raw Shopify product export with no manual changes', async () => {

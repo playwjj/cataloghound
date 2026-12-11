@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'elem
 import { localeName } from '../locales';
 import { productNav } from '../productNav';
 import { api, ApiError, errorText } from '../api';
+import { undoToast } from '../undo';
 import { showError } from '../errors';
 import { buildTree, loadCategories, type CategoryNode } from '../categories';
 import { display, fmtDate } from '../format';
@@ -53,12 +54,20 @@ const id = route.params.id as string;
 const p = ref<any>(null);
 const tab = ref('basic');
 const saving = ref(false);
+const allTags = ref<string[]>([]);
+let tagsLoaded = false;
+function loadTags() {
+  if (tagsLoaded) return;
+  tagsLoaded = true;
+  api.get('/products/tags').then((x: Array<{ tag: string }>) => (allTags.value = x.map((y) => y.tag))).catch(() => {});
+}
 const tree = ref<CategoryNode[]>([]);
 const editable = computed(() => can('catalog.write') && p.value?.status !== 'archived');
 
 const form = reactive({
   name: '',
   brand: '',
+  tags: [] as string[],
   categoryId: '' as string | null,
   description: '',
   seoTitle: '',
@@ -103,6 +112,7 @@ function fill(data: any) {
   p.value = data;
   form.name = data.name;
   form.brand = data.brand ?? '';
+  form.tags = [...(data.tags ?? [])];
   form.categoryId = data.categoryId;
   form.description = data.description ?? '';
   form.seoTitle = data.seoTitle ?? '';
@@ -202,6 +212,7 @@ async function save(opts: { auto?: boolean } = {}) {
       lockVersion: p.value.lockVersion,
       name: form.name,
       brand: form.brand || null,
+      tags: form.tags,
       categoryId: form.categoryId || null,
       description: form.description || null,
       seoTitle: form.seoTitle.trim() || null,
@@ -284,12 +295,10 @@ async function publish() {
 }
 
 async function setArchived(archived: boolean) {
-  if (archived) {
-    const ok = await ElMessageBox.confirm(t('Archive this product? It can be restored later.'), t('Archive'), { type: 'warning' }).catch(() => false);
-    if (!ok) return;
-  }
   try {
     fill(await api.post(`/products/${id}/${archived ? 'archive' : 'restore'}`));
+    // Danger tiers (v3.2): archiving is reversible, so it happens at once with Undo.
+    if (archived) undoToast(t('{code} archived', { code: p.value.code }), async () => fill(await api.post(`/products/${id}/restore`)));
   } catch (e) {
     showError(e);
   }
@@ -544,6 +553,12 @@ onMounted(async () => {
           <el-form ref="formRef" :model="form" :rules="rules" label-width="120px" :disabled="!editable" style="max-width: 760px" @submit.prevent>
             <el-form-item :label="t('Name')" prop="name"><el-input v-model="form.name" maxlength="255" /></el-form-item>
             <el-form-item :label="t('Brand')"><el-input v-model="form.brand" /></el-form-item>
+            <el-form-item :label="t('Tags')">
+              <el-select v-model="form.tags" multiple filterable allow-create default-first-option :reserve-keyword="false" :placeholder="t('Type a tag and press Enter')" style="width: 100%" @visible-change="(v: boolean) => v && loadTags()">
+                <el-option v-for="x in allTags" :key="x" :label="x" :value="x" />
+              </el-select>
+              <div class="muted">{{ t('Tags are for finding and grouping products here (filters, saved views, bulk changes); they are not sent to stores.') }}</div>
+            </el-form-item>
             <el-form-item :label="t('Category')">
               <el-tree-select
                 v-model="form.categoryId"

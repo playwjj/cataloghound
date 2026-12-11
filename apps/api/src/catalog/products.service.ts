@@ -55,6 +55,8 @@ export interface ProductInput {
   seoDescription?: string | null;
   /** locale -> content; a locale given replaces that locale's translation, null removes it (v3.1). */
   translations?: Record<string, TranslationInput | null>;
+  /** Library tags (v3.2): replace the product's tags. Not versioned, not sent to stores. */
+  tags?: string[];
   options?: ProductOption[];
   /** attribute code -> value; null removes the value */
   attributes?: Record<string, unknown>;
@@ -82,6 +84,32 @@ export interface ProductQuery {
   includeArchived?: boolean;
   readinessConnectionId?: string;
   readiness?: string;
+  /** v3.2: products with this tag. */
+  tag?: string;
+  /** v3.2: only these products (comma-separated in the query string). */
+  ids?: string[];
+  /** v3.2: products with an active variant without a barcode. */
+  missingBarcode?: boolean;
+  /** v3.2: products with a SKU at or below its reorder point somewhere. */
+  belowReorderPoint?: boolean;
+}
+
+export const MAX_TAGS = 50;
+/** Clean tags: trimmed, at most 64 characters, no duplicates (case-insensitive, first spelling kept). */
+export function normaliseTags(tags: unknown[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of tags) {
+    if (typeof raw !== 'string') throw invalid('tags must be strings');
+    const t = raw.trim().replace(/\s+/g, ' ');
+    if (!t) continue;
+    if (t.length > 64) throw invalid(`Tag "${t.slice(0, 20)}…" is longer than 64 characters`);
+    if (seen.has(t.toLowerCase())) continue;
+    seen.add(t.toLowerCase());
+    out.push(t);
+  }
+  if (out.length > MAX_TAGS) throw invalid(`At most ${MAX_TAGS} tags per product`);
+  return out;
 }
 
 export const PRODUCT_STATUSES = ['draft', 'published', 'archived'] as const;
@@ -192,6 +220,37 @@ export class ProductsService {
     return out;
   }
 
+  /** Tags of products, sorted (v3.2). */
+  async tagsFor(productIds: string[], executor: Executor = this.db) {
+    const out = new Map<string, string[]>();
+    if (!productIds.length) return out;
+    const rows = await executor.selectFrom('product_tags').select(['product_id', 'tag']).where('product_id', 'in', productIds).orderBy('tag').execute();
+    for (const r of rows) out.set(r.product_id, [...(out.get(r.product_id) ?? []), r.tag]);
+    return out;
+  }
+
+  /** Replace a product's tags; returns {from, to} when they changed. */
+  private async applyTags(trx: Executor, productId: string, tags: string[]) {
+    const next = normaliseTags(tags);
+    const prev = (await this.tagsFor([productId], trx)).get(productId) ?? [];
+    if ([...prev].sort().join('\n') === [...next].sort().join('\n')) return null;
+    await trx.deleteFrom('product_tags').where('product_id', '=', productId).execute();
+    if (next.length) await trx.insertInto('product_tags').values(next.map((tag) => ({ product_id: productId, tag }))).execute();
+    return { from: prev, to: [...next].sort() };
+  }
+
+  /** Every tag in use with its product count (for pickers). */
+  async allTags() {
+    const rows = await this.db
+      .selectFrom('product_tags')
+      .select(['tag', (eb) => eb.fn.countAll<number>().as('n')])
+      .groupBy('tag')
+      .orderBy('tag')
+      .limit(1000)
+      .execute();
+    return rows.map((r) => ({ tag: r.tag, count: Number(r.n) }));
+  }
+
   /** Translations of a product, by locale (v3.1). */
   async translations(productId: string, executor: Executor = this.db): Promise<Record<string, Translation>> {
     const rows = await executor.selectFrom('product_translations').selectAll().where('product_id', '=', productId).orderBy('locale').execute();
@@ -264,6 +323,31 @@ export class ProductsService {
         eb.selectFrom('product_readiness').select('product_id').where('connection_id', '=', q.readinessConnectionId!).where('status', 'in', statuses),
       );
     }
+    if (q.ids?.length) query = query.where('id', 'in', q.ids);
+    if (q.tag?.trim()) {
+      query = query.where('id', 'in', (eb) => eb.selectFrom('product_tags').select('product_id').where('tag', '=', q.tag!.trim()));
+    }
+    if (q.missingBarcode) {
+      query = query.where('id', 'in', (eb) =>
+        eb
+          .selectFrom('variants')
+          .select('product_id')
+          .where('status', '=', 'active')
+          .where((v) => v.or([v('barcode', 'is', null), v('barcode', '=', '')])),
+      );
+    }
+    if (q.belowReorderPoint) {
+      query = query.where('id', 'in', (eb) =>
+        eb
+          .selectFrom('reorder_points as rp')
+          .innerJoin('variants as v', 'v.id', 'rp.variant_id')
+          .innerJoin('inventory_items as ii', 'ii.variant_id', 'v.id')
+          .leftJoin('inventory_levels as il', (j) => j.onRef('il.inventory_item_id', '=', 'ii.id').onRef('il.location_id', '=', 'rp.location_id'))
+          .select('v.product_id')
+          .where('v.status', '=', 'active')
+          .where(sql<boolean>`COALESCE(il.available, 0) + COALESCE(il.incoming, 0) <= rp.min_quantity`),
+      );
+    }
     if (q.categoryId) {
       const cat = await this.categories.get(q.categoryId);
       query = query.where('category_id', 'in', (eb) =>
@@ -324,8 +408,9 @@ export class ProductsService {
         .execute(),
       query.select((eb) => eb.fn.countAll<number>().as('n')).executeTakeFirstOrThrow(),
     ]);
+    const tags = await this.tagsFor(rows.map((r) => r.id));
     return {
-      data: rows.map((r) => ({ ...summaryView(r), skuCount: Number(r.sku_count ?? 0) })),
+      data: rows.map((r) => ({ ...summaryView(r), skuCount: Number(r.sku_count ?? 0), tags: tags.get(r.id) ?? [] })),
       page: q.page,
       pageSize: q.pageSize,
       total: Number(count.n),
@@ -429,6 +514,7 @@ export class ProductsService {
       description: p.description,
       seoTitle: p.seo_title,
       seoDescription: p.seo_description,
+      tags: (await this.tagsFor([id], executor)).get(id) ?? [],
       translations: await this.translations(id, executor),
       options: parseJson<ProductOption[]>(p.options, []),
       attributes,
@@ -600,6 +686,7 @@ export class ProductsService {
       const p = await this.row(id, trx);
       if (dto.attributes) await this.applyAttributes(trx, id, await this.template(p, trx), dto.attributes);
       if (dto.translations) await this.applyTranslations(trx, id, dto.translations);
+      if (dto.tags) await this.applyTags(trx, id, dto.tags);
       await this.refreshCompleteness(id, trx);
       await this.audit.record(
         actor,
@@ -659,12 +746,14 @@ export class ProductsService {
         ...(dto.seoDescription !== undefined && { seo_description: blank(dto.seoDescription) }),
         ...(options && { options: JSON.stringify(options) }),
       };
+      // Tags are library metadata: changing only them leaves the draft as it was.
+      const tagsOnly = dto.tags !== undefined && !Object.keys(fields).length && !dto.translations && !dto.attributes;
       const res = await trx
         .updateTable('products')
         .set({
           ...fields,
           lock_version: sql`lock_version + 1`,
-          has_unpublished_changes: 1,
+          has_unpublished_changes: tagsOnly ? before.has_unpublished_changes : 1,
           updated_at: new Date(),
         })
         .where('id', '=', id)
@@ -673,6 +762,7 @@ export class ProductsService {
       if (Number(res.numUpdatedRows) === 0) throw versionConflict();
 
       const translationChanges = dto.translations ? await this.applyTranslations(trx, id, dto.translations) : {};
+      const tagChange = dto.tags ? await this.applyTags(trx, id, dto.tags) : null;
       let attrChanges = {};
       if (dto.attributes) {
         const after = await this.row(id, trx);
@@ -700,6 +790,7 @@ export class ProductsService {
             ),
             ...attrChanges,
             ...(Object.keys(translationChanges).length ? { translations: translationChanges } : {}),
+            ...(tagChange ? { tags: tagChange } : {}),
           },
         },
         trx,

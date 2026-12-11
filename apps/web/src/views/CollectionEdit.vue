@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, ApiError, errorText, type Page } from '../api';
+import { showError } from '../errors';
 import { loadCategories, type Category } from '../categories';
 import { MODE_TAG, OPERATOR_LABELS, RULE_FIELDS, SORT_MODES, fieldSpec, modeLabel, sortLabel, type Rule } from '../collections';
 import { fmtDate } from '../format';
@@ -57,7 +58,7 @@ async function saveBasics() {
     loadChannels();
   } catch (e) {
     if (e instanceof ApiError && e.code === 'version_conflict') ElMessage.error(t('Someone else changed this collection. Reload and apply your changes again.'));
-    else ElMessage.error(errorText(e));
+    else showError(e);
   } finally {
     saving.value = false;
   }
@@ -87,7 +88,7 @@ async function setArchived(archive: boolean) {
     } else await api.post(`/collections/${id}/restore`);
     load();
   } catch (e) {
-    if (e !== 'cancel') ElMessage.error(errorText(e));
+    if (e !== 'cancel') showError(e);
   }
 }
 
@@ -118,7 +119,7 @@ async function memberAction(fn: () => Promise<unknown>) {
     await Promise.all([loadMembers(), api.get(`/collections/${id}`).then((x) => (c.value = x))]);
     loadChannels();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 const addMembers = () =>
@@ -185,7 +186,7 @@ async function saveRules() {
     ElMessage.success(t('Saved'));
     await load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     saving.value = false;
   }
@@ -201,7 +202,7 @@ async function toManual() {
     c.value = await api.put(`/collections/${id}/rules`, { membershipMode: 'manual', lockVersion: c.value.lockVersion });
     await load();
   } catch (e) {
-    if (e !== 'cancel') ElMessage.error(errorText(e));
+    if (e !== 'cancel') showError(e);
   }
 }
 
@@ -256,7 +257,7 @@ async function channelAction(row: any, kind: 'enroll' | 'push' | 'release' | 'de
     }
     loadChannels();
   } catch (e) {
-    if (e !== 'cancel' && e !== 'close') ElMessage.error(errorText(e));
+    if (e !== 'cancel' && e !== 'close') showError(e);
   } finally {
     busy.value = '';
   }

@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText, type Page } from '../api';
+import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { RULE_TYPES, decide, ruleTypeLabel } from '../review';
@@ -74,14 +75,14 @@ async function saveRule() {
     editOpen.value = false;
     loadRules();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 async function toggle(r: any) {
   try {
     await api.patch(`/order-review/rules/${r.id}`, { enabled: r.enabled });
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
     loadRules();
   }
 }
@@ -91,7 +92,7 @@ async function removeRule(r: any) {
     await api.del(`/order-review/rules/${r.id}`);
     loadRules();
   } catch (e) {
-    if (e !== 'cancel') ElMessage.error(errorText(e));
+    if (e !== 'cancel') showError(e);
   }
 }
 
@@ -162,6 +163,9 @@ onMounted(async () => {
         </el-button>
       </div>
       <el-table :data="page.data" @selection-change="(rows: any[]) => (selected = rows)">
+        <template #empty>
+          <el-empty :description="t('Nothing to review. Orders that match a review rule wait here before stock is booked.')" :image-size="70"></el-empty>
+        </template>
         <el-table-column type="selection" width="40" />
         <el-table-column :label="t('Order')" width="130">
           <template #default="{ row }"><el-link type="primary" @click="router.push(`/orders/${row.id}`)">{{ row.name }}</el-link></template>

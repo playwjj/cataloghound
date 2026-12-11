@@ -3,6 +3,7 @@ import { onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, errorText, type Page } from '../api';
+import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
@@ -27,7 +28,7 @@ async function createPo() {
     newOpen.value = false;
     router.push(`/purchasing/orders/${po.id}`);
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -58,11 +59,11 @@ async function saveSupplier() {
     supOpen.value = false;
     loadSuppliers();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 async function archiveSupplier(s: any, archived: boolean) {
-  await api.post(`/suppliers/${s.id}/${archived ? 'archive' : 'restore'}`).catch((e) => ElMessage.error(errorText(e)));
+  await api.post(`/suppliers/${s.id}/${archived ? 'archive' : 'restore'}`).catch((e) => showError(e));
   loadSuppliers();
 }
 
@@ -103,6 +104,9 @@ onMounted(async () => {
         <el-button v-if="write" type="primary" :disabled="!allSuppliers.length" @click="newOpen = true">{{ t('New purchase order') }}</el-button>
       </div>
       <el-table :data="orders.data" style="cursor: pointer" @row-click="(r: any) => router.push(`/purchasing/orders/${r.id}`)">
+        <template #empty>
+          <el-empty :description="allSuppliers.length ? t('No purchase orders yet.') : t('Add a supplier first, then create purchase orders for it.')" :image-size="70"><el-button v-if="write && allSuppliers.length" type="primary" @click="newOpen = true">{{ t('New purchase order') }}</el-button></el-empty>
+        </template>
         <el-table-column :label="t('Number')" width="160"><template #default="{ row }"><b class="mono">{{ row.number }}</b></template></el-table-column>
         <el-table-column :label="t('Supplier')" min-width="160"><template #default="{ row }">{{ row.supplier.name }}</template></el-table-column>
         <el-table-column :label="t('Status')" width="140"><template #default="{ row }"><el-tag size="small" :type="statusType(row.status)">{{ t(`po.${row.status}`) }}</el-tag></template></el-table-column>

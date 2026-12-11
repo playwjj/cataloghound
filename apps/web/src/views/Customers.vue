@@ -34,6 +34,9 @@ onMounted(load);
     <el-card shadow="never">
       <p class="muted">{{ t('Buyers from all stores, merged by email (or phone when there is no email).') }}</p>
       <el-table :data="page.data" style="cursor: pointer" @row-click="(r: any) => $router.push(`/customers/${r.id}`)">
+        <template #empty>
+          <el-empty :description="t('No customers yet. Customers are created from the orders that stores send in.')" :image-size="70"></el-empty>
+        </template>
         <el-table-column :label="t('Customer')" min-width="180">
           <template #default="{ row }">
             <b>{{ row.displayName }}</b>

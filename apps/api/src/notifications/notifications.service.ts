@@ -84,7 +84,7 @@ export class NotificationsService {
     const byUser = job.created_by_type === 'user' && job.created_by_id ? job.created_by_id : null;
     const partial = status === 'succeeded' ? partialCount(result) : 0;
     const data = { jobId: job.id, jobType: job.type, connectionId: job.connection_id, ...(partial ? { problems: partial } : {}) };
-    const link = `/jobs?job=${job.id}`;
+    const link = `/jobs?id=${job.id}`;
     if (status === 'failed') {
       await this.notify({
         kind: 'job.failed',

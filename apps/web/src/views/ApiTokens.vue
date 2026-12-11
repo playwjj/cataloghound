@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
@@ -23,7 +24,7 @@ async function create() {
     open.value = false;
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 

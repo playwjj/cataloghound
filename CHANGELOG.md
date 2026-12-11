@@ -3,6 +3,25 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 3.0.0
+
+Data quality first: products are checked against each store's rules before they are sent, the library can be scanned for problems, and the console says what went wrong and where to fix it. Also the fixes left over from v2.
+
+- New: **Channel readiness rules** - per connection, what a product needs before it goes to that store: title, description (minimum length), images (minimum count), active variants, a price in the store currency, barcode, weight, category, brand, completeness. Each rule either *blocks sync* or only *warns*; a rule for a category replaces the general rule there. Every connection starts with factory rules for its platform (a missing title, active variant or price blocks; the rest warns) and they can be edited or reset under Channels → the store → Readiness rules.
+  - **Pre-sync check**: blocked products are not sent (by hand or automatically). The job result lists each one with what is missing, instead of a store error.
+  - The product list shows each product's readiness per store and filters on it; the product page shows the reasons; the channel page shows how many products are ready, have warnings or are blocked.
+- New: **Data health** page - scans the library for duplicate barcodes, prices of zero or below, products without a category, unused media and drafts not touched for a while (90 days by default). Scanning changes nothing; unused media and stale drafts can be archived after confirmation, each recorded in the audit log.
+- New: **Notifications and to-do** - a bell in the header. *To do* gathers the open work you may act on (products blocked from a store, sync conflicts, failed jobs, shipments that did not reach the store, orders to review or with stock problems, failing connections), each a link to the filtered list. *Notifications* tells you when a job failed, finished with problems or finished (your own), and when a sync opened new conflicts; mark read one by one or all at once; kept 30 days.
+- New: **Command palette** - Cmd/Ctrl+K anywhere: find a product by code, name, SKU or barcode, an order by its number, jump to a page or start a common action from the keyboard.
+- New: **Getting started** checklist on the dashboard of a new installation (categories → products → connect a store → first sync), and empty lists now say what to do next with a button for it.
+- Changed: **Plain-language errors** - errors now say what happened and where to fix it (e.g. "Add a EUR price to these SKUs (product page → Prices)…"), list the affected items and keep the technical message folded away.
+- Changed: re-pushing an unchanged product now leaves it alone ("unchanged" in the job result). Products are read back after each write, so values the store normalizes (Shopify fills an empty vendor with the shop name, rewrites description HTML) no longer count as changes. *Push all* has a force option for a full re-send.
+- Fixed: deleting a collection's category from WooCommerce is now verified - if the host swallowed the DELETE, CatalogHound retries with a method override and reports an error rather than leaving the category behind.
+- Fixed: a failed shipment can be sent again - from the order page or by retrying its job - as long as its lines still fit; otherwise you are told to record a new shipment.
+- Fixed: shipping an order for a SKU this warehouse never received or counted no longer fails: what is on hand ships, the rest of the reservation is released and the order timeline notes it.
+- Fixed: imports recognise the columns *code*, *编码* and *代码* for the product code and *编码* for the SKU.
+- API: see [the API reference](docs/api.en.md) - readiness rules and summaries, `GET /v1/quality/health`, `POST /v1/quality/fixes`, `GET /v1/inbox`, notifications, `POST /v1/orders/{id}/fulfillments/{fulfillmentId}/retry`, readiness filters on `GET /v1/products`, `shipmentFailed` on `GET /v1/orders`. Migration `0014_quality` adds four tables and runs on start.
+
 ## 2.7.3
 
 - **Channel connector protocol v1 is frozen** (no longer experimental): the reference WooCommerce connector of 2.7.2 passed the acceptance checklist on a real store, including collections from the image without a mounted volume and idempotent replay. From now on v1 only gets backward-compatible additions (new optional fields, operations or capabilities); incompatible changes would come as protocol v2 at `/chp/v2`, with v1 kept. See [the connector guide](docs/connectors.md). No code changes.

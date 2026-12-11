@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText } from '../api';
+import { explainMessage, showError } from '../errors';
+import { issueText } from '../readiness';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { jobTypeLabel, statusTag } from '../jobs';
@@ -27,7 +29,17 @@ const percent = computed(() => {
 });
 const report = computed(() => {
   const r = job.value?.result;
-  return r && typeof r === 'object' && 'failed' in r ? r : null;
+  return r && typeof r === 'object' && 'failed' in r && 'rows' in r ? r : null;
+});
+const countLabel = (k: string) => (t(`count.${k}`) === `count.${k}` ? k : t(`count.${k}`));
+/** Sync and other jobs: plain counts, per-product errors and products held back by readiness rules. */
+const syncReport = computed(() => {
+  const r = job.value?.result;
+  if (!r || typeof r !== 'object' || report.value) return null;
+  const counts = Object.entries(r).filter(([, v]) => typeof v === 'number') as Array<[string, number]>;
+  const errors = Array.isArray(r.errors) ? r.errors : [];
+  const blocked = Array.isArray(r.blockedProducts) ? r.blockedProducts : [];
+  return counts.length || errors.length || blocked.length ? { counts, errors, blocked } : null;
 });
 const downloadUrl = computed(() =>
   job.value?.status === 'succeeded' && job.value?.type.startsWith('export.') ? `/v1/jobs/${job.value.id}/file` : null,
@@ -47,7 +59,7 @@ async function refresh() {
     logs.value.push(...l);
     if (wasActive && !active.value) emit('changed');
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
   schedule();
 }
@@ -85,7 +97,7 @@ async function rollback() {
     emit('open', rb.id);
     ElMessage.success(t('Rollback started'));
   } catch (e) {
-    if (e !== 'cancel' && e !== 'close') ElMessage.error(errorText(e));
+    if (e !== 'cancel' && e !== 'close') showError(e);
   }
 }
 
@@ -95,7 +107,7 @@ async function act(action: 'cancel' | 'retry') {
     emit('changed');
     schedule();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 </script>
@@ -146,6 +158,44 @@ async function act(action: 'cancel' | 'retry') {
           <el-table-column :label="t('Problem')" prop="message" />
         </el-table>
       </template>
+      <template v-else-if="syncReport">
+        <h4>{{ t('Result') }}</h4>
+        <div class="counts">
+          <el-tag v-for="[k, n] in syncReport.counts" :key="k" :type="(k === 'failed' || k === 'blocked') && n ? 'danger' : 'info'" effect="plain">
+            {{ countLabel(k) }}: {{ n }}
+          </el-tag>
+        </div>
+        <template v-if="syncReport.blocked.length">
+          <h4>{{ t('Held back by readiness rules') }}</h4>
+          <el-table :data="syncReport.blocked" size="small" max-height="300">
+            <el-table-column :label="t('Product')" width="150">
+              <template #default="{ row }"><router-link :to="`/products/${row.productId}`" class="mono">{{ row.code ?? row.productId }}</router-link></template>
+            </el-table-column>
+            <el-table-column :label="t('Missing')">
+              <template #default="{ row }">
+                <div v-for="(i, k) in row.issues.filter((x: any) => x.severity === 'block')" :key="k">{{ issueText(i) }}</div>
+              </template>
+            </el-table-column>
+          </el-table>
+        </template>
+        <template v-if="syncReport.errors.length">
+          <h4>{{ t('Problems') }}</h4>
+          <el-table :data="syncReport.errors" size="small" max-height="300">
+            <el-table-column :label="t('Item')" width="150">
+              <template #default="{ row }">
+                <router-link v-if="row.productId" :to="`/products/${row.productId}`" class="mono">{{ row.code ?? t('Product') }}</router-link>
+                <span v-else class="mono">{{ row.sku ?? row.key ?? row.id ?? '' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('Problem')">
+              <template #default="{ row }">
+                {{ row.message }}
+                <div v-if="explainMessage(row.message)" class="hint">{{ explainMessage(row.message) }}</div>
+              </template>
+            </el-table-column>
+          </el-table>
+        </template>
+      </template>
       <template v-else-if="job.result">
         <h4>{{ t('Result') }}</h4>
         <pre class="code">{{ JSON.stringify(job.result, null, 2) }}</pre>
@@ -172,6 +222,15 @@ async function act(action: 'cancel' | 'retry') {
 }
 .small {
   font-size: 12px;
+}
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hint {
+  font-size: 12px;
+  color: var(--el-color-warning-dark-2);
 }
 .danger {
   color: var(--el-color-danger);

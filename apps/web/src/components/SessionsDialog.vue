@@ -3,6 +3,7 @@
 import { computed, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { t } from '../i18n';
 
 const props = defineProps<{ modelValue: boolean }>();
@@ -25,7 +26,7 @@ async function load() {
   try {
     rows.value = await api.get<Session[]>('/auth/sessions');
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     loading.value = false;
   }
@@ -73,7 +74,7 @@ async function signOut(row: Session) {
     await api.del(`/auth/sessions/${row.id}`);
     ElMessage.success(t('Signed out'));
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
   await load();
 }
@@ -90,7 +91,7 @@ async function signOutOthers() {
     await api.del('/auth/sessions');
     ElMessage.success(t('Signed out'));
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
   await load();
 }

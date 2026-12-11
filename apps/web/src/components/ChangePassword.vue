@@ -2,6 +2,7 @@
 import { reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { t } from '../i18n';
 import { session } from '../session';
 
@@ -24,7 +25,7 @@ async function submit() {
     Object.assign(form, { currentPassword: '', newPassword: '', confirm: '' });
     open.value = false;
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     saving.value = false;
   }

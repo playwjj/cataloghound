@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { t } from '../i18n';
 import { can } from '../session';
 
@@ -70,7 +71,7 @@ async function save() {
     open.value = false;
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -79,7 +80,7 @@ async function setArchived(a: any, archived: boolean) {
     await api.post(`/attributes/${a.id}/${archived ? 'archive' : 'restore'}`);
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -98,6 +99,9 @@ onMounted(load);
     </div>
     <el-card shadow="never">
       <el-table :data="rows">
+        <template #empty>
+          <el-empty :description="t('No attributes yet. Attributes describe products (material, size, colour...) and can be required per category.')" :image-size="70"><el-button v-if="can('catalog.structure')" type="primary" @click="openForm()">{{ t('New attribute') }}</el-button></el-empty>
+        </template>
         <el-table-column :label="t('Code')" width="180"><template #default="{ row }"><span class="mono">{{ row.code }}</span></template></el-table-column>
         <el-table-column :label="t('Name')" prop="name" />
         <el-table-column :label="t('Type')" width="130"><template #default="{ row }">{{ t(row.type) }}</template></el-table-column>

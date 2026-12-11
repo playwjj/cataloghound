@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, ApiError, errorText } from '../api';
+import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
@@ -60,7 +61,7 @@ async function save() {
     await load();
   } catch (e) {
     if (e instanceof ApiError && e.code === 'version_conflict') ElMessage.error(t('Someone else changed this purchase order. Reload and apply your changes again.'));
-    else ElMessage.error(errorText(e));
+    else showError(e);
   } finally {
     busy.value = '';
   }
@@ -73,7 +74,7 @@ async function place() {
     po.value = await api.post(`/purchase-orders/${id}/order`, { lockVersion: po.value.lockVersion });
     await load();
   } catch (e) {
-    if (e !== 'cancel') ElMessage.error(errorText(e));
+    if (e !== 'cancel') showError(e);
   }
 }
 
@@ -87,7 +88,7 @@ async function cancel() {
     po.value = await api.post(`/purchase-orders/${id}/cancel`, { note: r.value || null });
     await load();
   } catch (e) {
-    if (e !== 'cancel' && e !== 'close') ElMessage.error(errorText(e));
+    if (e !== 'cancel' && e !== 'close') showError(e);
   }
 }
 
@@ -110,7 +111,7 @@ async function receive() {
     ElMessage.success(t('Received into stock'));
     await load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = '';
   }

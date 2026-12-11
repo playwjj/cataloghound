@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
@@ -62,7 +63,7 @@ async function sendFulfillment() {
     ElMessage.success(t('Sent to the store; stock is updated when the store confirms.'));
     await load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     sending.value = false;
   }
@@ -73,7 +74,7 @@ async function retryShipment(f: any) {
     await api.post(`/orders/${o.value.id}/fulfillments/${f.id}/retry`);
     ElMessage.success(t('Sending the shipment to the store again.'));
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
   await load();
 }

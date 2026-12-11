@@ -9,6 +9,7 @@ import { computed, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import QRCode from 'qrcode';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { t } from '../i18n';
 import { loadSession, logout } from '../session';
 
@@ -96,7 +97,7 @@ async function turnOff() {
     await load();
     await loadSession();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 

@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText, type Page } from '../api';
+import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
@@ -25,7 +26,7 @@ async function allocate(l: any, locationId: string) {
     const path = l.giftId ? `/orders/${l.orderId}/gifts/${l.giftId}/location` : `/orders/${l.orderId}/lines/${l.lineId}/location`;
     await api.post(path, { locationId });
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -44,7 +45,7 @@ async function plan() {
     tab.value = 'batches';
     await Promise.all([loadBatches(), loadLines()]);
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = '';
   }
@@ -74,7 +75,7 @@ async function ship() {
     shipOpen.value = false;
     await loadBatches();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = '';
   }
@@ -85,7 +86,7 @@ async function cancelBatch(b: any) {
     await api.del(`/shipping/batches/${b.id}`);
     await Promise.all([loadBatches(), loadLines()]);
   } catch (e) {
-    if (e !== 'cancel') ElMessage.error(errorText(e));
+    if (e !== 'cancel') showError(e);
   }
 }
 const shipTo = (b: any) => (b.shipTo ? [b.shipTo.name, b.shipTo.address1, b.shipTo.city, b.shipTo.zip, b.shipTo.countryCodeV2 ?? b.shipTo.countryCode].filter(Boolean).join(', ') : '—');
@@ -113,11 +114,11 @@ async function saveRule() {
     ruleOpen.value = false;
     loadRules();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 async function toggleRule(r: any) {
-  await api.patch(`/gift-rules/${r.id}`, { enabled: r.enabled }).catch((e) => ElMessage.error(errorText(e)));
+  await api.patch(`/gift-rules/${r.id}`, { enabled: r.enabled }).catch((e) => showError(e));
 }
 async function deleteRule(r: any) {
   try {
@@ -125,7 +126,7 @@ async function deleteRule(r: any) {
     await api.del(`/gift-rules/${r.id}`);
     loadRules();
   } catch (e) {
-    if (e !== 'cancel') ElMessage.error(errorText(e));
+    if (e !== 'cancel') showError(e);
   }
 }
 const ruleText = (r: any) =>

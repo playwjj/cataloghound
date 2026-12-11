@@ -26,6 +26,7 @@ import {
   Tickets,
   User,
   UserFilled,
+  FirstAidKit,
 } from '@element-plus/icons-vue';
 import { api } from '../api';
 import { LOCALES, locale, setLocale, t } from '../i18n';
@@ -34,6 +35,8 @@ import { loadDisplaySettings } from '../format';
 import ChangePassword from './ChangePassword.vue';
 import TwoFactorDialog from './TwoFactorDialog.vue';
 import SessionsDialog from './SessionsDialog.vue';
+import InboxDrawer from './InboxDrawer.vue';
+import CommandPalette from './CommandPalette.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -63,6 +66,7 @@ const menu = computed(() =>
     { path: '/collections', label: t('Collections'), icon: Grid, perm: 'collections.read' },
     { path: '/attributes', label: t('Attributes'), icon: Tickets, perm: 'catalog.read' },
     { path: '/media', label: t('Media'), icon: Picture, perm: 'catalog.read' },
+    { path: '/quality', label: t('Data health'), icon: FirstAidKit, perm: 'catalog.read' },
     { path: '/inventory', label: t('Inventory'), icon: Goods, perm: 'inventory.read' },
     { path: '/inventory/movements', label: t('Stock movements'), icon: List, perm: 'inventory.read' },
     { path: '/locations', label: t('Locations'), icon: Location, perm: 'inventory.read' },
@@ -149,7 +153,10 @@ watch(locked, (now, before) => {
     </el-aside>
     <el-container>
       <el-header class="header">
-        <div />
+        <CommandPalette v-if="!locked" :pages="menu.map((m) => ({ path: m.path, label: m.label }))" />
+        <div v-else />
+        <div class="header-right">
+        <InboxDrawer v-if="!locked" />
         <el-dropdown @command="onCommand">
           <span class="user">{{ session.me?.displayName }} ({{ session.me?.username }})</span>
           <template #dropdown>
@@ -169,6 +176,7 @@ watch(locked, (now, before) => {
             </el-dropdown-menu>
           </template>
         </el-dropdown>
+        </div>
       </el-header>
       <el-main>
         <router-view v-if="!locked" :key="route.fullPath" />
@@ -218,6 +226,10 @@ watch(locked, (now, before) => {
   align-items: center;
   justify-content: space-between;
   height: 56px;
+}
+.header-right {
+  display: flex;
+  align-items: center;
 }
 .user {
   cursor: pointer;

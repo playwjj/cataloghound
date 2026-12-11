@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { waitForJob } from '../collections';
@@ -54,7 +55,7 @@ async function patch(body: Record<string, unknown>) {
     s.value = await api.patch(`/imports/sessions/${id}`, body);
     syncTargets();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = '';
   }
@@ -69,7 +70,7 @@ async function saveTemplate() {
     templateName.value = '';
     await load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -106,7 +107,7 @@ async function saveEdits() {
     for (const k of Object.keys(edits)) delete edits[k];
     await Promise.all([loadRows(), load()]);
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = '';
   }
@@ -127,7 +128,7 @@ async function runJob(kind: 'check' | 'import', only: 'all' | 'pending' = 'all')
     await loadRows();
     step.value = kind === 'import' && s.value.status === 'committed' ? 2 : 1;
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = '';
   }

@@ -3,6 +3,7 @@ import { onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, errorText, type Page } from '../api';
+import { showError } from '../errors';
 import { MODE_TAG, modeLabel } from '../collections';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
@@ -33,7 +34,7 @@ async function create() {
     createOpen.value = false;
     router.push(`/collections/${c.id}`);
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -62,6 +63,9 @@ onMounted(load);
         {{ t('Collections group products for selling and promotion (a product can be in many). They are defined here once and synced to the stores you choose; categories stay separate.') }}
       </p>
       <el-table :data="page.data" @row-click="(r: any) => router.push(`/collections/${r.id}`)" class="clickable">
+        <template #empty>
+          <el-empty :description="t('No collections yet. A collection groups products for a store - by hand, or by rules that keep it up to date.')" :image-size="70"><el-button v-if="write" type="primary" @click="createOpen = true">{{ t('New collection') }}</el-button></el-empty>
+        </template>
         <el-table-column :label="t('Collection')" min-width="200">
           <template #default="{ row }">
             <b>{{ row.title }}</b>

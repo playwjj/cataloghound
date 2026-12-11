@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { buildTree, loadCategories, type CategoryNode } from '../categories';
 import { t } from '../i18n';
 import { can } from '../session';
@@ -102,7 +103,7 @@ async function startImport() {
     }
     router.push(`/import-export/sessions/${session.id}`);
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = false;
   }
@@ -128,7 +129,7 @@ async function startExport() {
     });
     openId.value = job.id;
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = false;
   }

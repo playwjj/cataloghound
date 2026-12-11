@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
@@ -100,7 +101,7 @@ async function save(andTest: boolean) {
     await load();
     if (andTest) await test(c);
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     saving.value = false;
   }
@@ -114,7 +115,7 @@ async function test(c: any) {
     else ElMessage.error(r.message);
     await load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     testing.value = null;
   }
@@ -125,7 +126,7 @@ async function setStatus(c: any, action: 'enable' | 'disable') {
     await api.post(`/channels/connections/${c.id}/${action}`);
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -143,7 +144,7 @@ async function archive(c: any) {
     await api.del(`/channels/connections/${c.id}`);
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 

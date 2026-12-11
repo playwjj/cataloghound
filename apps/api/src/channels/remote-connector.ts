@@ -4,7 +4,7 @@ import type { ChannelAdapter, ConnectionConfig, TestResult } from './adapter.js'
 import { networkFailure } from './adapter.js';
 import type { ChannelCollection, CollectionCapabilities, CollectionClient, RemoteCollection } from './collections-model.js';
 import { PROTOCOL_PATH, PROTOCOL_VERSION, WRITE_OPERATIONS, type Describe, type Operation } from './connector-protocol.js';
-import type { ChannelClient, ClientEnv, ComparableField, FulfillmentRequest, InventorySet } from './model.js';
+import type { ChannelClient, ClientEnv, ComparableField, FulfillmentRequest, InventorySet, LocalizedContent, StoreLocale, TranslationClient } from './model.js';
 
 export const CONNECTOR_PLATFORM = 'connector';
 
@@ -122,10 +122,25 @@ class RemoteCollections implements CollectionClient {
   }
 }
 
+class RemoteTranslations implements TranslationClient {
+  constructor(private readonly c: <T>(op: Operation, body?: unknown) => Promise<T>) {}
+  locales() {
+    return this.c<StoreLocale[] | null>('translations.locales');
+  }
+  async setProductTranslations(externalId: string, content: Record<string, LocalizedContent>) {
+    const r = await this.c<{ problems?: Array<{ locale: string; message: string }> }>('translations.set', { externalId, content });
+    return r?.problems ?? [];
+  }
+  async getProductTranslations(externalId: string, locales: string[]) {
+    return (await this.c<Record<string, LocalizedContent> | null>('translations.get', { externalId, locales })) ?? {};
+  }
+}
+
 /** The ChannelClient of a connected connector: every operation is one protocol call. */
 export class RemoteClient implements ChannelClient {
   readonly comparableFields: readonly ComparableField[];
   readonly collections?: CollectionClient;
+  readonly translations?: TranslationClient;
   private readonly c: <T>(op: Operation, body?: unknown) => Promise<T>;
 
   constructor(config: ConnectionConfig & { connectionId: string }, env: ClientEnv) {
@@ -136,6 +151,7 @@ export class RemoteClient implements ChannelClient {
     if (describe.capabilities.includes('collection.sync') && describe.collections) {
       this.collections = new RemoteCollections(describe.collections as CollectionCapabilities, this.c);
     }
+    if (describe.capabilities.includes('product.translations')) this.translations = new RemoteTranslations(this.c);
   }
 
   listLocations() {

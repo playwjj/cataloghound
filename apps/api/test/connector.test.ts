@@ -164,7 +164,8 @@ describe('the reference WooCommerce connector', () => {
     );
     const describe = await fetch(`${endpoint}/chp/v1/describe`, { headers: { authorization: `Bearer ${SECRET}` } });
     const d = (await describe.json()) as any;
-    assert.equal(d.protocol, '1');
+    assert.equal(d.protocol, '1.1', 'protocol 1, revision 1.1');
+    assert.ok(!d.capabilities.includes('product.translations'), 'the WooCommerce connector does not take translations');
     assert.equal(d.platform, 'woocommerce');
     assert.equal((await fetch(`${endpoint}/chp/v1/describe`)).status, 401);
 

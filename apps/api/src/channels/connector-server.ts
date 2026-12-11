@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import type { ChannelClient } from './model.js';
-import { PROTOCOL_PATH, PROTOCOL_VERSION, WRITE_OPERATIONS, type Describe, type Operation } from './connector-protocol.js';
+import { PROTOCOL_PATH, PROTOCOL_REVISION, WRITE_OPERATIONS, type Describe, type Operation } from './connector-protocol.js';
 
 /**
  * Connector kit (v2.7): serve any ChannelClient - the interface built-in
@@ -54,6 +54,10 @@ export function connectorHandler(opts: ConnectorOptions) {
     if (!c.collections) throw Object.assign(new Error('This connector does not support collections'), { status: 404 });
     return c.collections;
   };
+  const tr = () => {
+    if (!c.translations) throw Object.assign(new Error('This connector does not support translations'), { status: 404 });
+    return c.translations;
+  };
   const ops: Record<Operation, (b: any) => Promise<unknown>> = {
     test: async () => (opts.test ? opts.test() : { ok: true, message: 'Connected' }),
     'locations.list': () => c.listLocations(),
@@ -79,6 +83,9 @@ export function connectorHandler(opts: ConnectorOptions) {
       return {};
     },
     'collections.delete': async (b) => (await col().deleteCollection(b.externalId), {}),
+    'translations.locales': () => tr().locales(),
+    'translations.get': (b) => tr().getProductTranslations(b.externalId, b.locales ?? []),
+    'translations.set': async (b) => ({ problems: await tr().setProductTranslations(b.externalId, b.content ?? {}) }),
   };
   const expected = Buffer.from(`Bearer ${opts.secret}`);
   // Idempotency: a write retried with the same key gets the first answer back
@@ -116,7 +123,7 @@ export function connectorHandler(opts: ConnectorOptions) {
     const name = url.pathname.slice(PROTOCOL_PATH.length + 1);
     try {
       if (name === 'describe' && req.method === 'GET') {
-        return send(res, 200, { protocol: PROTOCOL_VERSION, ...opts.describe, comparableFields: opts.describe.comparableFields ?? c.comparableFields });
+        return send(res, 200, { protocol: PROTOCOL_REVISION, ...opts.describe, comparableFields: opts.describe.comparableFields ?? c.comparableFields });
       }
       const op = ops[name as Operation];
       if (!op || req.method !== 'POST') return send(res, 404, { error: { code: 'not_found', message: `Unknown operation ${name}` } });

@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'kysely';
 import type { Actor } from '../auth/actor.js';
+import { SettingsService } from '../settings/settings.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { pathIds } from '../catalog/categories.service.js';
 import { AdapterRegistry } from '../channels/adapters.js';
@@ -55,6 +56,7 @@ export class ReadinessService {
     @Inject(DATABASE) private readonly db: Database,
     private readonly registry: AdapterRegistry,
     private readonly audit: AuditService,
+    private readonly settings: SettingsService,
   ) {}
 
   // ------------------------------------------------------------ connections
@@ -217,6 +219,11 @@ export class ReadinessService {
       .select(['id', 'name', 'brand', 'description', 'category_id', 'completeness'])
       .where('id', 'in', productIds)
       .execute();
+    const translationRows = await this.db
+      .selectFrom('product_translations')
+      .select(['product_id', 'locale', 'name', 'description'])
+      .where('product_id', 'in', productIds)
+      .execute();
     const variants = await this.db
       .selectFrom('variants')
       .select(['id', 'product_id', 'sku', 'barcode', 'weight_grams'])
@@ -244,6 +251,9 @@ export class ReadinessService {
         categoryPath: p.category_id ? (paths.get(p.category_id) ?? [p.category_id]) : [],
         completeness: Number(p.completeness),
         imageCount: imageCount.get(p.id) ?? 0,
+        translations: Object.fromEntries(
+          translationRows.filter((t) => t.product_id === p.id).map((t) => [t.locale, { name: t.name, description: t.description }]),
+        ),
         variants: variants
           .filter((v) => v.product_id === p.id)
           .map((v) => ({ id: v.id, sku: v.sku, barcode: v.barcode, weightGrams: v.weight_grams })),
@@ -272,6 +282,7 @@ export class ReadinessService {
       name: snap.name ?? null,
       brand: snap.brand ?? null,
       description: snap.description ?? null,
+      translations: snap.translations ?? {},
       categoryId,
       categoryPath: categoryId ? (paths.get(categoryId) ?? [categoryId]) : [],
       completeness: Number(p.completeness),
@@ -293,6 +304,7 @@ export class ReadinessService {
     if (!conns.length || !productIds.length) return;
     const rules = new Map<string, ReadinessRule[]>();
     for (const c of conns) rules.set(c.id, await this.rules(c.id));
+    const { contentLocales: locales } = await this.settings.get();
     for (let i = 0; i < productIds.length; i += BATCH) {
       const ids = productIds.slice(i, i + BATCH);
       const subjects = await this.workingSubjects(ids);
@@ -300,7 +312,7 @@ export class ReadinessService {
       const values = [];
       for (const [productId, s] of subjects) {
         for (const c of conns) {
-          const r = evaluate(s, rules.get(c.id)!, { currency: this.currencyOf(c) });
+          const r = evaluate(s, rules.get(c.id)!, { currency: this.currencyOf(c), locales });
           values.push({ product_id: productId, connection_id: c.id, status: r.status, issues: JSON.stringify(r.issues), evaluated_at: now });
         }
       }
@@ -324,6 +336,15 @@ export class ReadinessService {
    */
   async refreshStale(limit = 2000) {
     const conns = await this.connections();
+    // Translation checks depend on the content languages: re-evaluate everything when they change.
+    const { contentLocales } = await this.settings.get();
+    const key = 'readiness.locales';
+    const seen = await this.db.selectFrom('settings').select('value').where('key', '=', key).executeTakeFirst();
+    const now = JSON.stringify(contentLocales);
+    if ((seen?.value ?? '[]') !== now) {
+      await this.db.deleteFrom('product_readiness').execute();
+      await this.db.insertInto('settings').values({ key, value: now, updated_at: new Date() }).onDuplicateKeyUpdate({ value: now, updated_at: new Date() }).execute();
+    }
     await this.db
       .deleteFrom('product_readiness')
       .where('product_id', 'in', (eb) => eb.selectFrom('products').select('id').where('status', '=', 'archived'))
@@ -416,7 +437,8 @@ export class ReadinessService {
   async precheck(connection: ChannelConnectionsTable, productId: string) {
     const subject = await this.snapshotSubject(productId);
     if (!subject) return { blocking: [] as ReadinessIssue[], issues: [] as ReadinessIssue[] };
-    const r = evaluate(subject, await this.rules(connection.id), { currency: this.currencyOf(connection) });
+    const { contentLocales: locales } = await this.settings.get();
+    const r = evaluate(subject, await this.rules(connection.id), { currency: this.currencyOf(connection), locales });
     return { blocking: r.issues.filter((i) => i.severity === 'block'), issues: r.issues };
   }
 }

@@ -28,6 +28,9 @@ import { shopifyRows, SHOPIFY_HEADER, wooRows, WOO_HEADER, type ExportProduct } 
  *   sku, variant_title, barcode, weight_grams,
  *   option:<Name>...   variant option values; the header names the option
  *   attr:<code>...     attribute values (multi-select "a|b", measure "12.5 kg")
+ *   seo_title, seo_description            optional (v3.1)
+ *   name@<lang>, description@<lang>, seo_title@<lang>, seo_description@<lang>
+ *                      optional translations (v3.1), e.g. name@fr
  *
  * Import rules: rows are grouped by product_code and each product is applied in
  * its own transaction (all of its rows or none). Empty cells leave existing
@@ -46,6 +49,15 @@ export const PRODUCT_COLUMNS = [
   'price',
   'compare_at_price',
 ];
+
+/** Optional content columns (v3.1): SEO fields, and translations as <field>@<language>. */
+export const SEO_COLUMNS = ['seo_title', 'seo_description'];
+const LOCALIZED_COLUMN = /^(name|description|seo_title|seo_description)@([A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*)$/;
+const LOCALIZED_KEY = { name: 'name', description: 'description', seo_title: 'seoTitle', seo_description: 'seoDescription' } as const;
+export function localizedColumn(h: string): { field: keyof typeof LOCALIZED_KEY; locale: string } | null {
+  const m = LOCALIZED_COLUMN.exec(h);
+  return m ? { field: m[1] as keyof typeof LOCALIZED_KEY, locale: m[2]! } : null;
+}
 
 export type ImportMode = 'upsert' | 'create_only' | 'update_only';
 
@@ -74,6 +86,8 @@ const PRODUCT_NOTES: Record<string, string> = {
   weight_grams: 'Weight in grams (whole number)',
   price: 'Price in the library default currency (import only)',
   compare_at_price: 'Compare-at price in the library default currency (import only)',
+  seo_title: 'Search-engine title',
+  seo_description: 'Search-engine description',
 };
 
 export interface ImportPayload {
@@ -262,9 +276,10 @@ export class ProductsCsv {
     );
     const optionNames: string[] = [];
     const attrCodes: string[] = [];
-    const data: Array<{ base: unknown[]; options: Record<string, string>; attrs: Record<string, string> }> = [];
+    const data: Array<{ base: unknown[]; options: Record<string, string>; attrs: Record<string, string>; content: Record<string, string> }> = [];
     const defs = new Map<string, AttributeDef>();
-    const currency = (await this.settings.get()).defaultCurrency;
+    const { defaultCurrency: currency, contentLocales } = await this.settings.get();
+    const contentCols = new Set<string>();
 
     for (const [i, id] of ids.entries()) {
       const p = await this.products.get(id);
@@ -276,9 +291,20 @@ export class ProductsCsv {
         if (!attrCodes.includes(a.code)) attrCodes.push(a.code);
       }
       for (const o of p.options as ProductOption[]) if (!optionNames.includes(o.name)) optionNames.push(o.name);
+      const content: Record<string, string> = {};
+      if (p.seoTitle) content.seo_title = p.seoTitle;
+      if (p.seoDescription) content.seo_description = p.seoDescription;
+      for (const [locale, tr] of Object.entries(p.translations)) {
+        if (!contentLocales.includes(locale)) continue;
+        for (const [col, key] of Object.entries(LOCALIZED_KEY)) {
+          const v = tr[key as keyof typeof tr];
+          if (v) content[`${col}@${locale}`] = v;
+        }
+      }
+      for (const k of Object.keys(content)) contentCols.add(k);
       const productCols = [p.code, p.name, p.brand ?? '', p.categoryId ? categories.get(p.categoryId) ?? '' : '', p.description ?? ''];
       const variants = p.variants.filter((v) => v.status === 'active');
-      if (!variants.length) data.push({ base: [...productCols, '', '', '', '', '', ''], options: {}, attrs });
+      if (!variants.length) data.push({ base: [...productCols, '', '', '', '', '', ''], options: {}, attrs, content });
       const priceMap = await this.prices.forVariants(variants.map((v) => v.id));
       for (const v of variants) {
         const price = (priceMap.get(v.id) ?? []).find((x) => x.currency === currency);
@@ -294,19 +320,35 @@ export class ProductsCsv {
           ],
           options: v.optionValues,
           attrs,
+          content,
         });
       }
       await ctx.progress(i + 1);
     }
-    const fullHeader = [...PRODUCT_COLUMNS, ...optionNames.map((o) => `option:${o}`), ...attrCodes.map((c) => `attr:${c}`)];
+    // SEO and translation columns only when some product has them: main fields first, then by language.
+    const order = ['seo_title', 'seo_description', ...contentLocales.flatMap((l) => Object.keys(LOCALIZED_KEY).map((c) => `${c}@${l}`))];
+    const extraCols = order.filter((c) => contentCols.has(c));
+    const fullHeader = [...PRODUCT_COLUMNS, ...extraCols, ...optionNames.map((o) => `option:${o}`), ...attrCodes.map((c) => `attr:${c}`)];
     const fullRows = data.map((d) => [
       ...d.base,
+      ...extraCols.map((c) => d.content[c] ?? ''),
       ...optionNames.map((o) => d.options[o] ?? ''),
       ...attrCodes.map((c) => d.attrs[c] ?? ''),
     ]);
     // Chosen columns only (product_code always, so the file can be imported back).
     const wanted = ctx.job.payload.columns?.length ? new Set(['product_code', ...ctx.job.payload.columns]) : null;
-    const keep = fullHeader.map((h, i) => (!wanted || wanted.has(h) || (h.startsWith('option:') && wanted.has('options')) || (h.startsWith('attr:') && wanted.has('attributes')) ? i : -1)).filter((i) => i >= 0);
+    const keep = fullHeader
+      .map((h, i) =>
+        !wanted ||
+        wanted.has(h) ||
+        (h.startsWith('option:') && wanted.has('options')) ||
+        (h.startsWith('attr:') && wanted.has('attributes')) ||
+        (SEO_COLUMNS.includes(h) && wanted.has('seo')) ||
+        (localizedColumn(h) && wanted.has('translations'))
+          ? i
+          : -1,
+      )
+      .filter((i) => i >= 0);
     const header = keep.map((i) => fullHeader[i]!);
     const rows = fullRows.map((r) => keep.map((i) => r[i]));
     if (ctx.job.payload.format === 'xlsx') {
@@ -317,12 +359,14 @@ export class ProductsCsv {
           header,
           rows,
           textColumns: header.map((h, i) => (['product_code', 'category_code', 'sku', 'barcode'].includes(h) || h.startsWith('option:') ? i : -1)).filter((i) => i >= 0),
-          notes: Object.fromEntries(header.map((h, i) => [i, PRODUCT_NOTES[h] ?? (h.startsWith('option:') ? 'Variant option value; the column names the option' : h.startsWith('attr:') ? 'Attribute value (multi-select a|b, measure "12.5 kg")' : '')]).filter(([, n]) => n)),
+          notes: Object.fromEntries(header.map((h, i) => [i, PRODUCT_NOTES[h] ?? (h.startsWith('option:') ? 'Variant option value; the column names the option' : h.startsWith('attr:') ? 'Attribute value (multi-select a|b, measure "12.5 kg")' : localizedColumn(h) ? `Translation (${localizedColumn(h)!.locale}); empty = not translated` : '')]).filter(([, n]) => n)),
           instructions: [
             ['Column', 'Meaning'],
             ...PRODUCT_COLUMNS.map((c) => [c, PRODUCT_NOTES[c] ?? '']),
             ['option:<Name>', 'Variant option value; the column names the option (e.g. option:Size)'],
             ['attr:<code>', 'Attribute value; multi-select "a|b", measure "12.5 kg"'],
+            ['seo_title / seo_description', 'Search-engine title and description (optional)'],
+            ['name@<language> …', 'Translation of name, description, seo_title or seo_description into a content language, e.g. name@fr (optional)'],
             ['', 'One row per variant; product columns repeat. Empty cells leave existing values unchanged. Codes are stored as text - keep them that way so leading zeros survive.'],
           ],
         }),
@@ -405,7 +449,7 @@ export class ProductsCsv {
     if (!header.includes('product_code')) throw new PermanentJobError('Missing required column product_code');
     if (records.length > MAX_ROWS) throw new PermanentJobError(`At most ${MAX_ROWS} rows per import`);
     const unknownCols = header.filter(
-      (h) => !PRODUCT_COLUMNS.includes(h) && !h.startsWith('option:') && !h.startsWith('attr:') && h !== 'status',
+      (h) => !PRODUCT_COLUMNS.includes(h) && !SEO_COLUMNS.includes(h) && !localizedColumn(h) && !h.startsWith('option:') && !h.startsWith('attr:') && h !== 'status',
     );
     if (unknownCols.length) await ctx.log('warn', `Ignoring unknown columns: ${unknownCols.join(', ')}`);
 
@@ -550,6 +594,8 @@ export class ProductsCsv {
       ...(first('brand') && { brand: first('brand') }),
       ...(categoryId !== undefined && { categoryId }),
       ...(first('description') && { description: first('description') }),
+      ...(first('seo_title') && { seoTitle: first('seo_title') }),
+      ...(first('seo_description') && { seoDescription: first('seo_description') }),
       ...(options.length && { options }),
       // Attributes are applied after a category change so the new template is used.
     };
@@ -564,6 +610,25 @@ export class ProductsCsv {
       created = true;
     }
     if (Object.keys(attributes).length) await this.products.update(ctx.actor, productId, null, { attributes }, trx);
+    // Translations (v3.1): filled cells change that field; empty cells leave it as it is.
+    const localized = new Map<string, Record<string, string>>();
+    for (const col of Object.keys(rows[0]?.rec ?? {})) {
+      const lc = localizedColumn(col);
+      const v = lc && first(col);
+      if (!lc || !v) continue;
+      const m = localized.get(lc.locale) ?? {};
+      m[LOCALIZED_KEY[lc.field]] = v;
+      localized.set(lc.locale, m);
+    }
+    if (localized.size) {
+      const have = await this.products.translations(productId, trx);
+      const translations: Record<string, Record<string, string | null>> = {};
+      for (const [locale, fields] of localized) {
+        const current = Object.entries(have).find(([k]) => k.toLowerCase() === locale.toLowerCase())?.[1];
+        translations[locale] = { ...(current ?? {}), ...fields };
+      }
+      await this.products.update(ctx.actor, productId, null, { translations }, trx);
+    }
 
     let variantsCreated = 0;
     let variantsUpdated = 0;

@@ -20,11 +20,30 @@ import {
 import { CategoriesService, type TemplateEntry } from './categories.service.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { PricesService } from '../pricing/prices.service.js';
+import { SettingsService } from '../settings/settings.service.js';
+import { canonicalLocale, sameLocale } from '../common/locales.js';
 
 export interface ProductOption {
   name: string;
   values: string[];
 }
+
+/** Translated content of one locale (v3.1); null or empty = fall back to the main content. */
+export interface TranslationInput {
+  name?: string | null;
+  description?: string | null;
+  seoTitle?: string | null;
+  seoDescription?: string | null;
+}
+
+export interface Translation {
+  name: string | null;
+  description: string | null;
+  seoTitle: string | null;
+  seoDescription: string | null;
+}
+
+const blank = (v: string | null | undefined) => (v === undefined || v === null || !String(v).replace(/<[^>]*>/g, '').trim() ? null : String(v));
 
 export interface ProductInput {
   code: string;
@@ -32,6 +51,10 @@ export interface ProductInput {
   brand?: string | null;
   categoryId?: string | null;
   description?: string | null;
+  seoTitle?: string | null;
+  seoDescription?: string | null;
+  /** locale -> content; a locale given replaces that locale's translation, null removes it (v3.1). */
+  translations?: Record<string, TranslationInput | null>;
   options?: ProductOption[];
   /** attribute code -> value; null removes the value */
   attributes?: Record<string, unknown>;
@@ -144,7 +167,79 @@ export class ProductsService {
     private readonly inventory: InventoryService,
     private readonly prices: PricesService,
     private readonly feed: ChangeFeed,
+    private readonly settings: SettingsService,
   ) {}
+
+  /** Active variants' prices in one currency for list rows (v3.1 inline price editing). */
+  async listPrices(productIds: string[], currency?: string) {
+    const out = new Map<string, Array<{ variantId: string; sku: string; currency: string; amount: string | null; compareAtAmount: string | null }>>();
+    if (!productIds.length) return out;
+    const cur = (currency ?? (await this.settings.get()).defaultCurrency).toUpperCase();
+    const variants = await this.db
+      .selectFrom('variants')
+      .select(['id', 'product_id', 'sku'])
+      .where('product_id', 'in', productIds)
+      .where('status', '=', 'active')
+      .orderBy('position')
+      .execute();
+    const prices = await this.prices.forVariants(variants.map((v) => v.id));
+    for (const v of variants) {
+      const p = (prices.get(v.id) ?? []).find((x) => x.currency === cur);
+      const list = out.get(v.product_id) ?? [];
+      list.push({ variantId: v.id, sku: v.sku, currency: cur, amount: p?.amount ?? null, compareAtAmount: p?.compareAtAmount ?? null });
+      out.set(v.product_id, list);
+    }
+    return out;
+  }
+
+  /** Translations of a product, by locale (v3.1). */
+  async translations(productId: string, executor: Executor = this.db): Promise<Record<string, Translation>> {
+    const rows = await executor.selectFrom('product_translations').selectAll().where('product_id', '=', productId).orderBy('locale').execute();
+    return Object.fromEntries(
+      rows.map((r) => [r.locale, { name: r.name, description: r.description, seoTitle: r.seo_title, seoDescription: r.seo_description }]),
+    );
+  }
+
+  /**
+   * Apply translation edits: each locale given replaces that locale's content,
+   * null removes it. Locales must be content languages from the settings.
+   * Returns the audit changes (locale -> before / after), empty when nothing changed.
+   */
+  private async applyTranslations(trx: Executor, productId: string, input: Record<string, TranslationInput | null>) {
+    const { contentLocales, defaultLocale } = await this.settings.get();
+    const before = await this.translations(productId, trx);
+    const changes: Record<string, { from: Translation | null; to: Translation | null }> = {};
+    const now = new Date();
+    for (const [raw, t] of Object.entries(input)) {
+      const canon = canonicalLocale(raw);
+      const locale = canon && [...contentLocales, ...Object.keys(before)].find((l) => sameLocale(l, canon));
+      if (!canon || !locale) {
+        if (canon && sameLocale(canon, defaultLocale)) throw invalid(`${canon} is the main content language; edit the product fields instead`);
+        throw invalid(`"${raw}" is not one of the content languages (Settings → Content languages)`, { allowed: contentLocales });
+      }
+      const next: Translation | null = t
+        ? { name: blank(t.name), description: blank(t.description), seoTitle: blank(t.seoTitle), seoDescription: blank(t.seoDescription) }
+        : null;
+      const empty = !next || Object.values(next).every((v) => v === null);
+      const prev = before[locale] ?? null;
+      if (empty) {
+        if (!prev) continue;
+        await trx.deleteFrom('product_translations').where('product_id', '=', productId).where('locale', '=', locale).execute();
+        changes[locale] = { from: prev, to: null };
+        continue;
+      }
+      if (prev && JSON.stringify(prev) === JSON.stringify(next)) continue;
+      if (next.name && next.name.length > 255) throw invalid(`The ${locale} title is longer than 255 characters`);
+      const values = { name: next.name, description: next.description, seo_title: next.seoTitle, seo_description: next.seoDescription, updated_at: now };
+      await trx
+        .insertInto('product_translations')
+        .values({ product_id: productId, locale, ...values })
+        .onDuplicateKeyUpdate(values)
+        .execute();
+      changes[locale] = { from: prev, to: next };
+    }
+    return changes;
+  }
 
   /** Run in the caller's transaction when given, otherwise in a new one. */
   private async inTrx<T>(executor: Executor | undefined, fn: (trx: Executor) => Promise<T>): Promise<T> {
@@ -332,6 +427,9 @@ export class ProductsService {
       ...summaryView(p),
       category: category ?? null,
       description: p.description,
+      seoTitle: p.seo_title,
+      seoDescription: p.seo_description,
+      translations: await this.translations(id, executor),
       options: parseJson<ProductOption[]>(p.options, []),
       attributes,
       extraAttributes,
@@ -485,6 +583,8 @@ export class ProductsService {
           brand: dto.brand ?? null,
           category_id: dto.categoryId ?? null,
           description: dto.description ?? null,
+          seo_title: blank(dto.seoTitle),
+          seo_description: blank(dto.seoDescription),
           options: JSON.stringify(options),
           status: 'draft',
           lock_version: 1,
@@ -499,6 +599,7 @@ export class ProductsService {
         .execute();
       const p = await this.row(id, trx);
       if (dto.attributes) await this.applyAttributes(trx, id, await this.template(p, trx), dto.attributes);
+      if (dto.translations) await this.applyTranslations(trx, id, dto.translations);
       await this.refreshCompleteness(id, trx);
       await this.audit.record(
         actor,
@@ -554,6 +655,8 @@ export class ProductsService {
         ...(dto.brand !== undefined && { brand: dto.brand }),
         ...(dto.categoryId !== undefined && { category_id: dto.categoryId }),
         ...(dto.description !== undefined && { description: dto.description }),
+        ...(dto.seoTitle !== undefined && { seo_title: blank(dto.seoTitle) }),
+        ...(dto.seoDescription !== undefined && { seo_description: blank(dto.seoDescription) }),
         ...(options && { options: JSON.stringify(options) }),
       };
       const res = await trx
@@ -569,6 +672,7 @@ export class ProductsService {
         .executeTakeFirst();
       if (Number(res.numUpdatedRows) === 0) throw versionConflict();
 
+      const translationChanges = dto.translations ? await this.applyTranslations(trx, id, dto.translations) : {};
       let attrChanges = {};
       if (dto.attributes) {
         const after = await this.row(id, trx);
@@ -588,11 +692,14 @@ export class ProductsService {
                 brand: before.brand,
                 category_id: before.category_id,
                 description: before.description,
+                seo_title: before.seo_title,
+                seo_description: before.seo_description,
                 options: parseJson(before.options, []),
               },
               { ...fields, ...(options && { options }) },
             ),
             ...attrChanges,
+            ...(Object.keys(translationChanges).length ? { translations: translationChanges } : {}),
           },
         },
         trx,
@@ -723,6 +830,9 @@ export class ProductsService {
       brand: detail.brand,
       category: detail.category,
       description: detail.description,
+      seoTitle: detail.seoTitle,
+      seoDescription: detail.seoDescription,
+      translations: detail.translations,
       options: detail.options,
       attributes: Object.fromEntries(
         detail.attributes.filter((a) => isFilled(a.value)).map((a) => [a.code, a.value]),

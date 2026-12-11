@@ -141,6 +141,8 @@ export interface ProductsTable {
   brand: string | null;
   category_id: string | null;
   description: string | null;
+  seo_title: string | null;
+  seo_description: string | null;
   options: string;
   status: string;
   lock_version: number;
@@ -150,6 +152,16 @@ export interface ProductsTable {
   published_at: Date | null;
   archived_at: Date | null;
   created_at: Date;
+  updated_at: Date;
+}
+
+export interface ProductTranslationsTable {
+  product_id: string;
+  locale: string;
+  name: string | null;
+  description: string | null;
+  seo_title: string | null;
+  seo_description: string | null;
   updated_at: Date;
 }
 
@@ -895,6 +907,7 @@ export interface DB {
   purchase_receipts: PurchaseReceiptsTable;
   purchase_receipt_lines: PurchaseReceiptLinesTable;
   readiness_rules: ReadinessRulesTable;
+  product_translations: ProductTranslationsTable;
   product_readiness: ProductReadinessTable;
   notifications: NotificationsTable;
   notification_reads: NotificationReadsTable;

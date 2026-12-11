@@ -86,7 +86,7 @@ CatalogHound 是 API 优先的产品：管理台能做的每一件事都走同�
 
 ### 特殊端点（不按单一权限点走）
 
-- `GET /v1/settings`：持 `settings.manage` 回**全量**设置（含全局两步验证策略）；其余任何已认证身份只回展示子集 `{timezone, defaultCurrency, completenessThreshold}`。写设置（`PUT`）始终要 `settings.manage`。
+- `GET /v1/settings`：持 `settings.manage` 回**全量**设置（含全局两步验证策略）；其余任何已认证身份只回展示子集 `{timezone, defaultCurrency, completenessThreshold, defaultLocale, contentLocales}`。写设置（`PUT`）始终要 `settings.manage`。
 - `GET /v1/dashboard`：按分区设门——每个数据分区要对应的读权限（inventory.read / orders.read / customers.read / sync.operate / channels.manage / webhooks.manage / settings.manage），只回你有权看的分区；一个分区都无权时回 `403`（`details.missing` 列出全部分区权限），不再回空壳 200。
 - 渠道连接的**读**（列表、详情、映射、渠道地点）：`channels.manage` 或 `sync.operate` 任一即可；写与测试连接只许 `channels.manage`。触发同步（sync/* 端点）只许 `sync.operate`。
 - 同步冲突列表（`GET /v1/sync/conflicts`）：`sync.operate` 或 `channels.manage`；`GET /v1/sync/summary` 登录即可，但没有上述两个权限时计数恒为 0。
@@ -394,6 +394,7 @@ WooCommerce（v2.3 起）：Woo 没有集合对象，集合落在商品类目里
 | `POST /v1/channels/connections/{id}/sync/inventory` | 推送库存（异步任务） | sync.operate |
 | `POST /v1/channels/connections/{id}/sync/orders` | 拉取订单（异步任务） | sync.operate |
 | `POST /v1/channels/connections/{id}/sync/link` | 拉取并关联/导入商品（异步任务） | sync.operate |
+| `POST /v1/channels/connections/{id}/sync/translations` | 从店铺拉取翻译，填入产品库中为空的字段（异步任务，v3.1） | sync.operate |
 | `GET /v1/sync/conflicts` | 同步冲突队列（分页信封） | sync.operate 或 channels.manage |
 | `POST /v1/sync/conflicts/{id}/resolve` | 裁决一条冲突 | sync.operate |
 | `GET /v1/sync/summary` | 同步概况计数 | 登录（无权限时计数为 0） |
@@ -413,6 +414,16 @@ WooCommerce（v2.3 起）：Woo 没有集合对象，集合落在商品类目里
 - 检查项 `check`：`title` `description`（`params.minLength`）`images`（`params.min`）`variants` `price`（`params.currency`，默认店铺币种；≤0 视为缺失）`barcode` `weight` `category` `brand` `completeness`（`params.min`）。`severity`：`block` 阻止同步、`warn` 只标记。类目规则覆盖同一检查项的通用规则（最深的类目优先），停用的类目规则在该类目下关掉此检查。
 - 商品列表 `GET /v1/products` 新增 `readinessConnectionId` + `readiness`（`ready` `warning` `blocked` `not_ready`）筛选；`withReadiness=true` 时每行带 `readiness: [{connectionId, status, issues}]`。
 - 推送商品时（手动与自动），被阻止的商品不发送：任务结果的 `blocked` 计数和 `blockedProducts`（商品、编码、问题）列出原因；`conflictsOpened` 是本次新开的冲突数。
+
+### 多语言内容（v3.1）
+
+- **设置**：`defaultLocale`（产品字段所用的主语言，默认 `en`）和 `contentLocales`（最多 30 个 BCP 47 代码，如 `["fr","de","pt-BR"]`；代码会规范化，主语言不能在其中）。移除某语言后 API 不再返回它的翻译，但数据保留。
+- **产品**：新增主字段 `seoTitle`（≤255）和 `seoDescription`（≤1024）。`GET /v1/products/{id}` 返回当前内容语言的 `translations: {<语言>: {name, description, seoTitle, seoDescription}}`。`POST`/`PATCH` 接受同样结构的 `translations`：每个语言只改给出的字段；`null` 或空值清空字段，所有字段都为空的语言会被删除，`{<语言>: null}` 直接删除。不是内容语言的代码会被拒绝（422）。翻译属于草稿：发布后进入发布快照（`/published`、`/versions/{no}`），并记入审计。
+- **推送**：产品写入后，其已发布翻译会发给连接具备 `product.translations` 能力的店铺（Shopify：需要 `read_locales` 与 `write_translations` 权限）。只发店铺已有的语言（店铺无法列出语言时逐个尝试并报告店铺的答复）；只发主值已填的字段；在产品库中清空的字段会从店铺删除。未变化的翻译不重发。翻译问题不会让产品推送失败：任务结果统计 `translationsSent` 和 `translationProblems`，任务日志说明原因。不具备该能力的店铺（WooCommerce）只在日志中提示一次“翻译不发送”。
+- **拉取**（`sync/translations`）：对已关联、未归档的产品，只用店铺内容填充产品库中**为空**的翻译字段（绝不覆盖）；结果 `{checked, updated, fieldsFilled, failed, errors}`。之后发布才会继续发往其他店铺。
+- **就绪规则**：新检查项 `translations`（`params.locales`，默认全部内容语言）：要求有翻译后的名称；主描述不为空时还要求翻译后的描述。问题的 `detail.missing` 为 `[{locale, fields}]`。
+- **文件**：通用产品 CSV/XLSX 新增可选列 `seo_title`、`seo_description` 和 `<字段>@<语言>`（`name@fr`、`description@fr`、`seo_title@fr`、`seo_description@fr`）；有产品含这些值时导出才带这些列（或在 `columns` 中指定 `seo` / `translations`）；导入时空单元格不改动已有值。映射器能识别 `Title (fr)`、`Description [pt-BR]` 这类表头。
+- `GET /v1/products?withPrices=true[&priceCurrency=EUR]`：每行附带其启用变体的 `prices: [{variantId, sku, currency, amount, compareAtAmount}]`（默认产品库币种），供列表内联改价使用；保存用 `POST /v1/prices/batch`。
 
 ### 通知与待办（v3.0）
 

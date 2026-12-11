@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { ConnectionConfig } from './adapter.js';
 import { ShopifyCollections } from './shopify-collections.js';
+import { ShopifyTranslations } from './shopify-translations.js';
 import type {
   ChannelClient,
   ChannelOrder,
@@ -267,6 +268,7 @@ export function productSetInput(p: ChannelProduct) {
       },
     })),
     ...(p.metafields?.length ? { metafields: p.metafields } : {}),
+    ...(p.seo ? { seo: { title: p.seo.title ?? '', description: p.seo.description ?? '' } } : {}),
     ...(p.images ? { files: p.images.map((i) => ({ originalSource: i.url, alt: i.alt ?? '', contentType: 'IMAGE' })) } : {}),
   };
 }
@@ -276,6 +278,7 @@ export class ShopifyClient implements ChannelClient {
   private readonly domain: string;
   private customerData = true;
   readonly collections = new ShopifyCollections((query, variables) => this.gql(query, variables));
+  readonly translations = new ShopifyTranslations((query, variables) => this.gql(query, variables));
 
   constructor(
     private readonly config: ConnectionConfig & { connectionId: string },

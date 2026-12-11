@@ -27,7 +27,7 @@ Channel sync (Shopify, WooCommerce, …) is an application layer, not the centre
 
 ## Features
 
-- **Product library**: category tree with attribute templates, products and variants, media library, draft/publish versions, completeness checks, full-text search, batch edit
+- **Product library**: category tree with attribute templates, products and variants, media library, draft/publish versions, completeness checks, full-text search, batch edit, multi-language content (name, description and SEO per language)
 - **Inventory & prices**: multi-location ledger (on hand / available / committed / incoming; append-only, balances replayable), multi-currency prices and compare-at prices, stock counts and adjustments, idempotency keys on all writes
 - **Orders & fulfilment**: order aggregation across channels, review rules and a manual queue, allocation suggestions and shipment batches, gift rules, fulfillment write-back, tracking-number import and import rollback
 - **Purchasing**: suppliers and purchase orders (ordering records incoming stock, partial receiving converts it to on-hand, cancelling releases what has not arrived)
@@ -146,7 +146,8 @@ Tests need a real MariaDB/MySQL (`TEST_DB_HOST`, `TEST_DB_PORT`, `TEST_DB_USER` 
 - **v1**: product library core (categories / attribute templates / media / versions), inventory ledger, Shopify + WooCommerce sync, order aggregation, outbound API & webhooks ✅
 - **v2**: collections & takeover, order review, file channel, allocation/shipping & gift rules, purchasing, channel connector protocol v1 ✅
 - **v3.0**: data quality and channel readiness, notifications and to-do inbox, command palette, plain-language errors ✅
-- **v3.1 / v3.2** (planned): multi-language content; grid bulk edit, saved views, sync health and reorder alerts
+- **v3.1**: multi-language content (per-locale name, description and SEO; Shopify translations; connector protocol 1.1), autosave and keyboard-first editing, list column/density memory and inline price/status edits ✅
+- **v3.2** (planned): grid bulk edit, saved views, sync health and reorder alerts
 - **Next**: new platforms (Amazon, eBay, …) arrive as standalone connectors, developed and accepted on demand — they no longer ride the core release train; the core evolves the product library and the sync engine
 
 ## License

@@ -16,6 +16,11 @@ class RuleParamsDto {
   @ApiPropertyOptional({ description: 'description: minimum plain-text length' }) @IsOptional() @IsInt() minLength?: number;
   @ApiPropertyOptional({ description: 'images: minimum count; completeness: minimum score' }) @IsOptional() @IsInt() min?: number;
   @ApiPropertyOptional({ description: 'price: currency to require (default: the store currency)' }) @IsOptional() @IsString() currency?: string;
+  @ApiPropertyOptional({ type: [String], description: 'translations: languages to require (default: every content language)' })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  locales?: string[];
 }
 
 class RuleDto {

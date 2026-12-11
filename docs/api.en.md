@@ -86,7 +86,7 @@ Insufficient permission always returns `403`, with `details.missing` listing the
 
 ### Special endpoints (not governed by a single permission point)
 
-- `GET /v1/settings`: holders of `settings.manage` get the **full** settings (including the global two-factor policy); every other authenticated caller gets only the display subset `{timezone, defaultCurrency, completenessThreshold}`. Writing settings (`PUT`) always requires `settings.manage`.
+- `GET /v1/settings`: holders of `settings.manage` get the **full** settings (including the global two-factor policy); every other authenticated caller gets only the display subset `{timezone, defaultCurrency, completenessThreshold, defaultLocale, contentLocales}`. Writing settings (`PUT`) always requires `settings.manage`.
 - `GET /v1/dashboard`: gated per section — each data section needs its matching read permission (inventory.read / orders.read / customers.read / sync.operate / channels.manage / webhooks.manage / settings.manage) and you only receive the sections you may see. If you can see no section at all, the response is `403` (with `details.missing` listing all section permissions) — never an empty 200 shell.
 - Reading channel connections (list, detail, mappings, remote locations): either `channels.manage` **or** `sync.operate`. Writing and connection tests require `channels.manage`. Triggering sync (the sync/* endpoints) requires `sync.operate`.
 - The sync conflict list (`GET /v1/sync/conflicts`): `sync.operate` or `channels.manage`. `GET /v1/sync/summary` only needs sign-in, but its counts are always zero without one of those two permissions.
@@ -394,6 +394,7 @@ All local; orders in the stores are never changed. **Warehouses**: an order line
 | `POST /v1/channels/connections/{id}/sync/inventory` | Push inventory (async job) | sync.operate |
 | `POST /v1/channels/connections/{id}/sync/orders` | Pull orders (async job) | sync.operate |
 | `POST /v1/channels/connections/{id}/sync/link` | Pull and link/import products (async job) | sync.operate |
+| `POST /v1/channels/connections/{id}/sync/translations` | Pull translations from the store into empty library fields (async job, v3.1) | sync.operate |
 | `GET /v1/sync/conflicts` | Sync conflict queue (paginated envelope) | sync.operate or channels.manage |
 | `POST /v1/sync/conflicts/{id}/resolve` | Resolve one conflict | sync.operate |
 | `GET /v1/sync/summary` | Sync overview counts | Signed in (zero without the permissions above) |
@@ -413,6 +414,16 @@ All local; orders in the stores are never changed. **Warehouses**: an order line
 - Checks (`check`): `title`, `description` (`params.minLength`), `images` (`params.min`), `variants`, `price` (`params.currency`, default the store currency; zero or below counts as missing), `barcode`, `weight`, `category`, `brand`, `completeness` (`params.min`). `severity`: `block` keeps the product out of pushes, `warn` only flags it. A category rule replaces the general rule of the same check (deepest category wins); a disabled category rule turns that check off there.
 - `GET /v1/products` gains the filter `readinessConnectionId` + `readiness` (`ready`, `warning`, `blocked`, `not_ready`); with `withReadiness=true` each row carries `readiness: [{connectionId, status, issues}]`.
 - When products are pushed (by hand or automatically), blocked products are not sent: the job result's `blocked` count and `blockedProducts` (product, code, issues) give the reasons; `conflictsOpened` counts conflicts this run opened.
+
+### Multi-language content (v3.1)
+
+- **Settings**: `defaultLocale` (the language the product fields are written in, default `en`) and `contentLocales` (up to 30 BCP 47 codes, e.g. `["fr","de","pt-BR"]`; codes are canonicalised, the main language cannot be one of them). Removing a language hides its translations from the API but keeps them.
+- **Products**: new main fields `seoTitle` (≤255) and `seoDescription` (≤1024). `GET /v1/products/{id}` returns `translations: {<locale>: {name, description, seoTitle, seoDescription}}` for the current content languages. `POST`/`PATCH` accept `translations` with the same shape: per locale, only the fields given change; `null` or empty clears a field, a locale with every field empty is deleted, `{<locale>: null}` deletes it. A locale that is not a content language is refused (422). Translations are part of the draft: they reach the published snapshot (`/published`, `/versions/{no}`) when the product is published, and are audited.
+- **Push**: after a product is written, its published translations go to stores whose connection has the capability `product.translations` (Shopify: needs the `read_locales` and `write_translations` scopes). Only languages the store has are sent (when the store cannot list them, each is tried and the store's answer reported); only fields whose main value is set; a field cleared in the library is removed from the store. Unchanged translations are not re-sent. Translation problems never fail the product: the job result counts `translationsSent` and `translationProblems` and the job log says what happened. Stores without the capability (WooCommerce) log once that translations are not sent.
+- **Pull** (`sync/translations`): for linked, non-archived products, fills only **empty** library translation fields from the store (never overwrites); result `{checked, updated, fieldsFilled, failed, errors}`. Publish afterwards to send them on.
+- **Readiness**: new check `translations` (`params.locales`, default every content language): a product needs a translated name, and a translated description when the main description is set. The issue's `detail.missing` is `[{locale, fields}]`.
+- **Files**: the generic product CSV/XLSX has the optional columns `seo_title`, `seo_description` and `<field>@<locale>` (`name@fr`, `description@fr`, `seo_title@fr`, `seo_description@fr`); export includes them when some product has values (or with `columns` containing `seo` / `translations`); on import empty cells leave values unchanged. The mapper recognises headers such as `Title (fr)` or `Description [pt-BR]`.
+- `GET /v1/products?withPrices=true[&priceCurrency=EUR]`: each row carries `prices: [{variantId, sku, currency, amount, compareAtAmount}]` for its active variants (library currency by default) - used by the list's inline price editing; save with `POST /v1/prices/batch`.
 
 ### Notifications and To-do (v3.0)
 

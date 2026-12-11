@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Put } from '@nestjs/common';
 import { ApiExtraModels, ApiOkResponse, ApiPropertyOptional, ApiTags, getSchemaPath } from '@nestjs/swagger';
-import { IsIn, IsInt, IsOptional, IsString, Length, Max, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, IsString, Length, Max, Min } from 'class-validator';
 import { CurrentActor, type Actor } from '../auth/actor.js';
 import { RequirePermissions } from '../auth/decorators.js';
 import { ApiErrorResponses, PublicSettingsView, SettingsView } from '../common/responses.js';
@@ -14,6 +14,17 @@ class UpdateSettingsDto {
   @IsOptional()
   @IsIn(TWO_FACTOR_POLICIES)
   twoFactor?: TwoFactorPolicy;
+  @ApiPropertyOptional({ type: 'string', description: 'Language of the main product content (BCP 47), e.g. en' })
+  @IsOptional()
+  @IsString()
+  @Length(2, 35)
+  defaultLocale?: string;
+  @ApiPropertyOptional({ type: [String], description: 'Languages products are translated into (BCP 47), e.g. ["fr", "de"]' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @IsString({ each: true })
+  contentLocales?: string[];
 }
 
 @ApiTags('settings')

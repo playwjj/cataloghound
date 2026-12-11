@@ -102,7 +102,7 @@ async function forcePush() {
   run('products', { all: true, force: true });
 }
 
-async function run(kind: 'products' | 'inventory' | 'orders' | 'link', body: Record<string, unknown> = {}) {
+async function run(kind: 'products' | 'inventory' | 'orders' | 'link' | 'translations', body: Record<string, unknown> = {}) {
   if (kind === 'link') {
     let importUnmatched = false;
     try {
@@ -295,6 +295,26 @@ onMounted(async () => {
             {{ t('Last order pull') }}: {{ conn.lastOrderPullAt ? fmtDate(conn.lastOrderPullAt) : t('never') }}
           </p>
           <p class="muted help">{{ t('Webhooks need PUBLIC_URL to be set to an address the store can reach. Without them, orders are pulled on the schedule above.') }}</p>
+        </el-card>
+
+        <el-card v-if="has('product.push') && display.contentLocales.length" shadow="never" :header="t('Translations')" style="margin-top: 16px">
+          <template v-if="has('product.translations')">
+            <p class="muted help" style="margin-top: 0">
+              {{ t('Published translations ({langs}) are sent with each product push, for the languages this store has.', { langs: display.contentLocales.join(', ') }) }}
+              <template v-if="conn.platform === 'shopify'">{{ t('Shopify needs the read_locales and write_translations access scopes; languages are added under Settings → Languages in the store.') }}</template>
+            </p>
+            <el-button :disabled="!operate || !active" :loading="busy === 'translations'" @click="run('translations')">
+              {{ t('Pull translations from the store') }}
+            </el-button>
+            <p class="muted help">{{ t('Fills only empty translation fields of linked products; translations you wrote in CatalogHound are never overwritten. Publish the products afterwards.') }}</p>
+          </template>
+          <el-alert v-else type="info" :closable="false" show-icon>
+            <template #title>{{ t('This store does not take translations') }}</template>
+            <template v-if="conn.platform === 'woocommerce'">
+              {{ t('WooCommerce has no built-in multi-language content: translations live in plugins (WPML, Polylang) with their own data. Products are sent in the main language ({lang}).', { lang: display.defaultLocale }) }}
+            </template>
+            <template v-else>{{ t('Products are sent in the main language ({lang}).', { lang: display.defaultLocale }) }}</template>
+          </el-alert>
         </el-card>
 
         <el-card v-if="has('collection.sync')" shadow="never" :header="t('Collections')" style="margin-top: 16px">

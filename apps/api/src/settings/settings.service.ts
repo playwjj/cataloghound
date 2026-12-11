@@ -3,6 +3,7 @@ import { can, type Actor } from '../auth/actor.js';
 import { AuditService, diff } from '../audit/audit.service.js';
 import { DATABASE, type Database } from '../db/database.js';
 import { invalid } from '../common/errors.js';
+import { canonicalLocale, sameLocale } from '../common/locales.js';
 
 export interface Settings {
   /** IANA time zone used for display; storage is always UTC. */
@@ -16,6 +17,10 @@ export interface Settings {
    * Turning it off keeps users' setups, so turning it on again restores them.
    */
   twoFactor: TwoFactorPolicy;
+  /** Language of the main product content (BCP 47, v3.1). */
+  defaultLocale: string;
+  /** Further languages products are translated into (BCP 47, v3.1); empty = single language. */
+  contentLocales: string[];
 }
 
 export const TWO_FACTOR_POLICIES = ['off', 'optional', 'required'] as const;
@@ -26,6 +31,8 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultCurrency: 'USD',
   completenessThreshold: 80,
   twoFactor: 'off',
+  defaultLocale: 'en',
+  contentLocales: [],
 };
 
 /** Settings are read on every signed-in request (two-factor policy); other instances see changes within this time. */
@@ -64,8 +71,8 @@ export class SettingsService {
   async viewFor(actor: Actor): Promise<Settings | Omit<Settings, 'twoFactor'>> {
     const all = await this.get();
     if (can(actor, 'settings.manage')) return all;
-    const { timezone, defaultCurrency, completenessThreshold } = all;
-    return { timezone, defaultCurrency, completenessThreshold };
+    const { timezone, defaultCurrency, completenessThreshold, defaultLocale, contentLocales } = all;
+    return { timezone, defaultCurrency, completenessThreshold, defaultLocale, contentLocales };
   }
 
   async update(actor: Actor, patch: Partial<Settings>): Promise<Settings> {
@@ -77,6 +84,25 @@ export class SettingsService {
       }
     }
     const before = await this.load();
+    if (patch.defaultLocale !== undefined) {
+      const l = canonicalLocale(patch.defaultLocale);
+      if (!l) throw invalid(`"${patch.defaultLocale}" is not a language code (use BCP 47, e.g. en, fr, pt-BR)`);
+      patch = { ...patch, defaultLocale: l };
+    }
+    if (patch.contentLocales !== undefined) {
+      const main = patch.defaultLocale ?? before.defaultLocale;
+      const out: string[] = [];
+      for (const raw of patch.contentLocales) {
+        const l = canonicalLocale(raw);
+        if (!l) throw invalid(`"${raw}" is not a language code (use BCP 47, e.g. en, fr, pt-BR)`);
+        if (sameLocale(l, main)) throw invalid(`${l} is the main content language; list only the languages products are translated into`);
+        if (!out.some((o) => sameLocale(o, l))) out.push(l);
+      }
+      if (out.length > 30) throw invalid('At most 30 content languages');
+      patch = { ...patch, contentLocales: out };
+    } else if (patch.defaultLocale !== undefined && before.contentLocales.some((l) => sameLocale(l, patch.defaultLocale!))) {
+      throw invalid(`${patch.defaultLocale} is a translation language; remove it from the content languages first`);
+    }
     const now = new Date();
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined || !(key in DEFAULT_SETTINGS)) continue;

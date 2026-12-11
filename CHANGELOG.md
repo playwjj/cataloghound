@@ -3,6 +3,21 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 3.1.0
+
+Multi-language content, and a faster editor and product list.
+
+- New: **Content languages** - Settings → Content languages: the main language the product fields are written in and the languages they are translated into (BCP 47 codes such as `fr`, `de`, `pt-BR`). Each product gets a translation of its name, description, SEO title and SEO description per language; an empty translation falls back to the main language. Translations are part of the draft and go out when the product is published. No machine translation and no per-language prices.
+  - **Product page**: a Translations tab with a language switcher, the main content side by side and a marker on each missing field; the main SEO title and description are on the Basic tab.
+  - **Shopify**: published translations are sent with each product push (Shopify translations API), only for languages the store has published or added, only changed ones, and a field cleared in the library is removed from the store. *Pull translations from the store* fills empty library fields from the store and never overwrites. Needs the app scopes `read_locales` and `write_translations`; without them products still sync and the job log says why translations were not sent.
+  - **WooCommerce**: not supported - WooCommerce has no built-in multi-language content (WPML / Polylang keep their own data). The channel page says so, and pushes note it once in the job log.
+  - **Readiness rules**: a new check, *Translations*, blocks or warns when a product lacks a translated name (and description, when the main one is set) for the chosen languages.
+  - **Files**: the product CSV / XLSX gains `seo_title`, `seo_description` and per-language columns `name@fr`, `description@fr`, `seo_title@fr`, `seo_description@fr`; the column mapper recognises headers such as "Title (fr)". Empty cells leave a translation unchanged.
+  - **Connector protocol 1.1** (backward compatible): an optional `seo` on products and the capability `product.translations` with the operations `translations.locales`, `translations.get` and `translations.set`. 1.0 connectors keep working; the reference WooCommerce connector is unchanged and covered by regression tests. See [the connector guide](docs/connectors.en.md).
+- New: **Editing** - autosave of the draft a few seconds after a change (can be turned off), a save status next to the buttons (saving / saved at / not saved, retry), a warning before leaving with unsaved changes, field checks as you type (required name, length limits, SEO length hints), Ctrl/⌘+S to save, and previous / next product (Alt+↑ / Alt+↓) through the list you came from. Images: drop several at once, paste a copied image, drag tiles to reorder.
+- New: **Product list** - choose columns and drag their widths (remembered in this browser), compact / normal / roomy rows, edit the price inline (per variant, library currency) and publish / archive / restore from the status tag, a selection kept across pages with "select all matching" (up to 500) for batch edits, filters in the address with a *Share link* button, and the keyboard: ↑/↓ (or j/k) to move, Enter to open, x to select, / to search.
+- API: see [the API reference](docs/api.en.md#multi-language-content-v31) - `defaultLocale` and `contentLocales` in settings, `seoTitle`, `seoDescription` and `translations` on products and snapshots, `POST /v1/channels/connections/{id}/sync/translations`, the readiness check `translations`, `withPrices` on `GET /v1/products`. Migration `0015_i18n` adds two product columns and the `product_translations` table and runs on start.
+
 ## 3.0.0
 
 Data quality first: products are checked against each store's rules before they are sent, the library can be scanned for problems, and the console says what went wrong and where to fix it. Also the fixes left over from v2.

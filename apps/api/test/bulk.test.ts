@@ -83,7 +83,8 @@ describe('tags and list filters', () => {
     const id = res.body.id as string;
     const v = await root.post(`/v1/products/${id}/variants`, { sku: 'ABC-12345-XL', barcode: '4006381333931' });
     assert.equal(v.status, 201, JSON.stringify(v.body));
-    for (const term of ['ABC-12345-XL', 'abc-12345-xl', 'ABC-12345', '12345']) {
+    // Also as typed by a Chinese input method: full-width letters / hyphen, an en dash, a zero-width space.
+    for (const term of ['ABC-12345-XL', 'abc-12345-xl', 'ABC-12345', '12345', 'ＡＢＣ－12345－ＸＬ', 'ABC\u201312345', 'ABC-12345\u200B-XL']) {
       const r = await root.get(qs('/v1/products', { q: term, pageSize: 6 }));
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.ok(r.body.data.some((p: any) => p.id === id), `${term}: ${JSON.stringify(r.body.data.map((p: any) => p.code))}`);

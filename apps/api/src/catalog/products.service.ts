@@ -357,7 +357,12 @@ export class ProductsService {
       );
     }
     if (q.q?.trim()) {
-      const term = q.q.trim();
+      // Full-width characters and dash look-alikes (typed by input methods) search as plain ASCII.
+      const term = q.q
+        .normalize('NFKC')
+        .replace(/[\u2010-\u2015\u2212\u30FC\uFF70]/g, '-')
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
+        .trim();
       const like = `%${term.replace(/[%_\\]/g, '\\$&')}%`;
       const boolean = term
         .split(/\s+/)

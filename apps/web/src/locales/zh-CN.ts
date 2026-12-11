@@ -1462,6 +1462,7 @@ const zhCN: Record<string, string> = {
   "Getting started guide": "新手引导",
   "All set: every first step is done. The guide stays here as a reference until you hide it.": "全部完成：入门步骤都已做完。引导会留在这里供参考，点“隐藏”即可关闭。",
   "Details": "详情",
+  "Searching…": "搜索中…",
 };
 
 export default zhCN;

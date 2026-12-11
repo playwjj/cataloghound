@@ -27,6 +27,11 @@ export function setLocale(code: string) {
   document.documentElement.lang = code;
 }
 
+/** A source string in every interface language (searching labels whatever the interface language is). */
+export function inAllLocales(text: string): string[] {
+  return [...new Set([en[text] ?? text, ...Object.values(dictionaries).map((d) => d[text]).filter((x): x is string => !!x)])];
+}
+
 export function t(text: string, params?: Record<string, string | number>): string {
   let out = dictionaries[locale.value]?.[text] ?? en[text] ?? text;
   if (params) for (const [k, v] of Object.entries(params)) out = out.replaceAll(`{${k}}`, String(v));

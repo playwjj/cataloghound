@@ -33,6 +33,7 @@ import { DATABASE, type Database } from '../db/database.js';
 import { ApiError, invalid, notFound } from '../common/errors.js';
 import { randomToken } from '../common/ids.js';
 import { PageQuery } from '../common/pagination.js';
+import { SyncHealthService } from './sync-health.js';
 import { toIntValue } from '../common/transforms.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
 import { JobsService } from '../jobs/jobs.service.js';
@@ -146,7 +147,16 @@ export class SyncController {
     private readonly audit: AuditService,
     private readonly dispatcher: SyncDispatcher,
     private readonly readiness: ReadinessService,
+    private readonly syncHealth: SyncHealthService,
   ) {}
+
+  /** v3.2: per connection, jobs and their failure reasons, what is waiting, connector state. */
+  @Get('sync/health')
+  async health(@CurrentActor() actor: Actor, @Query('days') days?: string) {
+    requireAny(actor, 'sync.operate', 'channels.manage');
+    const d = Math.min(90, Math.max(1, Number(days) || 7));
+    return this.syncHealth.health(actor, d);
+  }
 
   private async operate(actor: Actor, id: string, capability?: string) {
     requireAny(actor, 'sync.operate');
@@ -627,7 +637,7 @@ export class FulfillmentsController {
 @Module({
   imports: [CatalogModule, ChannelsModule, InventoryModule, PricingModule, MetafieldsModule, OrdersModule, CollectionsModule, QualityModule],
   controllers: [SyncController, WebhooksController, FulfillmentsController, CollectionSyncController, ShippingController],
-  providers: [SyncBase, ProductSync, SyncJobs, ConflictsService, SyncDispatcher, FulfillmentsService, CollectionSync, ShippingService],
+  providers: [SyncBase, ProductSync, SyncJobs, ConflictsService, SyncDispatcher, FulfillmentsService, CollectionSync, ShippingService, SyncHealthService],
   exports: [SyncDispatcher, SyncBase, FulfillmentsService],
 })
 export class SyncModule implements OnModuleInit {

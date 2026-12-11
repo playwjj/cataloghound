@@ -229,6 +229,14 @@ export class ProductsController {
     return this.products.batchUpdate(actor, ids, patch);
   }
 
+  /** Tags in use with their product counts (v3.2). */
+  @Get('tags')
+  @RequirePermissions('catalog.read')
+  @ApiOkResponse({ schema: { type: 'array', items: { type: 'object', properties: { tag: { type: 'string' }, count: { type: 'integer' } } } } })
+  tags() {
+    return this.products.allTags();
+  }
+
   /** Working draft with template, variants, media and missing fields. */
   @Get(':id')
   @RequirePermissions('catalog.read')

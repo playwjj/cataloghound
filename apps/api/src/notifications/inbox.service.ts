@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { sql } from 'kysely';
 import { can, type Actor } from '../auth/actor.js';
 import { ConnectionsService } from '../channels/connections.service.js';
 import { DATABASE, type Database } from '../db/database.js';
@@ -101,6 +102,21 @@ export class InboxService {
         .where((eb) => eb.or([eb('has_unmatched_lines', '=', 1), eb('inventory_error', 'is not', null)]))
         .executeTakeFirstOrThrow();
       if (Number(r.n)) items.push({ key: 'orders.problems', count: Number(r.n), severity: 'warning', link: '/orders?problems=true', data: null });
+    }
+    if (can(actor, 'inventory.read')) {
+      // v3.2: SKU × warehouse at or below the reorder point (available + incoming).
+      const r = await this.db
+        .selectFrom('reorder_points as rp')
+        .innerJoin('variants as v', 'v.id', 'rp.variant_id')
+        .innerJoin('products as p', 'p.id', 'v.product_id')
+        .leftJoin('inventory_items as ii', 'ii.variant_id', 'v.id')
+        .leftJoin('inventory_levels as il', (j) => j.onRef('il.inventory_item_id', '=', 'ii.id').onRef('il.location_id', '=', 'rp.location_id'))
+        .select((eb) => eb.fn.countAll<number>().as('n'))
+        .where('v.status', '=', 'active')
+        .where('p.status', '!=', 'archived')
+        .where(sql<boolean>`COALESCE(il.available, 0) + COALESCE(il.incoming, 0) <= rp.min_quantity`)
+        .executeTakeFirstOrThrow();
+      if (Number(r.n)) items.push({ key: 'reorder', count: Number(r.n), severity: 'warning', link: '/reorder', data: null });
     }
     if (can(actor, 'channels.manage')) {
       const failing = conns.filter((c) => c.status === 'active' && c.last_test_ok === 0);

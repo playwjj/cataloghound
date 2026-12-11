@@ -32,7 +32,10 @@ export const WRITE_PERMISSION: Record<Entity, string> = {
 
 /** Outcome of one source row in the last check or import. */
 export interface RowOutcome {
-  status: 'created' | 'updated' | 'skipped' | 'error';
+  /** unchanged (v3.2): the row matches what the library already has. */
+  status: 'created' | 'updated' | 'unchanged' | 'skipped' | 'error';
+  /** Check (dry run) of an update (v3.2): what would change, old and new value. */
+  changes?: Array<{ field: string; from: string | null; to: string | null }>;
   message?: string;
   /** Import column the problem is in, when known. */
   column?: string;
@@ -184,7 +187,7 @@ export class ImportSessionsService {
     const entity = s.entity as Entity;
     const attrs = (await this.attributes(entity)).map((a) => a.code);
     const outcomes = await this.outcomes(s);
-    const counts: Record<string, number> = { created: 0, updated: 0, skipped: 0, error: 0, applied: 0 };
+    const counts: Record<string, number> = { created: 0, updated: 0, unchanged: 0, skipped: 0, error: 0, applied: 0 };
     for (const o of Object.values(outcomes?.rows ?? {})) {
       counts[o.status] = (counts[o.status] ?? 0) + 1;
       if (o.applied) counts.applied!++;
@@ -291,6 +294,7 @@ export class ImportSessionsService {
     const outcomes = (await this.outcomes(s))?.rows ?? {};
     let idx = mapped.sourceRows.map((src, i) => ({ src, i }));
     if (q.filter === 'errors') idx = idx.filter((x) => outcomes[x.src]?.status === 'error');
+    else if (q.filter === 'changes') idx = idx.filter((x) => ['created', 'updated'].includes(outcomes[x.src]?.status ?? ''));
     else if (q.filter === 'pending') idx = idx.filter((x) => !outcomes[x.src]?.applied);
     const slice = idx.slice((q.page - 1) * q.pageSize, q.page * q.pageSize);
     return {

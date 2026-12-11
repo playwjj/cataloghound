@@ -119,12 +119,24 @@ export async function loadRecords(ctx: JobContext<ImportPayload>) {
   return csvRecords(decode(await readFile(path)));
 }
 
+/** Fields whose value differs between two product snapshots, shortened for display. */
+export function diffSnapshots(before: Record<string, string | null>, after: Record<string, string | null>): NonNullable<RowOutcome['changes']> {
+  const short = (v: string | null | undefined) => (v === null || v === undefined || v === '' ? null : v.length > 120 ? `${v.slice(0, 117)}…` : v);
+  const out: NonNullable<RowOutcome['changes']> = [];
+  for (const field of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const a = short(before[field]);
+    const b = short(after[field]);
+    if (a !== b) out.push({ field, from: a, to: b });
+  }
+  return out;
+}
+
 /** Collects row outcomes for an import session (by CSV line). */
 export class OutcomeCollector {
   readonly byLine = new Map<number, RowOutcome>();
   constructor(readonly enabled: boolean) {}
-  set(line: number, status: RowOutcome['status'], message?: string, column?: string) {
-    if (this.enabled) this.byLine.set(line, { status, ...(message && { message }), ...(column && { column }) });
+  set(line: number, status: RowOutcome['status'], message?: string, column?: string, changes?: RowOutcome['changes']) {
+    if (this.enabled) this.byLine.set(line, { status, ...(message && { message }), ...(column && { column }), ...(changes && { changes }) });
   }
 }
 
@@ -238,6 +250,35 @@ export class ProductsCsv {
     private readonly media: MediaService,
     private readonly collections: CollectionsService,
   ) {}
+
+  /** What an import can change on a product, flattened to comparable strings (v3.2 check diff). */
+  private async snapshot(trx: Executor, productId: string): Promise<Record<string, string | null>> {
+    const p = await this.products.get(productId, trx);
+    const out: Record<string, string | null> = {
+      name: p.name,
+      brand: p.brand,
+      category: p.category?.code ?? null,
+      description: p.description,
+      seo_title: p.seoTitle,
+      seo_description: p.seoDescription,
+      status: p.status,
+    };
+    for (const a of p.attributes as Array<{ code: string; value: unknown }>) out[`attr:${a.code}`] = a.value === null || a.value === undefined ? null : JSON.stringify(a.value);
+    for (const [locale, tr] of Object.entries(p.translations ?? {}) as unknown as Array<[string, Record<string, string | null>]>) {
+      for (const [f, v] of Object.entries(tr)) out[`${f === 'seoTitle' ? 'seo_title' : f === 'seoDescription' ? 'seo_description' : f}@${locale}`] = v;
+    }
+    for (const v of p.variants as Array<{ sku: string; title: string; barcode: string | null; weightGrams: number | null; status: string; prices: Array<{ currency: string; amount: string; compareAtAmount: string | null }> }>) {
+      if (v.status !== 'active') continue;
+      out[`${v.sku} variant_title`] = v.title;
+      out[`${v.sku} barcode`] = v.barcode;
+      out[`${v.sku} weight_grams`] = v.weightGrams === null ? null : String(v.weightGrams);
+      for (const pr of v.prices) {
+        out[`${v.sku} price ${pr.currency}`] = pr.amount;
+        out[`${v.sku} compare_at_price ${pr.currency}`] = pr.compareAtAmount;
+      }
+    }
+    return out;
+  }
 
   // ----------------------------------------------------------------- export
 
@@ -488,8 +529,14 @@ export class ProductsCsv {
       const lines = rows.map((r) => r.line);
       try {
         const outcome = await this.db.transaction().execute(async (trx) => {
+          // A check of an import session also says what would change (v3.2).
+          const existing = dryRun && outcomes.enabled ? await trx.selectFrom('products').select('id').where('code', '=', code).executeTakeFirst() : undefined;
+          const before = existing ? await this.snapshot(trx, existing.id) : null;
           const result = await this.importProduct(trx, ctx, code, rows, { mode, defs, missingAttrs, categories, optionCols, currency });
-          if (dryRun) throw new DryRunRollback(JSON.stringify(result));
+          if (dryRun) {
+            const changes = before && !result.created ? diffSnapshots(before, await this.snapshot(trx, result.productId)) : undefined;
+            throw new DryRunRollback(JSON.stringify({ ...result, changes }));
+          }
           return result;
         });
         this.count(report, outcome);
@@ -499,7 +546,10 @@ export class ProductsCsv {
         if (e instanceof DryRunRollback) {
           const o = JSON.parse(e.message);
           this.count(report, o);
-          for (const l of lines) outcomes.set(l, o.created ? 'created' : 'updated');
+          const changes: RowOutcome['changes'] | undefined = o.changes;
+          const status = o.created ? 'created' : changes && !changes.length ? 'unchanged' : 'updated';
+          // The changes are shown once, on the product's first row.
+          lines.forEach((l, k) => outcomes.set(l, status, undefined, undefined, k === 0 ? changes?.slice(0, 40) : undefined));
         } else if (e instanceof SkipProduct) {
           report.skipped += 1;
           if (report.errors.length < MAX_ERRORS) report.errors.push({ row: lines[0]!, key: code, message: e.message });

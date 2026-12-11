@@ -155,6 +155,64 @@ export interface ProductsTable {
   updated_at: Date;
 }
 
+export interface ProductTagsTable {
+  product_id: string;
+  tag: string;
+}
+
+export interface BulkBatchesTable {
+  id: string;
+  operation: string;
+  params: string;
+  status: string;
+  actor_type: string;
+  actor_id: string | null;
+  actor_name: string;
+  total: number;
+  succeeded: number;
+  failed: number;
+  undoable: number;
+  retry_of: string | null;
+  created_at: Date;
+  finished_at: Date | null;
+  undone_at: Date | null;
+  undone_by: string | null;
+}
+
+export interface BulkBatchItemsTable {
+  batch_id: string;
+  seq: number;
+  kind: string;
+  target_id: string;
+  product_id: string | null;
+  label: string;
+  status: string;
+  before_value: string | null;
+  after_value: string | null;
+  message: string | null;
+}
+
+export interface SavedViewsTable {
+  id: string;
+  user_id: string;
+  list: string;
+  name: string;
+  query: string;
+  columns: string | null;
+  is_default: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface ReorderPointsTable {
+  variant_id: string;
+  location_id: string;
+  min_quantity: number;
+  reorder_quantity: number | null;
+  supplier_id: string | null;
+  updated_at: Date;
+}
+
 export interface ProductTranslationsTable {
   product_id: string;
   locale: string;
@@ -908,6 +966,11 @@ export interface DB {
   purchase_receipt_lines: PurchaseReceiptLinesTable;
   readiness_rules: ReadinessRulesTable;
   product_translations: ProductTranslationsTable;
+  product_tags: ProductTagsTable;
+  bulk_batches: BulkBatchesTable;
+  bulk_batch_items: BulkBatchItemsTable;
+  saved_views: SavedViewsTable;
+  reorder_points: ReorderPointsTable;
   product_readiness: ProductReadinessTable;
   notifications: NotificationsTable;
   notification_reads: NotificationReadsTable;

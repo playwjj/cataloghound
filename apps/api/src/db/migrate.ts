@@ -15,6 +15,7 @@ import * as m0012 from './migrations/0012_shipping.js';
 import * as m0013 from './migrations/0013_purchasing.js';
 import * as m0014 from './migrations/0014_quality.js';
 import * as m0015 from './migrations/0015_i18n.js';
+import * as m0016 from './migrations/0016_bulk.js';
 
 /** Migrations are registered statically so the build output is self-contained. */
 const migrations: Record<string, Migration> = {
@@ -33,6 +34,7 @@ const migrations: Record<string, Migration> = {
   '0013_purchasing': m0013,
   '0014_quality': m0014,
   '0015_i18n': m0015,
+  '0016_bulk': m0016,
 };
 
 class StaticProvider implements MigrationProvider {

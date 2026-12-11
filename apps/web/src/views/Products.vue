@@ -172,7 +172,8 @@ function openBulk(type: string) {
   bulkOpen.value = true;
 }
 const page = ref<Page<Row>>({ data: [], page: 1, pageSize: 20, total: 0 });
-const loading = ref(false);
+// true until the first load: no empty state flashes before the data arrives.
+const loading = ref(true);
 const tree = ref<CategoryNode[]>([]);
 const categoryNames = ref(new Map<string, string>());
 /** Selected products, kept across pages (and across searches until cleared). */
@@ -665,8 +666,15 @@ watch(
         <el-table-column v-if="shown('updated')" column-key="updated" :label="t('Updated')" prop="updatedAt" sortable="custom" :width="width('updated', 160)">
           <template #default="{ row }">{{ fmtDate(row.updatedAt) }}</template>
         </el-table-column>
+        <template #empty>
+          <div v-if="!loading" class="no-match">
+            <div>{{ t('No products match these filters.') }}</div>
+            <el-button size="small" @click="clearFilters">{{ t('Clear filters') }}</el-button>
+          </div>
+          <span v-else />
+        </template>
       </el-table>
-      <div class="pager">
+      <div v-show="!loading || page.total" class="pager">
         <span class="muted keys-hint">{{ t('↑ ↓ move · Enter open · x select · / search') }}</span>
         <el-pagination
           v-model:current-page="q.page"
@@ -715,6 +723,11 @@ watch(
 .col-list {
   display: flex;
   flex-direction: column;
+}
+.no-match {
+  padding: 24px 0;
+  line-height: 2.2;
+  color: #8a919f;
 }
 .tag-chip {
   margin: 0 4px 2px 0;

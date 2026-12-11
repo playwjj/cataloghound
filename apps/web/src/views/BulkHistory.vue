@@ -14,7 +14,8 @@ const route = useRoute();
 const q = reactive({ operation: '', page: 1, pageSize: 20 });
 const rows = ref<any[]>([]);
 const total = ref(0);
-const loading = ref(false);
+// true until the first load: no empty state flashes before the data arrives.
+const loading = ref(true);
 const open = ref<any>(null);
 const busy = ref(false);
 const itemFilter = ref<'all' | 'failed' | 'changed'>('changed');
@@ -33,12 +34,21 @@ async function load() {
   }
 }
 
+const itemsLoading = ref(false);
+/** Opens at once with what the list row knows; the items follow. */
 async function show(id: string) {
+  const row = rows.value.find((r) => r.id === id);
+  open.value = row ? { ...row, items: [] } : { id, items: [] };
+  itemFilter.value = row?.failed ? 'failed' : 'changed';
+  itemsLoading.value = true;
   try {
-    open.value = await api.get(`/bulk/batches/${id}`);
-    itemFilter.value = open.value.failed ? 'failed' : 'changed';
+    const full = await api.get(`/bulk/batches/${id}`);
+    if (open.value?.id === id) open.value = full;
+    itemFilter.value = full.failed ? 'failed' : 'changed';
   } catch (e) {
     showError(e);
+  } finally {
+    itemsLoading.value = false;
   }
 }
 
@@ -108,7 +118,7 @@ onMounted(async () => {
       </div>
     </div>
     <el-card shadow="never">
-      <el-table v-loading="loading" :data="rows" size="small" style="cursor: pointer" @row-click="(r: any) => show(r.id)">
+      <el-table v-loading="loading" :data="rows" size="small" class="batches" :row-class-name="({ row }: any) => (open?.id === row.id ? 'current' : '')" @row-click="(r: any) => show(r.id)">
         <el-table-column :label="t('When')" width="160">
           <template #default="{ row }">{{ fmtDate(row.createdAt) }}</template>
         </el-table-column>
@@ -128,6 +138,11 @@ onMounted(async () => {
         </el-table-column>
         <el-table-column :label="t('Status')" width="130">
           <template #default="{ row }"><el-tag size="small" :type="batchTag(row.status)">{{ t(`bulk.batch.${row.status}`) }}</el-tag></template>
+        </el-table-column>
+        <el-table-column width="90" align="right">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click.stop="show(row.id)">{{ t('Details') }} ›</el-button>
+          </template>
         </el-table-column>
       </el-table>
       <el-empty v-if="!loading && !rows.length" :description="t('No bulk changes yet. Select products in the product list and choose Bulk actions.')" />
@@ -161,7 +176,7 @@ onMounted(async () => {
             <el-button v-if="open.undoable" size="small" type="warning" plain :loading="busy" @click="act('undo')">{{ t('Undo this change') }}</el-button>
           </el-tooltip>
         </div>
-        <el-table :data="items" size="small">
+        <el-table v-loading="itemsLoading" :data="items" size="small">
           <el-table-column :label="t('Item')" min-width="200">
             <template #default="{ row }">
               <router-link v-if="row.productId" :to="`/products/${row.productId}`">{{ row.label }}</router-link>
@@ -188,6 +203,12 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.batches :deep(.el-table__row) {
+  cursor: pointer;
+}
+.batches :deep(.el-table__row.current td) {
+  background: var(--el-color-primary-light-9);
+}
 .change {
   font-size: 12px;
 }

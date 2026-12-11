@@ -35,6 +35,7 @@ const actions = computed(() =>
     { label: t('Open sync conflicts'), path: '/sync/conflicts', perm: 'sync.operate' },
     { label: t('Orders waiting for review'), path: '/orders/review', perm: 'orders.review' },
     { label: t('Run a sync (Channels)'), path: '/channels', perm: 'sync.operate' },
+    { label: t('Getting started guide'), path: '/?guide=1' },
   ].filter((a) => !a.perm || can(a.perm)),
 );
 

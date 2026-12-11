@@ -3,6 +3,12 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 3.2.3
+
+- Fixed: the command palette could show "Nothing found" for a SKU that exists: while the search was still on its way it already said nothing was found, and Enter pressed right after typing opened the first page or action instead of the product. It now shows *Searching…*, and Enter waits for the results and opens the first one.
+- Fixed: with an input method (for example Chinese pinyin), Enter and the arrow keys used to confirm the composition also acted in the palette; they are now left to the input method.
+- Changed: searches (palette and product list) treat full-width characters and dash look-alikes typed by input methods (`ＷＯＯ－ＭＵＧ`, `–`, `—`) and invisible zero-width spaces as plain ASCII, so a SKU is found however it was typed.
+
 ## 3.2.2
 
 Console polish from hands-on testing.

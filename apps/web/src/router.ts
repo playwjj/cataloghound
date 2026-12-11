@@ -6,6 +6,8 @@ declare module 'vue-router' {
     public?: boolean;
     permission?: string;
     anyPermission?: string[];
+    /** The view keeps its own state in the query string (no remount when it changes). */
+    queryState?: boolean;
   }
 }
 
@@ -18,7 +20,15 @@ export const router = createRouter({
       component: () => import('./components/Layout.vue'),
       children: [
         { path: '', component: () => import('./views/Dashboard.vue') },
-        { path: 'products', component: () => import('./views/Products.vue'), meta: { permission: 'catalog.read' } },
+        { path: 'products', component: () => import('./views/Products.vue'), meta: { permission: 'catalog.read', queryState: true } },
+        { path: 'products/grid', component: () => import('./views/BulkGrid.vue'), meta: { permission: 'catalog.write' } },
+        { path: 'bulk', component: () => import('./views/BulkHistory.vue'), meta: { permission: 'catalog.read' } },
+        { path: 'reorder', component: () => import('./views/Reorder.vue'), meta: { permission: 'inventory.read' } },
+        {
+          path: 'sync/health',
+          component: () => import('./views/SyncHealth.vue'),
+          meta: { anyPermission: ['channels.manage', 'sync.operate'] },
+        },
         {
           path: 'products/:id',
           component: () => import('./views/ProductEdit.vue'),

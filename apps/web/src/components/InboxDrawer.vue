@@ -62,6 +62,8 @@ function todoLabel(i: any) {
       return t('{n} order(s) waiting for review', { n });
     case 'orders.problems':
       return t('{n} order(s) with stock problems', { n });
+    case 'reorder':
+      return t('{n} SKU(s) at or below their reorder point', { n });
     case 'connections.failing':
       return t('{connection}: the connection test failed', { connection: i.data?.connectionName ?? '' });
     default:

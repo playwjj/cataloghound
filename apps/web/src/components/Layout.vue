@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   Box,
@@ -27,7 +27,12 @@ import {
   User,
   UserFilled,
   FirstAidKit,
+  Bell,
+  Odometer,
+  Operation,
+  Menu as MenuIcon,
 } from '@element-plus/icons-vue';
+import { ElAside, ElDrawer } from 'element-plus';
 import { api } from '../api';
 import { LOCALES, locale, setLocale, t } from '../i18n';
 import { can, logout, session } from '../session';
@@ -44,6 +49,14 @@ const pwOpen = ref(false);
 const tfOpen = ref(false);
 const sessionsOpen = ref(false);
 const conflicts = ref(0);
+// Phones (v3.2): the menu becomes a drawer opened from the header.
+const narrow = ref(window.matchMedia('(max-width: 768px)').matches);
+const navOpen = ref(false);
+const mq = window.matchMedia('(max-width: 768px)');
+const onMq = (e: MediaQueryListEvent) => (narrow.value = e.matches);
+mq.addEventListener('change', onMq);
+onBeforeUnmount(() => mq.removeEventListener('change', onMq));
+watch(() => route.path, () => (navOpen.value = false));
 const held = ref(0);
 
 async function loadSummary() {
@@ -67,8 +80,10 @@ const menu = computed(() =>
     { path: '/attributes', label: t('Attributes'), icon: Tickets, perm: 'catalog.read' },
     { path: '/media', label: t('Media'), icon: Picture, perm: 'catalog.read' },
     { path: '/quality', label: t('Data health'), icon: FirstAidKit, perm: 'catalog.read' },
+    { path: '/bulk', label: t('Bulk changes'), icon: Operation, perm: 'catalog.read' },
     { path: '/inventory', label: t('Inventory'), icon: Goods, perm: 'inventory.read' },
     { path: '/inventory/movements', label: t('Stock movements'), icon: List, perm: 'inventory.read' },
+    { path: '/reorder', label: t('Reorder alerts'), icon: Bell, perm: 'inventory.read' },
     { path: '/locations', label: t('Locations'), icon: Location, perm: 'inventory.read' },
     { path: '/purchasing', label: t('Purchasing'), icon: ShoppingTrolley, perm: 'purchasing.read' },
     {
@@ -83,6 +98,7 @@ const menu = computed(() =>
     { path: '/shipping', label: t('Shipping'), icon: Van, perm: 'orders.read' },
     { path: '/customers', label: t('Customers'), icon: Avatar, perm: 'customers.read' },
     { path: '/channels', label: t('Channels'), icon: Connection, any: ['channels.manage', 'sync.operate'] },
+    { path: '/sync/health', label: t('Sync health'), icon: Odometer, any: ['channels.manage', 'sync.operate'] },
     {
       path: '/sync/conflicts',
       label: t('Sync conflicts'),
@@ -141,7 +157,7 @@ watch(locked, (now, before) => {
 
 <template>
   <el-container style="height: 100%">
-    <el-aside width="210px" class="aside">
+    <component :is="narrow ? ElDrawer : ElAside" v-bind="narrow ? { modelValue: navOpen, direction: 'ltr', size: '240px', withHeader: false, 'onUpdate:modelValue': (v: boolean) => (navOpen = v) } : { width: '210px' }" class="aside">
       <div class="brand"><img src="/logo.png" alt="" class="brand-logo" />CatalogHound</div>
       <el-menu :default-active="active" router class="menu">
         <el-menu-item v-for="m in menu" :key="m.path" :index="m.path">
@@ -150,15 +166,17 @@ watch(locked, (now, before) => {
           <el-badge v-if="'badge' in m && m.badge" :value="m.badge" class="menu-badge" />
         </el-menu-item>
       </el-menu>
-    </el-aside>
-    <el-container>
+    </component>
+    <el-container class="main-col">
       <el-header class="header">
-        <CommandPalette v-if="!locked" :pages="menu.map((m) => ({ path: m.path, label: m.label }))" />
-        <div v-else />
+        <el-button v-if="narrow" :icon="MenuIcon" text class="nav-toggle" :aria-label="t('Menu')" @click="navOpen = true" />
+        <CommandPalette v-if="!locked && !narrow" :pages="menu.map((m) => ({ path: m.path, label: m.label }))" />
+        <div v-else-if="!narrow" />
+        <span v-if="narrow" class="brand-mini">CatalogHound</span>
         <div class="header-right">
         <InboxDrawer v-if="!locked" />
         <el-dropdown @command="onCommand">
-          <span class="user">{{ session.me?.displayName }} ({{ session.me?.username }})</span>
+          <span class="user">{{ session.me?.displayName }}<span class="username"> ({{ session.me?.username }})</span></span>
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item
@@ -179,7 +197,8 @@ watch(locked, (now, before) => {
         </div>
       </el-header>
       <el-main>
-        <router-view v-if="!locked" :key="route.fullPath" />
+        <!-- Lists that keep their filters in the address update it themselves: only a new path remounts them. -->
+        <router-view v-if="!locked" :key="route.meta.queryState ? route.path : route.fullPath" />
       </el-main>
     </el-container>
     <ChangePassword v-model="pwOpen" :forced="!!session.me?.mustChangePassword" />
@@ -234,5 +253,25 @@ watch(locked, (now, before) => {
 .user {
   cursor: pointer;
   outline: none;
+}
+.main-col {
+  min-width: 0;
+}
+.brand-mini {
+  font-weight: 700;
+  flex: 1;
+  margin-left: 4px;
+}
+.nav-toggle {
+  font-size: 20px;
+  padding: 4px;
+}
+@media (max-width: 768px) {
+  .header {
+    padding: 0 10px;
+  }
+  .username {
+    display: none;
+  }
 }
 </style>

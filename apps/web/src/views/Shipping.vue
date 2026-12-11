@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText, type Page } from '../api';
+import { undoToast } from '../undo';
 import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
@@ -122,11 +123,14 @@ async function toggleRule(r: any) {
 }
 async function deleteRule(r: any) {
   try {
-    await ElMessageBox.confirm(t('Delete the gift rule "{name}"? Gifts already added stay on their orders.', { name: r.name }), t('Delete'), { type: 'warning' });
     await api.del(`/gift-rules/${r.id}`);
     loadRules();
+    undoToast(t('Gift rule "{name}" deleted', { name: r.name }), () =>
+      api.post('/gift-rules', { name: r.name, enabled: r.enabled, trigger: r.trigger, params: r.params, giftSku: r.giftSku, giftQuantity: r.giftQuantity }),
+      loadRules,
+    );
   } catch (e) {
-    if (e !== 'cancel') showError(e);
+    showError(e);
   }
 }
 const ruleText = (r: any) =>

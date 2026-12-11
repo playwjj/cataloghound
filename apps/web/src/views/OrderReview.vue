@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText, type Page } from '../api';
+import { undoToast } from '../undo';
 import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
@@ -88,11 +89,11 @@ async function toggle(r: any) {
 }
 async function removeRule(r: any) {
   try {
-    await ElMessageBox.confirm(t('Delete the rule "{name}"? Orders already held keep their status.', { name: r.name }), t('Delete'), { type: 'warning' });
     await api.del(`/order-review/rules/${r.id}`);
     loadRules();
+    undoToast(t('Rule "{name}" deleted', { name: r.name }), () => api.post('/order-review/rules', { type: r.type, name: r.name, enabled: r.enabled, params: r.params }), loadRules);
   } catch (e) {
-    if (e !== 'cancel') showError(e);
+    showError(e);
   }
 }
 

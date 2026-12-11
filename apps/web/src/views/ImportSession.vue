@@ -135,7 +135,10 @@ async function runJob(kind: 'check' | 'import', only: 'all' | 'pending' = 'all')
 }
 
 const mode = ref('upsert');
-const statusTag = (o: any) => (!o ? 'info' : o.status === 'error' ? 'danger' : o.status === 'skipped' ? 'warning' : 'success');
+// v3.2 colours: new green, update blue, nothing to change grey, skipped orange, error red.
+const statusTag = (o: any) =>
+  !o ? 'info' : o.applied ? 'success' : ({ created: 'success', updated: 'primary', unchanged: 'info', skipped: 'warning', error: 'danger' } as Record<string, string>)[o.status] ?? 'info';
+const fieldLabel = (f: string) => f.replace(/^attr:/, '').replace(/_/g, ' ');
 const statusText = (o: any) => (!o ? t('Not checked') : o.applied ? t('Imported') : t(`outcome.${o.status}`));
 const errorDownload = computed(() => `/v1/imports/sessions/${id}/errors?format=xlsx`);
 
@@ -225,7 +228,8 @@ onMounted(async () => {
       <div v-if="s.lastCheck" class="summary">
         <span>{{ s.lastCheck.dryRun ? t('Checked') : t('Imported') }} {{ fmtDate(s.lastCheck.at) }}:</span>
         <el-tag type="success">{{ t('{n} new', { n: s.lastCheck.counts.created }) }}</el-tag>
-        <el-tag type="success">{{ t('{n} updates', { n: s.lastCheck.counts.updated }) }}</el-tag>
+        <el-tag type="primary">{{ t('{n} updates', { n: s.lastCheck.counts.updated }) }}</el-tag>
+        <el-tag v-if="s.lastCheck.counts.unchanged" type="info">{{ t('{n} unchanged', { n: s.lastCheck.counts.unchanged }) }}</el-tag>
         <el-tag type="warning">{{ t('{n} skipped', { n: s.lastCheck.counts.skipped }) }}</el-tag>
         <el-tag type="danger">{{ t('{n} errors', { n: s.lastCheck.counts.error }) }}</el-tag>
         <el-tag v-if="s.lastCheck.counts.applied">{{ t('{n} imported', { n: s.lastCheck.counts.applied }) }}</el-tag>
@@ -234,8 +238,12 @@ onMounted(async () => {
         <el-radio-group v-model="rowsQ.filter" size="small" @change="(rowsQ.page = 1), loadRows()">
           <el-radio-button value="all">{{ t('All rows') }}</el-radio-button>
           <el-radio-button value="errors">{{ t('Errors only') }}</el-radio-button>
+          <el-radio-button v-if="s.entity === 'products'" value="changes">{{ t('New and changed') }}</el-radio-button>
           <el-radio-button value="pending">{{ t('Not imported yet') }}</el-radio-button>
         </el-radio-group>
+        <el-button v-if="s.lastCheck && !s.lastCheck.dryRun && s.entity !== 'tracking'" size="small" type="warning" plain @click="openJob = s.lastCheck.jobId">
+          {{ t('Roll back this import…') }}
+        </el-button>
         <a v-if="s.lastCheck?.counts.error" :href="errorDownload"><el-button size="small">{{ t('Download error rows (.xlsx)') }}</el-button></a>
         <span class="spacer" />
         <el-button size="small" @click="step = 0">{{ t('Change mapping') }}</el-button>
@@ -245,10 +253,23 @@ onMounted(async () => {
       <p class="muted">{{ t('Fix cells right here: click a cell, change it, save, and check again. Nothing is saved to the library until you import.') }}</p>
       <el-table :data="rows.data" size="small" border max-height="520">
         <el-table-column :label="t('Line')" width="70" fixed><template #default="{ row }">{{ row.line }}</template></el-table-column>
-        <el-table-column :label="t('Result')" width="230" fixed>
+        <el-table-column :label="t('Result')" width="280" fixed>
           <template #default="{ row }">
             <el-tag :type="statusTag(row.outcome)" size="small">{{ statusText(row.outcome) }}</el-tag>
             <div v-if="row.outcome?.message" class="msg">{{ row.outcome.message }}</div>
+            <el-popover v-if="row.outcome?.changes?.length" placement="right" :width="420" trigger="hover">
+              <template #reference>
+                <div class="diff">
+                  <div v-for="(c, k) in row.outcome.changes.slice(0, 3)" :key="k" class="diff-line">
+                    <span class="muted">{{ fieldLabel(c.field) }}:</span> <s>{{ c.from ?? '—' }}</s> → <b>{{ c.to ?? '—' }}</b>
+                  </div>
+                  <div v-if="row.outcome.changes.length > 3" class="muted">{{ t('+{n} more', { n: row.outcome.changes.length - 3 }) }}</div>
+                </div>
+              </template>
+              <div v-for="(c, k) in row.outcome.changes" :key="k" class="diff-line">
+                <span class="muted">{{ fieldLabel(c.field) }}:</span> <s>{{ c.from ?? '—' }}</s> → <b>{{ c.to ?? '—' }}</b>
+              </div>
+            </el-popover>
           </template>
         </el-table-column>
         <el-table-column v-for="c in rows.sourceColumns" :key="c.index" :label="c.header" min-width="140">
@@ -366,5 +387,19 @@ onMounted(async () => {
 }
 .edited :deep(.el-input__wrapper) {
   background: var(--el-color-warning-light-9);
+}
+.diff {
+  margin-top: 3px;
+  cursor: default;
+}
+.diff-line {
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.diff-line s {
+  color: #a8abb2;
 }
 </style>

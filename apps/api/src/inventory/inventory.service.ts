@@ -115,6 +115,62 @@ export class InventoryService {
     }
   }
 
+  /** Movements that establish on-hand knowledge (the library counted or received stock itself). */
+  static readonly ON_HAND_ACTIONS = ['receive', 'adjust', 'count', 'transfer'] as const;
+
+  /** Has the library ever established on-hand stock for this item at this location? */
+  async hasOnHandHistory(trx: Executor, inventoryItemId: string, locationId: string): Promise<boolean> {
+    const r = await trx
+      .selectFrom('inventory_ledger')
+      .innerJoin('inventory_movements', 'inventory_movements.id', 'inventory_ledger.movement_id')
+      .select('inventory_ledger.id')
+      .where('inventory_ledger.inventory_item_id', '=', inventoryItemId)
+      .where('inventory_ledger.location_id', '=', locationId)
+      .where('inventory_movements.action', 'in', [...InventoryService.ON_HAND_ACTIONS])
+      .limit(1)
+      .executeTakeFirst();
+    return !!r;
+  }
+
+  /**
+   * Book shipped order units (v3.0). Normally a plain ship movement. Items
+   * the library never held stock of at this location (linked or imported
+   * from a store, never received or counted here) have nothing on hand to
+   * ship from: the units the library does not hold are released from the
+   * reservation instead, so the order is not stuck on "Insufficient
+   * on_hand". Returns how many units were shipped without stock booked.
+   * Items with stock history keep the strict check: a real shortage shows.
+   */
+  async shipOrderUnits(
+    trx: Executor,
+    actor: Actor,
+    input: { inventoryItemId: string; locationId: string; quantity: number; reference: { type: string; id: string }; note: string },
+  ): Promise<{ unbooked: number }> {
+    const level = await trx
+      .selectFrom('inventory_levels')
+      .select(['on_hand'])
+      .where('inventory_item_id', '=', input.inventoryItemId)
+      .where('location_id', '=', input.locationId)
+      .executeTakeFirst();
+    const onHand = Math.max(0, Number(level?.on_hand ?? 0));
+    const short = input.quantity - Math.min(onHand, input.quantity);
+    const fallback = short > 0 && !(await this.hasOnHandHistory(trx, input.inventoryItemId, input.locationId));
+    const ship = fallback ? input.quantity - short : input.quantity;
+    const line = (quantity: number) => [{ inventoryItemId: input.inventoryItemId, locationId: input.locationId, quantity }];
+    if (ship > 0) {
+      await this.moveInTransaction(trx, actor, { action: 'ship', reference: input.reference, note: input.note, lines: line(ship) });
+    }
+    if (fallback) {
+      await this.moveInTransaction(trx, actor, {
+        action: 'release',
+        reference: input.reference,
+        note: `${input.note}: shipped without stock in the library (never received or counted here)`,
+        lines: line(short),
+      });
+    }
+    return { unbooked: fallback ? short : 0 };
+  }
+
   /**
    * Apply a movement inside the caller's transaction (e.g. order import, which
    * must update its own rows atomically with the stock change). The caller

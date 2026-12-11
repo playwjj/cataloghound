@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText, type Page } from '../api';
+import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 
@@ -43,7 +44,7 @@ async function save() {
     open.value = false;
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     saving.value = false;
   }
@@ -57,7 +58,7 @@ async function test(w: any) {
     else ElMessage.error(t('Ping failed: {error}', { error: d.error ?? '' }));
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = '';
   }
@@ -68,7 +69,7 @@ async function setStatus(w: any, status: 'active' | 'disabled') {
     await api.patch(`/webhook-subscriptions/${w.id}`, { status });
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -82,7 +83,7 @@ async function rotate(w: any) {
     const r = await api.post(`/webhook-subscriptions/${w.id}/rotate-secret`);
     secret.value = { name: w.name, value: r.secret };
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -96,7 +97,7 @@ async function remove(w: any) {
     await api.del(`/webhook-subscriptions/${w.id}`);
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -123,7 +124,7 @@ async function redeliver(d: any) {
     ElMessage.success(t('Queued again'));
     loadDeliveries();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 

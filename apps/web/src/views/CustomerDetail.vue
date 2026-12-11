@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
@@ -29,7 +30,7 @@ async function save() {
     c.value = { ...c.value, ...(await api.patch(`/customers/${id}`, { tags: tags.value, note: note.value || null })) };
     ElMessage.success(t('Saved'));
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     saving.value = false;
   }

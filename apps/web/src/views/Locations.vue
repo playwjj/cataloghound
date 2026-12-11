@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { t } from '../i18n';
 import { can } from '../session';
 
@@ -40,7 +41,7 @@ async function save() {
     open.value = false;
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -49,7 +50,7 @@ async function setArchived(l: any, archived: boolean) {
     await api.post(`/locations/${l.id}/${archived ? 'archive' : 'restore'}`);
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -67,6 +68,9 @@ onMounted(load);
     </div>
     <el-card shadow="never">
       <el-table :data="rows">
+        <template #empty>
+          <el-empty :description="t('No locations yet. Add the warehouses and shops you keep stock in.')" :image-size="70"><el-button v-if="can('inventory.locations')" type="primary" @click="openForm()">{{ t('New location') }}</el-button></el-empty>
+        </template>
         <el-table-column :label="t('Code')" width="140"><template #default="{ row }"><span class="mono">{{ row.code }}</span></template></el-table-column>
         <el-table-column :label="t('Name')" prop="name" />
         <el-table-column :label="t('Address')">

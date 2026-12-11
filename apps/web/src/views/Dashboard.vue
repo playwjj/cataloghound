@@ -4,6 +4,7 @@ import { api } from '../api';
 import { display, fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
+import Onboarding from '../components/Onboarding.vue';
 
 const stats = ref<Record<string, number> | null>(null);
 const d = ref<any>(null);
@@ -48,6 +49,8 @@ const shortDate = (iso: string) => iso.slice(5).replace('-', '/');
 <template>
   <div>
     <div class="page-header"><h2>{{ t('Dashboard') }}</h2></div>
+
+    <Onboarding :stats="stats" />
 
     <el-alert
       v-if="d?.system?.warnings.includes('secret_key_placeholder')"

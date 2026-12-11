@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnApplicationShutdown, Optional } from '@nestjs/common';
 import { hostname } from 'node:os';
 import { sql } from 'kysely';
 import type { Actor } from '../auth/actor.js';
@@ -8,6 +8,7 @@ import type { JobsTable } from '../db/schema.js';
 import { randomToken } from '../common/ids.js';
 import { parseJson } from '../common/json.js';
 import { JobsService } from './jobs.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { JobCancelled, JobDeferred, PermanentJobError, type JobContext } from './jobs.types.js';
 
 const POLL_MS = 1000;
@@ -40,6 +41,7 @@ export class JobWorker implements OnApplicationShutdown {
     @Inject(DATABASE) private readonly db: Database,
     @Inject(APP_CONFIG) private readonly cfg: AppConfig,
     private readonly jobs: JobsService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   async onApplicationShutdown() {
@@ -227,6 +229,7 @@ export class JobWorker implements OnApplicationShutdown {
         .where('id', '=', job.id)
         .execute();
       await ctx.log('info', 'Succeeded');
+      await this.notifications?.jobFinished(job, 'succeeded', result, null);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       if (e instanceof JobDeferred) {
@@ -249,6 +252,7 @@ export class JobWorker implements OnApplicationShutdown {
       } else if (e instanceof PermanentJobError || job.attempts >= job.max_attempts) {
         await this.finish(job.id, 'failed', message);
         await ctx.log('error', `Failed: ${message}`);
+        await this.notifications?.jobFinished(job, 'failed', null, message);
       } else {
         const delay = backoffMs(job.attempts);
         await this.db

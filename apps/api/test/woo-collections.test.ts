@@ -54,6 +54,27 @@ describe('WooCommerce collections adapter (unit)', () => {
     assert.equal(woo.terms.get(term)!.parent, await c.root());
   });
 
+  it('deletes a collection term even when the host swallows DELETE, and fails when it cannot', async () => {
+    const c = client().collections;
+    const a = await c.createCollection({ title: 'Doomed', descriptionHtml: '', sortMode: 'manual', rules: null }, ['101']);
+    woo.swallowDelete = true;
+    try {
+      await c.deleteCollection(a.externalId);
+      assert.equal(woo.terms.has(Number(a.externalId)), false, 'deleted through the method override');
+      assert.deepEqual(woo.members(Number(a.externalId)), []);
+      const b = await c.createCollection({ title: 'Stubborn', descriptionHtml: '', sortMode: 'manual', rules: null }, []);
+      woo.swallowOverride = true;
+      await assert.rejects(c.deleteCollection(b.externalId), /still has category/);
+      woo.swallowDelete = woo.swallowOverride = false;
+      await c.deleteCollection(b.externalId);
+      assert.equal(woo.terms.has(Number(b.externalId)), false);
+      // Already gone: not an error.
+      await c.deleteCollection(b.externalId);
+    } finally {
+      woo.swallowDelete = woo.swallowOverride = false;
+    }
+  });
+
   it('never imports collections as categories', async () => {
     const c = client() as any;
     const term = [...woo.terms.values()].find((t) => t.parent === woo.root()!.id)!;

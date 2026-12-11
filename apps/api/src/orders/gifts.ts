@@ -147,6 +147,10 @@ export class GiftsService {
   private async move(trx: Executor, actor: Actor, action: 'commit' | 'release' | 'ship', variantId: string, locationId: string, quantity: number, orderId: string, note: string) {
     const item = await trx.selectFrom('inventory_items').select(['id', 'tracked']).where('variant_id', '=', variantId).executeTakeFirst();
     if (!item || !item.tracked || quantity <= 0) return;
+    if (action === 'ship') {
+      await this.inventory.shipOrderUnits(trx, actor, { inventoryItemId: item.id, locationId, quantity, reference: { type: 'order', id: orderId }, note });
+      return;
+    }
     await this.inventory.moveInTransaction(trx, actor, {
       action,
       reference: { type: 'order', id: orderId },

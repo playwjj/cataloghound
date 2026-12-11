@@ -389,6 +389,46 @@ describe('fulfillment write-back', () => {
     assert.equal((await waitJob(root, retry.body.jobId, 30_000)).status, 'succeeded');
   });
 
+  it('revives a failed shipment from the order page or by retrying its job (v3.0)', async () => {
+    const shipFailed = async () => {
+      const o = order([{ sku: 'CUP-2', qty: 1 }]);
+      store.orders.push(o);
+      await pullOrders();
+      const local = (await root.get('/v1/orders?q=' + encodeURIComponent(o.name))).body.data[0];
+      store.rejectFulfillment = 'Fulfillment order is on hold';
+      const f = await root.post(`/v1/orders/${local.id}/fulfillments`, {});
+      assert.equal((await waitJob(root, f.body.jobId, 30_000)).status, 'failed');
+      store.rejectFulfillment = null;
+      return { orderId: local.id as string, f: f.body };
+    };
+    // From the order page: a new job sends the same shipment.
+    const a = await shipFailed();
+    const r = await root.post(`/v1/orders/${a.orderId}/fulfillments/${a.f.id}/retry`, {});
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.status, 'pending');
+    assert.notEqual(r.body.jobId, a.f.jobId);
+    assert.equal((await waitJob(root, r.body.jobId, 30_000)).status, 'succeeded');
+    let d = (await root.get(`/v1/orders/${a.orderId}`)).body;
+    assert.equal(d.fulfillments.length, 1, 'no second shipment');
+    assert.equal(d.fulfillments[0].status, 'success');
+    assert.equal((await root.post(`/v1/orders/${a.orderId}/fulfillments/${a.f.id}/retry`, {})).status, 422, 'only failed shipments');
+
+    // Retrying the shipment's own job from the jobs page revives it too.
+    const b = await shipFailed();
+    assert.equal((await root.post(`/v1/jobs/${b.f.jobId}/retry`, {})).status, 200);
+    assert.equal((await waitJob(root, b.f.jobId, 30_000)).status, 'succeeded');
+    d = (await root.get(`/v1/orders/${b.orderId}`)).body;
+    assert.equal(d.fulfillments[0].status, 'success');
+
+    // Units shipped another way meanwhile: the failed one says to record a new shipment.
+    const c = await shipFailed();
+    const again = await root.post(`/v1/orders/${c.orderId}/fulfillments`, {});
+    assert.equal((await waitJob(root, again.body.jobId, 30_000)).status, 'succeeded');
+    const refused = await root.post(`/v1/orders/${c.orderId}/fulfillments/${c.f.id}/retry`, {});
+    assert.equal(refused.status, 422);
+    assert.match(refused.body.error.message, /record a new shipment/);
+  });
+
   it('refuses cancelled orders and users without orders.fulfill', async () => {
     const o = order([{ sku: 'CUP-2', qty: 1 }], { cancelledAt: new Date().toISOString() });
     store.orders.push(o);

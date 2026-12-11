@@ -3,11 +3,13 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { display, fmtDate } from '../format';
 import { t } from '../i18n';
 import { jobTypeLabel, statusTag } from '../jobs';
 import { can } from '../session';
 import JobDrawer from '../components/JobDrawer.vue';
+import ReadinessRules from '../components/ReadinessRules.vue';
 import { waitForJob } from '../collections';
 
 const route = useRoute();
@@ -81,10 +83,23 @@ async function saveSettings() {
     ElMessage.success(t('Saved'));
     await load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     saving.value = false;
   }
+}
+
+async function forcePush() {
+  try {
+    await ElMessageBox.confirm(
+      t('Every published product is written to the store again, including ones the store already has unchanged. Use this after changing things in the store by hand. It takes longer and counts against the store’s API limits.'),
+      t('Send everything again'),
+      { type: 'warning', confirmButtonText: t('Send again') },
+    );
+  } catch {
+    return;
+  }
+  run('products', { all: true, force: true });
 }
 
 async function run(kind: 'products' | 'inventory' | 'orders' | 'link', body: Record<string, unknown> = {}) {
@@ -108,7 +123,7 @@ async function run(kind: 'products' | 'inventory' | 'orders' | 'link', body: Rec
     openJob.value = job.id;
     loadJobs();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = '';
   }
@@ -120,7 +135,7 @@ async function registerWebhooks() {
     const r = await api.post(`/channels/connections/${id}/webhooks`);
     ElMessage.success(t('Webhooks registered: {url}', { url: r.url }));
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = '';
   }
@@ -144,7 +159,7 @@ async function discoverCollections() {
     libraryCollections.value = await api.getAll('/collections');
     loadJobs();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = '';
   }
@@ -159,7 +174,7 @@ async function adoptSelected() {
     await waitForJob(job.id);
     await discoverCollections();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = '';
   }
@@ -172,7 +187,7 @@ async function pushCollections() {
     openJob.value = job.id;
     loadJobs();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = '';
   }
@@ -180,6 +195,7 @@ async function pushCollections() {
 
 onMounted(async () => {
   await load();
+  if (route.query.tab === 'readiness') setTimeout(() => document.getElementById('readiness')?.scrollIntoView({ behavior: 'smooth' }), 300);
   locations.value = await api.getAll('/locations');
   if (active.value) loadRemoteLocations();
 });
@@ -244,6 +260,10 @@ onMounted(async () => {
             </el-form-item>
           </el-form>
         </el-card>
+
+        <el-card v-if="has('product.push')" id="readiness" shadow="never" :header="t('Readiness rules')" style="margin-top: 16px">
+          <ReadinessRules :connection-id="id" :editable="manage" />
+        </el-card>
       </el-col>
 
       <el-col :span="10">
@@ -253,9 +273,14 @@ onMounted(async () => {
             <el-button v-if="has('product.pull')" :disabled="!operate || !active" :loading="busy === 'link'" @click="run('link')">
               {{ t('Link existing products') }}
             </el-button>
-            <el-button v-if="has('product.push')" :disabled="!operate || !active" :loading="busy === 'products'" @click="run('products', { all: true })">
+            <el-dropdown v-if="has('product.push')" split-button :disabled="!operate || !active" @click="run('products', { all: true })" @command="forcePush">
               {{ t('Push all published products') }}
-            </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="force">{{ t('Send everything again, even unchanged products') }}</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
             <el-button v-if="has('inventory.push')" :disabled="!operate || !active" :loading="busy === 'inventory'" @click="run('inventory')">
               {{ t('Push stock') }}
             </el-button>

@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api, errorText, type Page } from '../api';
+import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
@@ -20,7 +21,7 @@ async function upload(file: File) {
     await api.post('/media', fd);
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
   return false;
 }

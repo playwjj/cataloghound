@@ -315,6 +315,7 @@ WooCommerce（v2.3 起）：Woo 没有集合对象，集合落在商品类目里
 | `GET /v1/orders` | 订单列表（分页信封；`reviewStatus` 可过滤审单状态） | orders.read |
 | `GET /v1/orders/{id}` | 订单详情（含审单状态、拦截原因、`timeline` 时间线、买家留言 `note`） | orders.read |
 | `POST /v1/orders/{id}/fulfillments` | 发货并回传渠道（审单未放行的订单回 422） | orders.fulfill |
+| `POST /v1/orders/{id}/fulfillments/{fulfillmentId}/retry` | 重发一次失败的发货（v3.0；订单行已变得放不下时回 422，请另建发货） | orders.fulfill |
 | `GET /v1/customers` | 客户列表（分页信封） | customers.read |
 | `GET /v1/customers/{id}` | 客户详情 | customers.read |
 | `PATCH /v1/customers/{id}` | 改客户标签/备注 | customers.write |
@@ -396,6 +397,30 @@ WooCommerce（v2.3 起）：Woo 没有集合对象，集合落在商品类目里
 | `GET /v1/sync/conflicts` | 同步冲突队列（分页信封） | sync.operate 或 channels.manage |
 | `POST /v1/sync/conflicts/{id}/resolve` | 裁决一条冲突 | sync.operate |
 | `GET /v1/sync/summary` | 同步概况计数 | 登录（无权限时计数为 0） |
+
+### 数据质量与渠道就绪（v3.0）
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `GET /v1/readiness/summary` | 每个接收商品的连接：就绪 / 有警告 / 被阻止 的商品数（裸数组） | catalog.read |
+| `GET /v1/products/{id}/readiness` | 一个商品对每个连接的就绪状态与问题 | catalog.read |
+| `GET /v1/channels/connections/{id}/readiness-rules` | 连接的就绪规则（首次读取时按平台写入出厂规则） | catalog.read |
+| `PUT /v1/channels/connections/{id}/readiness-rules` | 整体替换规则（`{rules:[{check,severity,categoryId,params,enabled}]}`）；同一检查项 + 同一范围不能重复 | channels.manage |
+| `POST /v1/channels/connections/{id}/readiness-rules/reset` | 恢复出厂规则 | channels.manage |
+| `GET /v1/quality/health` | 数据健康扫描：重复条码、未用素材、过期草稿（`staleDraftDays`，默认 90）、≤0 价格、无类目商品；只读 | catalog.read |
+| `POST /v1/quality/fixes` | 确认后的清理：`{action: archive_media \| archive_drafts, ids}`，逐条复核、归档并审计，回 `{done, skipped}` | catalog.write |
+
+- 检查项 `check`：`title` `description`（`params.minLength`）`images`（`params.min`）`variants` `price`（`params.currency`，默认店铺币种；≤0 视为缺失）`barcode` `weight` `category` `brand` `completeness`（`params.min`）。`severity`：`block` 阻止同步、`warn` 只标记。类目规则覆盖同一检查项的通用规则（最深的类目优先），停用的类目规则在该类目下关掉此检查。
+- 商品列表 `GET /v1/products` 新增 `readinessConnectionId` + `readiness`（`ready` `warning` `blocked` `not_ready`）筛选；`withReadiness=true` 时每行带 `readiness: [{connectionId, status, issues}]`。
+- 推送商品时（手动与自动），被阻止的商品不发送：任务结果的 `blocked` 计数和 `blockedProducts`（商品、编码、问题）列出原因；`conflictsOpened` 是本次新开的冲突数。
+
+### 通知与待办（v3.0）
+
+| 端点 | 用途 | 权限 |
+|---|---|---|
+| `GET /v1/inbox` | `{unreadNotifications, todo}`：待办只含调用者能处理的类别（被阻止的商品、冲突、近 7 天失败任务、发货失败的订单、待审订单、库存问题订单、连接测试失败），每项带计数和链接 | 登录 |
+| `GET /v1/notifications` | 通知列表（分页信封；`unread`、`kind` 前缀筛选）：任务失败 / 部分失败 / 完成（自己发起的）、新同步冲突；保留 30 天 | 登录 |
+| `POST /v1/notifications/read` | 标为已读：`{ids}` 或 `{all: true}` | 登录 |
 
 ### 任务与导入导出
 

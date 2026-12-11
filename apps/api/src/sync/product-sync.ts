@@ -9,6 +9,8 @@ import { PermanentJobError } from '../jobs/jobs.types.js';
 import { MetafieldsService } from '../metafields/metafields.module.js';
 import { compareMoney, formatMoney, parseMoney } from '../pricing/money.js';
 import { PricesService } from '../pricing/prices.service.js';
+import { ReadinessService } from '../quality/readiness.service.js';
+import type { ReadinessIssue } from '../quality/readiness.js';
 import { SyncBase, type ProductSyncState, type SyncRun } from './sync-base.js';
 
 const PRODUCT_FIELDS: ComparableField[] = ['title', 'descriptionHtml', 'vendor', 'productType'];
@@ -16,6 +18,13 @@ const VARIANT_FIELDS: ComparableField[] = ['price', 'compareAtPrice', 'barcode']
 const MONEY_FIELDS = new Set<ComparableField>(['price', 'compareAtPrice']);
 
 export type PushOutcome = 'created' | 'updated' | 'linked' | 'skipped' | 'unchanged';
+
+/** The pre-sync check found blocking readiness issues: the product is not sent (v3.0). */
+export class ReadinessBlocked extends Error {
+  constructor(readonly issues: ReadinessIssue[]) {
+    super(`Blocked by readiness rules: ${issues.map((i) => i.message).join('; ')}`);
+  }
+}
 
 /** Field values compare equal when they mean the same thing (money "19.9" == "19.90", null == ""). */
 export function sameValue(field: string, a: unknown, b: unknown): boolean {
@@ -71,6 +80,7 @@ export class ProductSync {
     private readonly mappings: MappingsService,
     private readonly metafields: MetafieldsService,
     private readonly media: MediaService,
+    private readonly readiness: ReadinessService,
   ) {}
 
   private get db() {
@@ -156,7 +166,7 @@ export class ProductSync {
       channel_value: JSON.stringify(c.channel ?? null),
       updated_at: now,
     };
-    await this.db
+    const r = await this.db
       .insertInto('sync_conflicts')
       .values({
         id: newId(),
@@ -174,7 +184,9 @@ export class ProductSync {
         ...values,
       })
       .onDuplicateKeyUpdate(values)
-      .execute();
+      .executeTakeFirst();
+    // MySQL reports 1 for a new row, 2 (or 0) when an open conflict was updated.
+    if (Number(r.numInsertedOrUpdatedRows ?? 0) === 1 && run.stats) run.stats.newConflicts++;
   }
 
   /** Close open conflicts on fields that now agree (someone fixed it on either side). */
@@ -218,7 +230,12 @@ export class ProductSync {
     return new Map(rows.map((r) => [r.variant_id, r.id]));
   }
 
-  async push(run: SyncRun, productId: string): Promise<PushOutcome> {
+  /**
+   * Push one product. Writes only when something differs from what the
+   * channel holds or from the last payload written (or when forced), so
+   * repeating a push converges to "unchanged".
+   */
+  async push(run: SyncRun, productId: string, opts: { force?: boolean } = {}): Promise<PushOutcome> {
     const c = run.connection.id;
     const p = await this.db
       .selectFrom('products')
@@ -231,6 +248,11 @@ export class ProductSync {
     // Invariant: never-published products never leave the library.
     if (!p.published_version) return 'skipped';
     if (archived && !mapping) return 'skipped';
+    // Pre-sync check (v3.0): blocking readiness issues keep the product off this channel.
+    if (!archived) {
+      const pre = await this.readiness.precheck(run.connection, productId);
+      if (pre.blocking.length) throw new ReadinessBlocked(pre.blocking);
+    }
 
     const { product, versionNo, mediaHash, hasMedia } = await this.desired(run, productId, archived);
     const state: ProductSyncState = (await this.base.getState(c, 'product', productId)) ?? { fields: {}, pins: {} };
@@ -265,6 +287,13 @@ export class ProductSync {
     const converged: string[] = [];
     // A pin ("keep the channel value") lasts until our own value changes.
     const pins = { ...state.pins };
+    const echoes = state.echoes ?? {};
+    // What the channel stores for our value, when it normalizes it (learnt on read-back).
+    const effective = (key: string, want: unknown) => {
+      const e = echoes[key];
+      return e && sameValue(key, e.sent, want) ? e.stored : want;
+    };
+    let differs = !remote;
     const pinFor = (key: string, desiredValue: unknown) => {
       const pin = pins[key];
       if (pin && !sameValue(key, pin.library, desiredValue)) delete pins[key];
@@ -278,8 +307,12 @@ export class ProductSync {
           continue;
         }
         const want = product[f as keyof ChannelProduct];
-        const d = decideField(f, want, remote[f as keyof RemoteProduct], state.fields[f], f in state.fields, pinFor(f, want));
-        (product as any)[f] = d.send;
+        const eff = effective(f, want);
+        const have = remote[f as keyof RemoteProduct];
+        const d = decideField(f, eff, have, state.fields[f], f in state.fields, pinFor(f, eff));
+        const ours = sameValue(f, d.send, eff);
+        (product as any)[f] = ours ? want : d.send;
+        if (!sameValue(f, d.send, have)) differs = true;
         nextFields[f] = d.base;
         if (d.conflict) await this.openConflict(run, productId, 'product', productId, f, d.conflict);
         else converged.push(f);
@@ -299,8 +332,11 @@ export class ProductSync {
             continue;
           }
           const want = v[f as keyof ChannelVariant];
-          const d = decideField(key, want, rv[f as keyof typeof rv], state.fields[key], key in state.fields, pinFor(key, want));
-          (v as any)[f] = d.send;
+          const eff = effective(key, want);
+          const have = rv[f as keyof typeof rv];
+          const d = decideField(key, eff, have, state.fields[key], key in state.fields, pinFor(key, eff));
+          (v as any)[f] = sameValue(key, d.send, eff) ? want : d.send;
+          if (!sameValue(key, d.send, have)) differs = true;
           nextFields[key] = d.base;
           if (d.conflict) await this.openConflict(run, productId, 'variant', v.internalId!, f, d.conflict);
           else vConverged.push(f);
@@ -318,6 +354,19 @@ export class ProductSync {
     if (product.images && mediaHash === state.mediaHash) product.images = undefined;
     if (!product.images && hasMedia && run.settings.pushImages && mediaHash === null) {
       await run.ctx.log('warn', `${p.code}: images not pushed (set PUBLIC_URL so the channel can download them)`);
+    }
+
+    // Nothing to write: the channel agrees on every compared field, holds the
+    // same variants, and the rest of the payload is what we wrote last time.
+    const payloadHash = createHash('sha256')
+      .update(JSON.stringify({ ...product, images: undefined, variants: product.variants.map((v) => ({ ...v, externalId: undefined })) }))
+      .digest('hex');
+    if (remote && !opts.force && !differs && !product.images && outcome !== 'linked' && payloadHash === state.payloadHash) {
+      const remoteSkus = new Set(remote.variants.map((v) => v.sku));
+      if (remoteSkus.size === product.variants.length && product.variants.every((v) => remoteSkus.has(v.sku))) {
+        await this.base.saveState(c, 'product', productId, { ...state, fields: nextFields, pins }, { error: null });
+        return 'unchanged';
+      }
     }
 
     const result = await run.client.upsertProduct(product, remote?.externalId ?? null);
@@ -343,14 +392,71 @@ export class ProductSync {
       if (item) await this.mappings.unlink(c, 'inventory_item', item);
     }
 
+    const learnt = await this.readBack(run, p.code, result.externalId, product, nextFields);
+
     await this.base.saveState(
       c,
       'product',
       productId,
-      { fields: nextFields, pins, mediaHash: product.images ? mediaHash : state.mediaHash ?? mediaHash },
+      {
+        fields: nextFields,
+        pins,
+        mediaHash: product.images ? mediaHash : state.mediaHash ?? mediaHash,
+        echoes: learnt ?? echoes,
+        payloadHash,
+      },
       { pushedVersion: versionNo, pushed: true, error: null },
     );
     return outcome === 'linked' ? 'linked' : remote ? outcome : 'created';
+  }
+
+  /**
+   * Read the product back after a write and note where the channel stored
+   * something other than what we sent (normalization). The stored value
+   * becomes the agreed base, so the next push does not mistake it for a
+   * channel-side edit. Returns null when the read-back is not possible.
+   */
+  private async readBack(
+    run: SyncRun,
+    code: string,
+    externalId: string,
+    sent: ChannelProduct,
+    nextFields: Record<string, unknown>,
+  ): Promise<ProductSyncState['echoes'] | null> {
+    const comparable = new Set(run.client.comparableFields);
+    if (!comparable.size) return null;
+    let stored: RemoteProduct | null;
+    try {
+      stored = await run.client.fetchProduct(externalId);
+    } catch (e) {
+      await run.ctx.log('warn', `${code}: could not read the product back after writing (${e instanceof Error ? e.message : e})`);
+      return null;
+    }
+    if (!stored) return null;
+    const echoes: NonNullable<ProductSyncState['echoes']> = {};
+    for (const f of PRODUCT_FIELDS) {
+      if (!comparable.has(f)) continue;
+      const out = sent[f as keyof ChannelProduct];
+      const got = stored[f as keyof RemoteProduct];
+      if (sameValue(f, out, got)) continue;
+      echoes[f] = { sent: out, stored: got };
+      nextFields[f] = got;
+    }
+    const bySku = new Map(stored.variants.map((v) => [v.sku, v]));
+    for (const v of sent.variants) {
+      const rv = bySku.get(v.sku);
+      if (!rv) continue;
+      for (const f of VARIANT_FIELDS) {
+        if (!comparable.has(f)) continue;
+        const key = `variant:${v.internalId}:${f}`;
+        const out = v[f as keyof ChannelVariant];
+        const got = rv[f as keyof typeof rv];
+        if (sameValue(key, out, got)) continue;
+        echoes[key] = { sent: out, stored: got };
+        nextFields[key] = got;
+      }
+    }
+    return echoes;
   }
 
   async unlinkProduct(connectionId: string, productId: string) {

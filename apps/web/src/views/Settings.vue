@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { display } from '../format';
 import { t } from '../i18n';
 import { can, loadSession, session } from '../session';
@@ -35,7 +36,7 @@ async function save() {
     await loadSession();
     ElMessage.success(t('Saved'));
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 

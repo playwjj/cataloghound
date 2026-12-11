@@ -191,6 +191,12 @@ export class ProductListQuery extends PageQuery {
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() completenessBelow?: number;
   @ApiPropertyOptional() @IsOptional() @Transform(toBoolean) @IsBoolean() hasUnpublishedChanges?: boolean;
   @ApiPropertyOptional() @IsOptional() @Transform(toBoolean) @IsBoolean() includeArchived?: boolean;
+  @ApiPropertyOptional({ description: 'Connection the readiness filter applies to' }) @IsOptional() @IsString() readinessConnectionId?: string;
+  @ApiPropertyOptional({ enum: ['ready', 'warning', 'blocked', 'not_ready'], description: 'not_ready = warning or blocked (needs readinessConnectionId)' })
+  @IsOptional()
+  @IsIn(['ready', 'warning', 'blocked', 'not_ready'])
+  readiness?: string;
+  @ApiPropertyOptional({ description: 'Add each product\'s channel readiness to the rows' }) @IsOptional() @Transform(toBoolean) @IsBoolean() withReadiness?: boolean;
 }
 
 export class CreateVariantDto {

@@ -6,6 +6,10 @@ export class FakeWoo {
   products = new Map<number, { id: number; name: string; status: string; categories: Array<{ id: number }> }>();
   calls: string[] = [];
   seq = 500;
+  /** Like a host / firewall that answers DELETE with 200 without passing it on. */
+  swallowDelete = false;
+  /** ...and one that also drops the method override. */
+  swallowOverride = false;
 
   constructor() {
     this.terms.set(15, { id: 15, name: 'Uncategorized', slug: 'uncategorized', parent: 0, description: '', image: null, count: 0 });
@@ -20,7 +24,15 @@ export class FakeWoo {
   fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
     const path = url.pathname.replace(/^.*\/wp-json\/wc\/v3\//, '');
-    const method = init?.method ?? 'GET';
+    let method = init?.method ?? 'GET';
+    if (method === 'DELETE' && this.swallowDelete) {
+      this.calls.push(`DELETE (swallowed) ${url.pathname}`);
+      return new Response('<html>ok</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+    }
+    if (method === 'POST' && url.searchParams.get('_method') === 'DELETE') {
+      if (this.swallowOverride) return new Response('<html>ok</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+      method = 'DELETE';
+    }
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     this.calls.push(`${method} ${path}`);
     const q = url.searchParams;

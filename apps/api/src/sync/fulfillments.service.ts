@@ -5,7 +5,7 @@ import { AdapterRegistry } from '../channels/adapters.js';
 import { ShopifyError } from '../channels/shopify.js';
 import { WooError } from '../channels/woocommerce.js';
 import { ConnectorError } from '../channels/remote-connector.js';
-import { invalid, notFound } from '../common/errors.js';
+import { ApiError, invalid, notFound } from '../common/errors.js';
 import { newId } from '../common/ids.js';
 import { parseJson } from '../common/json.js';
 import { DATABASE, type Database } from '../db/database.js';
@@ -27,6 +27,12 @@ export interface FulfillmentInput {
 }
 
 const MAX_ATTEMPTS = 5;
+
+/** The readable message of an API error (HttpException.message is generic). */
+function why(e: unknown): string {
+  if (e instanceof ApiError) return (e.getResponse() as { error: { message: string } }).error.message;
+  return e instanceof Error ? e.message : String(e);
+}
 
 /**
  * Status write-back: a shipment recorded here is sent to the channel the
@@ -186,6 +192,45 @@ export class FulfillmentsService {
     return fulfillmentView((await this.db.selectFrom('order_fulfillments').selectAll().where('id', '=', id).executeTakeFirstOrThrow()));
   }
 
+  /**
+   * Bring a failed shipment back to pending (v3.0): the same lines and
+   * tracking are sent again. Allowed while its lines still fit what is left
+   * to ship (the store may have shipped them meanwhile) and the order can
+   * ship; otherwise the error says to record a new shipment instead.
+   */
+  private async revive(id: string, orderId?: string) {
+    const f = await this.db.selectFrom('order_fulfillments').selectAll().where('id', '=', id).executeTakeFirst();
+    if (!f || (orderId && f.order_id !== orderId)) throw notFound('Shipment');
+    if (f.origin !== 'library') throw invalid('Only shipments sent from CatalogHound can be retried');
+    if (f.status !== 'failed') throw invalid(`A ${f.status} shipment cannot be retried`);
+    const lines = parseJson<Array<{ lineItemId: string; quantity: number }>>(f.line_items, []);
+    try {
+      await this.prepare(null, f.order_id, { lines }, { checkedByCaller: true });
+    } catch (e) {
+      const reason = why(e);
+      throw invalid(`This shipment can no longer be sent as it was (${reason}); record a new shipment instead`, { reason });
+    }
+    const r = await this.db
+      .updateTable('order_fulfillments')
+      .set({ status: 'pending', error: null, updated_at: new Date() })
+      .where('id', '=', id)
+      .where('status', '=', 'failed')
+      .executeTakeFirst();
+    if (Number(r.numUpdatedRows) === 0) throw invalid('The shipment changed meanwhile; reload and try again');
+    return f;
+  }
+
+  /** Retry a failed shipment from the order page: a new job sends it again. */
+  async retry(actor: Actor, orderId: string, fulfillmentId: string) {
+    const order = await this.db.selectFrom('orders').select(['connection_id']).where('id', '=', orderId).executeTakeFirst();
+    if (!order || !(await this.base.connections.canSee(actor, order.connection_id))) throw notFound('Order');
+    await this.revive(fulfillmentId, orderId);
+    const job = await this.jobs.enqueue(actor, SYNC_JOB.fulfillOrder, { fulfillmentId }, { connectionId: order.connection_id });
+    await this.db.updateTable('order_fulfillments').set({ job_id: job.id }).where('id', '=', fulfillmentId).execute();
+    await this.audit.record(actor, { action: 'order.fulfillment_retried', entityType: 'order', entityId: orderId, changes: { fulfillmentId, jobId: job.id } });
+    return fulfillmentView(await this.db.selectFrom('order_fulfillments').selectAll().where('id', '=', fulfillmentId).executeTakeFirstOrThrow());
+  }
+
   handler(): JobHandler<{ fulfillmentId: string }> {
     return { type: SYNC_JOB.fulfillOrder, maxAttempts: MAX_ATTEMPTS, run: (ctx) => this.run(ctx) };
   }
@@ -214,6 +259,16 @@ export class FulfillmentsService {
       return await this.base.run(ctx, async (run) => {
         const f = await this.db.selectFrom('order_fulfillments').selectAll().where('id', '=', id).executeTakeFirst();
         if (!f) throw new PermanentJobError('Fulfillment not found');
+        // The shipment's own job retried from the jobs page revives it (v3.0).
+        if (f.status === 'failed' && f.job_id === ctx.job.id) {
+          try {
+            await this.revive(id);
+          } catch (e) {
+            throw new PermanentJobError(why(e));
+          }
+          await ctx.log('info', 'Failed shipment revived: sending it again');
+          f.status = 'pending';
+        }
         if (!IN_FLIGHT.includes(f.status)) return { skipped: f.status };
         const orderExt = await this.db
           .selectFrom('channel_mappings')

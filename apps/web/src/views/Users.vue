@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText, type Page } from '../api';
+import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 
@@ -49,7 +50,7 @@ async function save() {
     open.value = false;
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -58,7 +59,7 @@ async function toggleActive(u: any) {
     await api.patch(`/users/${u.id}`, { isActive: !u.isActive });
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -71,7 +72,7 @@ async function resetPassword(u: any) {
     await api.put(`/users/${u.id}/password`, { password: res.value });
     ElMessage.success(t('Password reset; existing sessions signed out'));
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -90,7 +91,7 @@ async function resetTwoFactor(u: any) {
     ElMessage.success(t('Two-factor sign-in reset'));
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 

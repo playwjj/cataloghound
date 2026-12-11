@@ -21,6 +21,8 @@ import type { Request } from 'express';
 import { can, CurrentActor, type Actor } from '../auth/actor.js';
 import { Public, RequirePermissions } from '../auth/decorators.js';
 import { AuditService } from '../audit/audit.service.js';
+import { QualityModule } from '../quality/quality.module.js';
+import { ReadinessService } from '../quality/readiness.service.js';
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { AdapterRegistry } from '../channels/adapters.js';
 import { ChannelsModule } from '../channels/channels.module.js';
@@ -83,6 +85,10 @@ class PushProductsDto {
   @IsOptional()
   @IsBoolean()
   all?: boolean;
+  @ApiPropertyOptional({ description: 'Write every product even when nothing differs from the channel' })
+  @IsOptional()
+  @IsBoolean()
+  force?: boolean;
 }
 
 class LinkDto {
@@ -139,6 +145,7 @@ export class SyncController {
     private readonly conflicts: ConflictsService,
     private readonly audit: AuditService,
     private readonly dispatcher: SyncDispatcher,
+    private readonly readiness: ReadinessService,
   ) {}
 
   private async operate(actor: Actor, id: string, capability?: string) {
@@ -182,6 +189,8 @@ export class SyncController {
       .set({ sync_settings: JSON.stringify(next), updated_at: new Date() })
       .where('id', '=', id)
       .execute();
+    // The price check uses the store currency.
+    if (next.currency !== current.currency) await this.readiness.invalidate(id);
     await this.audit.record(actor, {
       action: 'channel.sync_settings_updated',
       entityType: 'channel_connection',
@@ -195,7 +204,7 @@ export class SyncController {
   async pushProducts(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: PushProductsDto) {
     await this.operate(actor, id, 'product.push');
     if (!dto.all && !dto.productIds?.length) throw invalid('Give productIds or all: true');
-    return this.jobs.enqueue(actor, SYNC_JOB.pushProducts, { productIds: dto.productIds, all: !!dto.all }, { connectionId: id });
+    return this.jobs.enqueue(actor, SYNC_JOB.pushProducts, { productIds: dto.productIds, all: !!dto.all, ...(dto.force ? { force: true } : {}) }, { connectionId: id });
   }
 
   @Post('channels/connections/:id/sync/inventory')
@@ -599,10 +608,17 @@ export class FulfillmentsController {
   create(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: CreateFulfillmentDto) {
     return this.fulfillments.create(actor, id, dto);
   }
+
+  @Post(':id/fulfillments/:fulfillmentId/retry')
+  @RequirePermissions('orders.fulfill')
+  @ApiCreatedResponse({ type: FulfillmentView })
+  retry(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('fulfillmentId') fulfillmentId: string) {
+    return this.fulfillments.retry(actor, id, fulfillmentId);
+  }
 }
 
 @Module({
-  imports: [CatalogModule, ChannelsModule, InventoryModule, PricingModule, MetafieldsModule, OrdersModule, CollectionsModule],
+  imports: [CatalogModule, ChannelsModule, InventoryModule, PricingModule, MetafieldsModule, OrdersModule, CollectionsModule, QualityModule],
   controllers: [SyncController, WebhooksController, FulfillmentsController, CollectionSyncController, ShippingController],
   providers: [SyncBase, ProductSync, SyncJobs, ConflictsService, SyncDispatcher, FulfillmentsService, CollectionSync, ShippingService],
   exports: [SyncDispatcher, SyncBase, FulfillmentsService],

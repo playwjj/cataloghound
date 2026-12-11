@@ -3,6 +3,7 @@ import { onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText, type Page } from '../api';
+import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { rulesConflictText, sortLabel } from '../collections';
@@ -69,7 +70,7 @@ async function resolve(c: any, resolution: 'library' | 'channel') {
     ElMessage.success(t('Resolved'));
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = '';
   }
@@ -100,6 +101,9 @@ onMounted(async () => {
         {{ t('A conflict means a field was changed both in the library and in the store since the last sync. Neither side is overwritten until you decide.') }}
       </p>
       <el-table :data="page.data">
+        <template #empty>
+          <el-empty :description="t('No conflicts. A conflict appears when the store and the library both changed the same field.')" :image-size="70"></el-empty>
+        </template>
         <el-table-column :label="t('Product')" min-width="160">
           <template #default="{ row }">
             <template v-if="row.collection">

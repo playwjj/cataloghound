@@ -1,6 +1,6 @@
 {
   "name": "@cataloghound/web",
-  "version": "2.7.3",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
   "scripts": {

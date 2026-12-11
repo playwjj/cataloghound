@@ -33,6 +33,8 @@ Channel sync (Shopify, WooCommerce, …) is an application layer, not the centre
 - **Purchasing**: suppliers and purchase orders (ordering records incoming stock, partial receiving converts it to on-hand, cancelling releases what has not arrived)
 - **Channel sync**: built-in Shopify, WooCommerce, file channel and manual store; collection takeover with a three-state sync mode per channel; field-level three-way compare with a conflict queue
 - **Channel connectors**: protocol v1 (HTTP + shared secret); connectors perform platform operations only, the sync engine stays in the core; a reference WooCommerce connector ships in the same image
+- **Data quality**: per-store readiness rules (block or warn) checked before every push, a data health scan (duplicate barcodes, zero prices, uncategorised products, unused media, stale drafts) with confirmed clean-ups
+- **Console**: notifications and a to-do inbox, Cmd/Ctrl+K command palette, a getting-started checklist, errors that say where to fix them
 - **Platform**: four-layer authorisation (20 permission points, preset roles), scoped API tokens, encrypted credential storage, append-only audit log, two-factor sign-in, signed outbound webhooks
 
 ## Architecture
@@ -143,6 +145,8 @@ Tests need a real MariaDB/MySQL (`TEST_DB_HOST`, `TEST_DB_PORT`, `TEST_DB_USER` 
 
 - **v1**: product library core (categories / attribute templates / media / versions), inventory ledger, Shopify + WooCommerce sync, order aggregation, outbound API & webhooks ✅
 - **v2**: collections & takeover, order review, file channel, allocation/shipping & gift rules, purchasing, channel connector protocol v1 ✅
+- **v3.0**: data quality and channel readiness, notifications and to-do inbox, command palette, plain-language errors ✅
+- **v3.1 / v3.2** (planned): multi-language content; grid bulk edit, saved views, sync health and reorder alerts
 - **Next**: new platforms (Amazon, eBay, …) arrive as standalone connectors, developed and accepted on demand — they no longer ride the core release train; the core evolves the product library and the sync engine
 
 ## License

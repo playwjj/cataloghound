@@ -13,6 +13,7 @@ const q = reactive({
   customerId: (route.query.customerId as string) ?? '',
   fulfillmentStatus: (route.query.fulfillmentStatus as string) ?? '',
   problems: route.query.problems === 'true',
+  shipmentFailed: route.query.shipmentFailed === 'true',
   reviewStatus: (route.query.reviewStatus as string) ?? '',
   page: 1,
   pageSize: 30,
@@ -22,7 +23,7 @@ const connections = ref<any[]>([]);
 const FULFILLMENT = ['unfulfilled', 'partially_fulfilled', 'fulfilled'];
 
 async function load() {
-  page.value = await api.get('/orders', { ...q, problems: q.problems || undefined });
+  page.value = await api.get('/orders', { ...q, problems: q.problems || undefined, shipmentFailed: q.shipmentFailed || undefined });
 }
 function search() {
   q.page = 1;
@@ -55,12 +56,16 @@ onMounted(async () => {
           <el-option v-for="s in REVIEW_STATUSES" :key="s" :label="reviewLabel(s)" :value="s" />
         </el-select>
         <el-checkbox v-model="q.problems" @change="search">{{ t('Needs attention') }}</el-checkbox>
+        <el-tag v-if="q.shipmentFailed" type="danger" closable @close="(q.shipmentFailed = false), search()">{{ t('Shipment failed') }}</el-tag>
         <el-tag v-if="q.customerId" closable @close="(q.customerId = ''), search()">{{ t('One customer') }}</el-tag>
       </div>
     </div>
     <el-card shadow="never">
       <p class="muted">{{ t('Orders are pulled from your stores. Their lines reserve, ship and release library stock automatically.') }}</p>
       <el-table :data="page.data" @row-click="(r: any) => $router.push(`/orders/${r.id}`)" style="cursor: pointer">
+        <template #empty>
+          <el-empty :description="t('No orders here. Orders come in from connected stores when order pulling is on in the channel settings.')" :image-size="70"><el-button @click="$router.push('/channels')">{{ t('Open channels') }}</el-button></el-empty>
+        </template>
         <el-table-column :label="t('Order')" width="130">
           <template #default="{ row }"><b>{{ row.name }}</b></template>
         </el-table-column>

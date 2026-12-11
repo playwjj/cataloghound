@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { buildTree, loadCategories, type Category, type CategoryNode } from '../categories';
 import { t } from '../i18n';
 import { can } from '../session';
@@ -59,7 +60,7 @@ async function saveCategory() {
     ElMessage.success(t('Saved'));
     reload();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -71,7 +72,7 @@ async function saveTemplate() {
     });
     ElMessage.success(t('Template saved; product completeness recalculated'));
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -81,7 +82,7 @@ async function setArchived(archived: boolean) {
     await api.post(`/categories/${current.value.id}/${archived ? 'archive' : 'restore'}`);
     reload();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -93,7 +94,7 @@ async function create() {
     await reload();
     select(c);
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 

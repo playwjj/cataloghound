@@ -247,6 +247,8 @@ export class OrdersService {
     const lines = await trx.selectFrom('order_line_items').selectAll().where('order_id', '=', id).execute();
     const byExt = new Map(lines.map((l) => [l.external_id, l]));
     const errors: string[] = [];
+    /** Units shipped that the library held no stock of (see InventoryService.shipOrderUnits). */
+    const unbooked: string[] = [];
     for (const [position, l] of o.lines.entries()) {
       let line = byExt.get(l.externalId);
       const variantId = variantFor.get(l.externalId) ?? line?.variant_id ?? null;
@@ -294,8 +296,20 @@ export class OrdersService {
       if (afterShip > t.committed) steps.push(['release', afterShip - t.committed]);
       // Savepoint: a line's steps apply together or not at all.
       await sql.raw(`SAVEPOINT ol_${position}`).execute(trx);
+      let lineUnbooked: string | null = null;
       try {
         for (const [action, quantity] of steps) {
+          if (action === 'ship') {
+            const r = await this.inventory.shipOrderUnits(trx, actor, {
+              inventoryItemId: item.id,
+              locationId: lineLocation,
+              quantity,
+              reference: { type: 'order', id },
+              note: `${o.name} (ship)`,
+            });
+            if (r.unbooked) lineUnbooked = `${l.sku ?? l.title} × ${r.unbooked}`;
+            continue;
+          }
           await this.inventory.moveInTransaction(trx, actor, {
             action,
             reference: { type: 'order', id },
@@ -310,6 +324,7 @@ export class OrdersService {
           .where('id', '=', line.id)
           .execute();
         await sql.raw(`RELEASE SAVEPOINT ol_${position}`).execute(trx);
+        if (lineUnbooked) unbooked.push(lineUnbooked);
       } catch (e) {
         if (!(e instanceof ApiError)) throw e;
         await sql.raw(`ROLLBACK TO SAVEPOINT ol_${position}`).execute(trx);
@@ -342,6 +357,19 @@ export class OrdersService {
         ? errors.join('; ').slice(0, 1024)
         : null;
     await trx.updateTable('orders').set({ inventory_error: inventoryError }).where('id', '=', id).execute();
+    if (unbooked.length) {
+      await trx
+        .insertInto('order_events')
+        .values({
+          order_id: id,
+          kind: 'stock.unbooked',
+          message: `Shipped without stock in the library (never received or counted at this warehouse), reservation released: ${unbooked.join(', ')}`.slice(0, 1024),
+          data: JSON.stringify({ lines: unbooked }),
+          actor_name: actor.name,
+          created_at: new Date(),
+        })
+        .execute();
+    }
     // Review once, on arrival (after stock is booked, so stock problems are known).
     if (!existing) await this.review.reviewNewOrder(trx, id, { cancelled: !!o.cancelledAt, fulfillmentStatus: o.fulfillmentStatus });
     // Gifts: added once on arrival; released with a cancelled order, shipped with a completed one.
@@ -411,6 +439,7 @@ export class OrdersService {
     financialStatus?: string;
     fulfillmentStatus?: string;
     problems?: boolean;
+    shipmentFailed?: boolean;
     reviewStatus?: string;
     customerId?: string;
     since?: Date;
@@ -425,6 +454,11 @@ export class OrdersService {
     if (q.problems) {
       query = query.where((eb) =>
         eb.or([eb('orders.has_unmatched_lines', '=', 1), eb('orders.inventory_error', 'is not', null)]),
+      );
+    }
+    if (q.shipmentFailed) {
+      query = query.where('orders.id', 'in', (eb) =>
+        eb.selectFrom('order_fulfillments').select('order_id').where('status', '=', 'failed').where('origin', '=', 'library'),
       );
     }
     if (q.q) {

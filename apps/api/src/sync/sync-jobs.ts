@@ -10,7 +10,8 @@ import { InventoryService } from '../inventory/inventory.service.js';
 import { PermanentJobError, type JobHandler } from '../jobs/jobs.types.js';
 import { OrdersService } from '../orders/orders.service.js';
 import { PricesService } from '../pricing/prices.service.js';
-import { ProductSync, type PushOutcome } from './product-sync.js';
+import { ProductSync, ReadinessBlocked, type PushOutcome } from './product-sync.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { SyncBase, type SyncRun } from './sync-base.js';
 import { ChangeFeed, TOPICS } from '../events/change-feed.js';
 
@@ -25,6 +26,8 @@ export const SYNC_JOB = {
 export interface PushProductsPayload {
   productIds?: string[];
   all?: boolean;
+  /** Write every product even when nothing differs (re-assert the library over channel edits to fields that are not compared). */
+  force?: boolean;
 }
 export interface PushInventoryPayload {
   inventoryItemIds?: string[];
@@ -56,6 +59,7 @@ export class SyncJobs {
     private readonly categories: CategoriesService,
     private readonly inventory: InventoryService,
     private readonly feed: ChangeFeed,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** Tell the dispatcher that products got linked here (materialized collections may gain members). */
@@ -96,14 +100,26 @@ export class SyncJobs {
         .execute();
       ids = [...new Set([...published.map((p) => p.id), ...mapped.map((m) => m.internal_id)])];
     }
-    const counts: Record<PushOutcome | 'failed', number> = { created: 0, updated: 0, linked: 0, skipped: 0, unchanged: 0, failed: 0 };
+    const counts: Record<PushOutcome | 'failed' | 'blocked', number> = { created: 0, updated: 0, linked: 0, skipped: 0, unchanged: 0, failed: 0, blocked: 0 };
     const errors: Array<{ productId: string; message: string }> = [];
+    const blockedProducts: Array<{ productId: string; code: string | null; issues: unknown[] }> = [];
+    run.stats = { newConflicts: 0 };
     await run.ctx.progress(0, ids.length);
     for (const [i, id] of ids.entries()) {
       try {
-        counts[await this.productSync.push(run, id)]++;
+        counts[await this.productSync.push(run, id, { force: payload.force })]++;
       } catch (e) {
         if (e instanceof PermanentJobError) throw e;
+        if (e instanceof ReadinessBlocked) {
+          // Not sent: listed in the result with its reasons, nothing reached the channel.
+          counts.blocked++;
+          const p = await this.db.selectFrom('products').select('code').where('id', '=', id).executeTakeFirst();
+          if (blockedProducts.length < 500) blockedProducts.push({ productId: id, code: p?.code ?? null, issues: e.issues });
+          await this.base.recordError(run.connection.id, 'product', id, e.message);
+          await run.ctx.log('warn', `${p?.code ?? id}: ${e.message}`);
+          await run.ctx.progress(i + 1);
+          continue;
+        }
         counts.failed++;
         const msg = message(e);
         if (errors.length < 200) errors.push({ productId: id, message: msg });
@@ -114,10 +130,20 @@ export class SyncJobs {
     }
     await run.ctx.log(
       counts.failed ? 'warn' : 'info',
-      `Created ${counts.created}, updated ${counts.updated}, linked ${counts.linked}, skipped ${counts.skipped}, failed ${counts.failed}`,
+      `Created ${counts.created}, updated ${counts.updated}, linked ${counts.linked}, unchanged ${counts.unchanged}, skipped ${counts.skipped}, blocked ${counts.blocked}, failed ${counts.failed}`,
     );
     if (counts.created || counts.linked) await this.productsLinked(run);
-    return { ...counts, errors };
+    if (run.stats.newConflicts) {
+      await this.notifications.notify({
+        kind: 'sync.conflicts',
+        severity: 'warning',
+        title: `${run.stats.newConflicts} new conflict(s) on ${run.connection.name}`,
+        link: '/sync/conflicts',
+        data: { connectionId: run.connection.id, connectionName: run.connection.name, count: run.stats.newConflicts },
+        permission: 'sync.operate',
+      });
+    }
+    return { ...counts, errors, blockedProducts, conflictsOpened: run.stats.newConflicts };
   }
 
   // ----------------------------------------------------------- inventory

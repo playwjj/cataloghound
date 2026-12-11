@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import JobDrawer from './JobDrawer.vue';
@@ -21,7 +22,7 @@ async function push(r: any) {
     const job = await api.post(`/channels/connections/${r.connection.id}/sync/products`, { productIds: [props.productId] });
     openJob.value = job.id;
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     busy.value = '';
   }

@@ -8,6 +8,8 @@ import { JobsService } from '../jobs/jobs.service.js';
 import { parseJson } from '../common/json.js';
 import { SYNC_JOB } from './sync-jobs.js';
 import { COLLECTION_JOB } from './collection-sync.js';
+import { ReadinessService } from '../quality/readiness.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 
 const TICK_MS = 5000;
 const FEED_RETENTION_DAYS = 30;
@@ -32,6 +34,8 @@ export class SyncDispatcher implements OnApplicationShutdown {
     private readonly feed: ChangeFeed,
     private readonly jobs: JobsService,
     private readonly registry: AdapterRegistry,
+    private readonly readiness: ReadinessService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   start() {
@@ -68,8 +72,15 @@ export class SyncDispatcher implements OnApplicationShutdown {
           this.logger.warn(`Connection ${c.id}: ${(e as Error).message}`);
         }
       }
+      // Keep channel readiness current as products and prices change (bounded per pass).
+      try {
+        await this.readiness.refreshStale(500);
+      } catch (e) {
+        this.logger.warn(`Readiness refresh: ${(e as Error).message}`);
+      }
       if (Date.now() - this.lastCleanup > 3600_000) {
         this.lastCleanup = Date.now();
+        await this.notifications.cleanup();
         await this.db
           .deleteFrom('change_events')
           .where('created_at', '<', new Date(Date.now() - FEED_RETENTION_DAYS * 86400_000))

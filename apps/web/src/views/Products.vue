@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, errorText, type Page } from '../api';
+import { showError } from '../errors';
 import { buildTree, loadCategories, type CategoryNode } from '../categories';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
+import { issueText, statusLabel, statusTag } from '../readiness';
 
 interface Row {
   id: string;
@@ -20,6 +22,7 @@ interface Row {
   publishedVersion: number | null;
   skuCount: number;
   updatedAt: string;
+  readiness?: Array<{ connectionId: string; status: string; issues: any[] }>;
 }
 
 const route = useRoute();
@@ -31,9 +34,19 @@ const q = reactive({
   hasUnpublishedChanges: (route.query.hasUnpublishedChanges as string) ?? '',
   completenessBelow: undefined as number | undefined,
   sort: (route.query.sort as string) ?? '-updatedAt',
+  readinessConnectionId: (route.query.readinessConnectionId as string) ?? '',
+  readiness: (route.query.readiness as string) ?? '',
+  withReadiness: false,
   page: 1,
   pageSize: 20,
 });
+/** Connections that receive products (readiness columns and filter). */
+const channels = ref<Array<{ connectionId: string; connectionName: string }>>([]);
+const filtered = computed(() => !!(q.q || q.status || q.categoryId || q.hasUnpublishedChanges || q.completenessBelow || q.readiness));
+function clearFilters() {
+  Object.assign(q, { q: '', status: '', categoryId: '', hasUnpublishedChanges: '', completenessBelow: undefined, readiness: '', readinessConnectionId: '' });
+  search();
+}
 const page = ref<Page<Row>>({ data: [], page: 1, pageSize: 20, total: 0 });
 const loading = ref(false);
 const tree = ref<CategoryNode[]>([]);
@@ -48,9 +61,10 @@ const batchForm = reactive({ brand: '', categoryId: '' });
 async function load() {
   loading.value = true;
   try {
-    page.value = await api.get('/products', q);
+    const query = { ...q, readiness: q.readiness && q.readinessConnectionId ? q.readiness : undefined, readinessConnectionId: q.readiness ? q.readinessConnectionId : undefined };
+    page.value = await api.get('/products', query);
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     loading.value = false;
   }
@@ -76,7 +90,7 @@ async function create() {
     createOpen.value = false;
     router.push(`/products/${p.id}`);
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -97,7 +111,7 @@ async function batchUpdate() {
     batchOpen.value = false;
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -105,6 +119,14 @@ const statusType = (s: string) => (s === 'published' ? 'success' : s === 'archiv
 const completenessColor = (n: number) => (n >= 80 ? '#67c23a' : n >= 50 ? '#e6a23c' : '#f56c6c');
 
 onMounted(async () => {
+  if (route.query.new && can('catalog.write')) createOpen.value = true;
+  try {
+    channels.value = await api.get('/readiness/summary');
+  } catch {
+    channels.value = [];
+  }
+  q.withReadiness = channels.value.length > 0;
+  if (!q.readinessConnectionId && channels.value.length === 1) q.readinessConnectionId = channels.value[0]!.connectionId;
   const cats = await loadCategories();
   tree.value = buildTree(cats);
   categoryNames.value = new Map(cats.map((c) => [c.id, c.name]));
@@ -171,10 +193,29 @@ onMounted(async () => {
           style="width: 180px"
           @change="search"
         />
+        <template v-if="channels.length">
+          <el-select v-if="channels.length > 1" v-model="q.readinessConnectionId" :placeholder="t('Channel')" clearable style="width: 150px" @change="q.readiness && search()">
+            <el-option v-for="c in channels" :key="c.connectionId" :label="c.connectionName" :value="c.connectionId" />
+          </el-select>
+          <el-select v-model="q.readiness" :placeholder="t('Channel readiness')" clearable style="width: 170px" :disabled="!q.readinessConnectionId" @change="search">
+            <el-option :label="t('Not ready (warning or blocked)')" value="not_ready" />
+            <el-option :label="statusLabel('blocked')" value="blocked" />
+            <el-option :label="statusLabel('warning')" value="warning" />
+            <el-option :label="statusLabel('ready')" value="ready" />
+          </el-select>
+        </template>
         <el-button @click="search">{{ t('Search') }}</el-button>
+        <el-button v-if="filtered" link type="primary" @click="clearFilters">{{ t('Clear filters') }}</el-button>
       </div>
 
+      <el-empty v-if="!loading && !page.total && !filtered" :description="t('No products yet. Create one, bring them in from a spreadsheet, or link the products of a store you already run.')">
+        <el-button v-if="can('catalog.write')" type="primary" @click="createOpen = true">{{ t('New product') }}</el-button>
+        <el-button @click="router.push('/import-export')">{{ t('Import from a file') }}</el-button>
+        <el-button v-if="can('channels.manage') || can('sync.operate')" @click="router.push('/channels')">{{ t('Link a store') }}</el-button>
+      </el-empty>
+
       <el-table
+        v-else
         v-loading="loading"
         :data="page.data"
         row-key="id"
@@ -205,6 +246,19 @@ onMounted(async () => {
             <el-tag v-if="row.hasUnpublishedChanges && row.status !== 'archived'" size="small" type="danger" effect="plain" style="margin-left: 4px">
               {{ t('changed') }}
             </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="channels.length" :label="t('Channels')" width="150">
+          <template #default="{ row }">
+            <el-tooltip v-for="r in row.readiness ?? []" :key="r.connectionId" placement="top" :disabled="!r.issues.length">
+              <template #content>
+                <div>{{ channels.find((c) => c.connectionId === r.connectionId)?.connectionName }} · {{ statusLabel(r.status) }}</div>
+                <div v-for="(i, k) in r.issues" :key="k">{{ i.severity === 'block' ? '⛔' : '⚠️' }} {{ issueText(i) }}</div>
+              </template>
+              <el-tag :type="statusTag(r.status)" size="small" effect="plain" style="margin: 0 4px 2px 0">
+                {{ channels.length > 1 ? channels.find((c) => c.connectionId === r.connectionId)?.connectionName : statusLabel(r.status) }}
+              </el-tag>
+            </el-tooltip>
           </template>
         </el-table-column>
         <el-table-column :label="t('Updated')" prop="updatedAt" sortable="custom" width="160">

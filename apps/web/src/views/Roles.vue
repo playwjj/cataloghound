@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { t } from '../i18n';
 import { can } from '../session';
 
@@ -33,7 +34,7 @@ async function save() {
     open.value = false;
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -44,7 +45,7 @@ async function remove(r: any) {
     await api.del(`/roles/${r.id}`);
     load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 

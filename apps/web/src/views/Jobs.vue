@@ -11,7 +11,7 @@ const route = useRoute();
 const router = useRouter();
 const rows = ref<any[]>([]);
 const total = ref(0);
-const q = reactive({ status: '', type: '', page: 1, pageSize: 20 });
+const q = reactive({ status: (route.query.status as string) || '', type: '', page: 1, pageSize: 20 });
 const openId = ref<string | null>((route.query.id as string) || null);
 let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -53,6 +53,9 @@ onBeforeUnmount(() => timer && clearInterval(timer));
     </div>
     <el-card shadow="never">
       <el-table :data="rows" row-class-name="clickable" @row-click="(r: any) => show(r.id)">
+        <template #empty>
+          <el-empty :description="t('No jobs match. Imports, exports and syncs show up here.')" :image-size="70"></el-empty>
+        </template>
         <el-table-column :label="t('Type')" min-width="160">
           <template #default="{ row }">
             {{ jobTypeLabel(row.type) }}

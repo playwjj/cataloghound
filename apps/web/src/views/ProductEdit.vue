@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, ApiError, errorText } from '../api';
+import { showError } from '../errors';
 import { buildTree, loadCategories, type CategoryNode } from '../categories';
 import { display, fmtDate } from '../format';
 import { t } from '../i18n';
@@ -10,6 +11,7 @@ import { can } from '../session';
 import Metafields from '../components/Metafields.vue';
 import RichTextEditor from '../components/RichTextEditor.vue';
 import ProductChannels from '../components/ProductChannels.vue';
+import ProductReadiness from '../components/ProductReadiness.vue';
 
 interface Attr {
   id: string;
@@ -122,7 +124,7 @@ async function save() {
     if (mediaDirty.value) await saveMedia();
     ElMessage.success(categoryChanged ? t('Saved. Attributes now follow the new category template.') : t('Saved'));
   } catch (e) {
-    if (!(await handleConflict(e))) ElMessage.error(errorText(e));
+    if (!(await handleConflict(e))) showError(e);
   } finally {
     saving.value = false;
   }
@@ -138,7 +140,7 @@ async function publish() {
     ElMessage.success(t('Published version {n}', { n: p.value.publishedVersion }));
     loadVersions();
   } catch (e) {
-    if (!(await handleConflict(e))) ElMessage.error(errorText(e));
+    if (!(await handleConflict(e))) showError(e);
   }
 }
 
@@ -150,7 +152,7 @@ async function setArchived(archived: boolean) {
   try {
     fill(await api.post(`/products/${id}/${archived ? 'archive' : 'restore'}`));
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -211,7 +213,7 @@ async function saveVariant() {
     variantOpen.value = false;
     await load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -220,7 +222,7 @@ async function setVariantArchived(v: Variant, archived: boolean) {
     await api.post(`/variants/${v.id}/${archived ? 'archive' : 'restore'}`);
     await load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -275,7 +277,7 @@ async function saveMedia() {
     fill(data);
     ElMessage.success(t('Media saved'));
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   }
 }
 
@@ -353,6 +355,8 @@ onMounted(async () => {
         </span>
       </template>
     </el-alert>
+
+    <ProductReadiness v-if="p.status !== 'archived'" :product-id="p.id" :version="p.lockVersion" />
 
     <el-card shadow="never">
       <el-tabs v-model="tab" @tab-change="onTab">

@@ -315,6 +315,7 @@ Sync follows the product rules: the library is authoritative; a store-only chang
 | `GET /v1/orders` | Order list (paginated envelope; filter by `reviewStatus`) | orders.read |
 | `GET /v1/orders/{id}` | Order detail (review status and reasons, `timeline`, buyer `note`) | orders.read |
 | `POST /v1/orders/{id}/fulfillments` | Fulfil and write tracking back to the channel (422 while the order is not released by review) | orders.fulfill |
+| `POST /v1/orders/{id}/fulfillments/{fulfillmentId}/retry` | Send a failed shipment again (v3.0; 422 when its lines no longer fit - record a new shipment) | orders.fulfill |
 | `GET /v1/customers` | Customer list (paginated envelope) | customers.read |
 | `GET /v1/customers/{id}` | Customer detail | customers.read |
 | `PATCH /v1/customers/{id}` | Edit customer tags/notes | customers.write |
@@ -396,6 +397,30 @@ All local; orders in the stores are never changed. **Warehouses**: an order line
 | `GET /v1/sync/conflicts` | Sync conflict queue (paginated envelope) | sync.operate or channels.manage |
 | `POST /v1/sync/conflicts/{id}/resolve` | Resolve one conflict | sync.operate |
 | `GET /v1/sync/summary` | Sync overview counts | Signed in (zero without the permissions above) |
+
+### Data Quality and Channel Readiness (v3.0)
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `GET /v1/readiness/summary` | Per connection that receives products: how many products are ready / have warnings / are blocked (bare array) | catalog.read |
+| `GET /v1/products/{id}/readiness` | One product's readiness and issues for each connection | catalog.read |
+| `GET /v1/channels/connections/{id}/readiness-rules` | The connection's readiness rules (factory rules for its platform are written on first read) | catalog.read |
+| `PUT /v1/channels/connections/{id}/readiness-rules` | Replace all rules (`{rules:[{check,severity,categoryId,params,enabled}]}`); one rule per check and scope | channels.manage |
+| `POST /v1/channels/connections/{id}/readiness-rules/reset` | Back to the factory rules | channels.manage |
+| `GET /v1/quality/health` | Data health scan: duplicate barcodes, unused media, stale drafts (`staleDraftDays`, default 90), prices of zero or below, products without a category; read only | catalog.read |
+| `POST /v1/quality/fixes` | Confirmed clean-up: `{action: archive_media \| archive_drafts, ids}`; each item re-checked, archived and audited; returns `{done, skipped}` | catalog.write |
+
+- Checks (`check`): `title`, `description` (`params.minLength`), `images` (`params.min`), `variants`, `price` (`params.currency`, default the store currency; zero or below counts as missing), `barcode`, `weight`, `category`, `brand`, `completeness` (`params.min`). `severity`: `block` keeps the product out of pushes, `warn` only flags it. A category rule replaces the general rule of the same check (deepest category wins); a disabled category rule turns that check off there.
+- `GET /v1/products` gains the filter `readinessConnectionId` + `readiness` (`ready`, `warning`, `blocked`, `not_ready`); with `withReadiness=true` each row carries `readiness: [{connectionId, status, issues}]`.
+- When products are pushed (by hand or automatically), blocked products are not sent: the job result's `blocked` count and `blockedProducts` (product, code, issues) give the reasons; `conflictsOpened` counts conflicts this run opened.
+
+### Notifications and To-do (v3.0)
+
+| Endpoint | Purpose | Permission |
+|---|---|---|
+| `GET /v1/inbox` | `{unreadNotifications, todo}`; to-do lists only kinds the caller can act on (blocked products, conflicts, jobs failed in the last 7 days, orders whose shipment failed, orders held for review, orders with stock problems, connections failing their test), each with a count and a link | Signed in |
+| `GET /v1/notifications` | Notifications (page envelope; `unread`, `kind` prefix): jobs failed / finished with problems / finished (your own), new sync conflicts; kept 30 days | Signed in |
+| `POST /v1/notifications/read` | Mark read: `{ids}` or `{all: true}` | Signed in |
 
 ### Jobs, Import and Export
 

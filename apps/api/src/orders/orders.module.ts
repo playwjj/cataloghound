@@ -40,6 +40,11 @@ class OrderQuery extends PageQuery {
   @Transform(toBoolean)
   @IsBoolean()
   problems?: boolean;
+  @ApiPropertyOptional({ description: 'Only orders with a shipment that failed to reach the store' })
+  @IsOptional()
+  @Transform(toBoolean)
+  @IsBoolean()
+  shipmentFailed?: boolean;
   @ApiPropertyOptional({ enum: REVIEW_STATUSES }) @IsOptional() @IsIn(REVIEW_STATUSES) reviewStatus?: string;
 }
 

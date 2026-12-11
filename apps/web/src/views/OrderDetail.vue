@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, errorText } from '../api';
+import { showError } from '../errors';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
@@ -62,10 +63,20 @@ async function sendFulfillment() {
     ElMessage.success(t('Sent to the store; stock is updated when the store confirms.'));
     await load();
   } catch (e) {
-    ElMessage.error(errorText(e));
+    showError(e);
   } finally {
     sending.value = false;
   }
+}
+
+async function retryShipment(f: any) {
+  try {
+    await api.post(`/orders/${o.value.id}/fulfillments/${f.id}/retry`);
+    ElMessage.success(t('Sending the shipment to the store again.'));
+  } catch (e) {
+    showError(e);
+  }
+  await load();
 }
 
 const statusTag = (s: string) => (s === 'success' ? 'success' : isInFlight(s) ? 'info' : s === 'cancelled' ? 'warning' : 'danger');
@@ -203,14 +214,25 @@ onMounted(async () => {
           </template>
         </el-table-column>
         <el-table-column :label="t('Note')" min-width="180">
-          <template #default="{ row }"><span v-if="row.error" class="error">{{ row.error }}</span></template>
+          <template #default="{ row }">
+            <span v-if="row.error" class="error">{{ row.error }}</span>
+            <el-button
+              v-if="row.status === 'failed' && row.origin === 'library' && can('orders.fulfill')"
+              link
+              type="primary"
+              size="small"
+              style="margin-left: 6px"
+              @click="retryShipment(row)"
+              >{{ t('Retry') }}</el-button
+            >
+          </template>
         </el-table-column>
       </el-table>
     </el-card>
 
     <el-card v-if="o.timeline?.length" shadow="never" :header="t('Timeline')" style="margin-top: 16px">
       <el-timeline>
-        <el-timeline-item v-for="e in o.timeline" :key="e.id" :timestamp="fmtDate(e.createdAt)" :type="e.kind === 'review.held' ? 'warning' : e.kind === 'review.rejected' ? 'danger' : 'success'">
+        <el-timeline-item v-for="e in o.timeline" :key="e.id" :timestamp="fmtDate(e.createdAt)" :type="e.kind === 'review.held' || e.kind === 'stock.unbooked' ? 'warning' : e.kind === 'review.rejected' ? 'danger' : 'success'">
           {{ e.message }}<span v-if="e.actor && e.actor !== 'review'" class="muted"> · {{ e.actor }}</span>
         </el-timeline-item>
       </el-timeline>

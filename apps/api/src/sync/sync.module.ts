@@ -83,6 +83,10 @@ class PushProductsDto {
   @IsOptional()
   @IsBoolean()
   all?: boolean;
+  @ApiPropertyOptional({ description: 'Write every product even when nothing differs from the channel' })
+  @IsOptional()
+  @IsBoolean()
+  force?: boolean;
 }
 
 class LinkDto {
@@ -195,7 +199,7 @@ export class SyncController {
   async pushProducts(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: PushProductsDto) {
     await this.operate(actor, id, 'product.push');
     if (!dto.all && !dto.productIds?.length) throw invalid('Give productIds or all: true');
-    return this.jobs.enqueue(actor, SYNC_JOB.pushProducts, { productIds: dto.productIds, all: !!dto.all }, { connectionId: id });
+    return this.jobs.enqueue(actor, SYNC_JOB.pushProducts, { productIds: dto.productIds, all: !!dto.all, ...(dto.force ? { force: true } : {}) }, { connectionId: id });
   }
 
   @Post('channels/connections/:id/sync/inventory')
@@ -598,6 +602,13 @@ export class FulfillmentsController {
   @ApiCreatedResponse({ type: FulfillmentView })
   create(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() dto: CreateFulfillmentDto) {
     return this.fulfillments.create(actor, id, dto);
+  }
+
+  @Post(':id/fulfillments/:fulfillmentId/retry')
+  @RequirePermissions('orders.fulfill')
+  @ApiCreatedResponse({ type: FulfillmentView })
+  retry(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('fulfillmentId') fulfillmentId: string) {
+    return this.fulfillments.retry(actor, id, fulfillmentId);
   }
 }
 

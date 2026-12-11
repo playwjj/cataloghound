@@ -23,7 +23,8 @@ const F = (key: string, synonyms: string[], extra: Partial<FieldSpec> = {}): Fie
 
 export const FIELDS: Record<Entity, FieldSpec[]> = {
   products: [
-    F('product_code', ['product code', 'handle', 'spu', 'style', 'style code', 'item code', 'parent sku', '商品编码', '产品编码', '款号', '货号', 'spu编码'], { required: true, code: true }),
+    // A bare "编码" / "代码" (code) names the product code in a product sheet (v3.0).
+    F('product_code', ['product code', 'code', 'handle', 'spu', 'style', 'style code', 'item code', 'parent sku', '商品编码', '产品编码', '编码', '代码', '款号', '货号', 'spu编码'], { required: true, code: true }),
     F('name', ['title', 'product name', 'name', 'product title', '商品名称', '产品名称', '标题', '名称']),
     F('brand', ['vendor', 'brand', 'manufacturer', '品牌', '厂商', '供应商']),
     F('category_code', ['category code', 'category', '类目编码', '分类编码', '类目', '分类']),
@@ -36,7 +37,7 @@ export const FIELDS: Record<Entity, FieldSpec[]> = {
     F('compare_at_price', ['variant compare at price', 'compare at price', 'compare-at price', 'original price', 'list price', 'msrp', '划线价', '原价', '市场价'], { looksLike: 'money' }),
   ],
   inventory: [
-    F('sku', ['sku', 'variant sku', 'sku code', '规格编码', 'sku编码', '商家编码', '货号'], { required: true, code: true }),
+    F('sku', ['sku', 'variant sku', 'sku code', '规格编码', 'sku编码', '商家编码', '货号', '编码'], { required: true, code: true }),
     F('location_code', ['location code', 'location', 'warehouse', 'warehouse code', '仓库', '仓库编码', '仓位', '库位'], { required: true, code: true }),
     F('quantity', ['quantity', 'qty', 'on hand', 'on_hand', 'stock', 'count', 'available', 'inventory', 'variant inventory qty', '数量', '库存', '库存数量', '在库数量', '盘点数量'], { required: true, looksLike: 'integer' }),
     F('action', ['action', 'movement', '动作', '操作']),
@@ -44,7 +45,7 @@ export const FIELDS: Record<Entity, FieldSpec[]> = {
     F('note', ['note', 'notes', 'remark', 'memo', '备注', '说明']),
   ],
   prices: [
-    F('sku', ['sku', 'variant sku', 'sku code', '规格编码', 'sku编码', '商家编码', '货号'], { required: true, code: true }),
+    F('sku', ['sku', 'variant sku', 'sku code', '规格编码', 'sku编码', '商家编码', '货号', '编码'], { required: true, code: true }),
     F('currency', ['currency', 'currency code', '币种', '货币'], { required: true, looksLike: 'currency' }),
     F('amount', ['amount', 'price', 'variant price', 'sale price', '价格', '售价', '金额'], { required: true, looksLike: 'money' }),
     F('compare_at_amount', ['compare at amount', 'compare at price', 'compare-at price', 'variant compare at price', 'original price', '划线价', '原价'], { looksLike: 'money' }),

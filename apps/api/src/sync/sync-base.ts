@@ -23,6 +23,15 @@ export interface ProductSyncState {
   fields: Record<string, unknown>;
   pins: Record<string, { library: unknown; channel: unknown }>;
   mediaHash?: string | null;
+  /**
+   * How the channel stores what we send, per field key, when it differs
+   * (Shopify fills a blank vendor with the shop name, reformats HTML...):
+   * learnt by reading back after a write, so the normalized value is not
+   * taken for a channel-side edit on the next push.
+   */
+  echoes?: Record<string, { sent: unknown; stored: unknown }>;
+  /** Hash of the last payload written, to skip writes when nothing changed. */
+  payloadHash?: string | null;
 }
 
 

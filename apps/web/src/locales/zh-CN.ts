@@ -1037,6 +1037,8 @@ const zhCN: Record<string, string> = {
   "po.ordered": "已下单",
   "po.partially_received": "部分到货",
   "po.received": "已完成",
+  // v3.0
+  "Sending the shipment to the store again.": "正在重新发送该发货到店铺。",
 };
 
 export default zhCN;

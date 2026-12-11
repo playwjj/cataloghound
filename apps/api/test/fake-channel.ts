@@ -28,6 +28,8 @@ export class FakeStore {
   /** Runs once at the start of the next fetchOrder call (to probe what happens meanwhile). */
   beforeFetchOrder: (() => Promise<void>) | null = null;
   upserts = 0;
+  /** Like Shopify: a blank vendor is stored as the shop name (normalization on write). */
+  blankVendorAs: string | null = null;
   collections = new Map<string, FakeCollection>();
   /** Collection write calls received (to prove what a push did or did not send). */
   collectionWrites: string[] = [];
@@ -177,7 +179,7 @@ export class FakeClient implements ChannelClient {
       externalId: id,
       title: p.title,
       descriptionHtml: p.descriptionHtml,
-      vendor: p.vendor,
+      vendor: p.vendor || store.blankVendorAs || '',
       productType: p.productType,
       status: p.status,
       options: p.options,

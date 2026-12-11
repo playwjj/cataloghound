@@ -440,10 +440,40 @@ describe('product push', () => {
     assert.equal(status[0].externalId, remote.externalId);
     assert.equal(status[0].pushedVersion, 1);
 
-    // Pushing again updates the same product.
+    // Pushing again with nothing changed writes nothing; forcing writes the same product.
+    const upserts = store.upserts;
     const again = await job('/sync/products', { productIds: [ids.tee] });
-    assert.equal(again.result.updated, 1);
+    assert.equal(again.result.unchanged, 1);
+    assert.equal(store.upserts, upserts);
+    const forced = await job('/sync/products', { productIds: [ids.tee], force: true });
+    assert.equal(forced.result.updated, 1);
     assert.equal(store.products.size, 1);
+  });
+
+  it('converges when the channel normalizes a value on write (blank vendor -> shop name)', async () => {
+    store.blankVendorAs = 'Demo Shop';
+    try {
+      const p = await root.post('/v1/products', { code: 'NOVENDOR', name: 'No vendor' });
+      const v = await root.post(`/v1/products/${p.body.id}/variants`, { sku: 'NOV-1' });
+      await root.put(`/v1/variants/${v.body.id}/prices`, { prices: [{ currency: 'USD', amount: '3.00' }] });
+      await publish(p.body.id);
+      const first = await job('/sync/products', { productIds: [p.body.id] });
+      assert.equal(first.result.created, 1);
+      assert.equal(store.bySku('NOV-1')!.vendor, 'Demo Shop');
+      const upserts = store.upserts;
+      const second = await job('/sync/products', { productIds: [p.body.id] });
+      assert.equal(second.result.unchanged, 1, 'the stored shop name is not taken for a channel edit');
+      assert.equal(store.upserts, upserts);
+      const logs = (await root.get(`/v1/jobs/${second.id}/logs`)).body.map((l: any) => l.message).join('\n');
+      assert.doesNotMatch(logs, /overwritten/);
+      // A real staff edit is still overwritten from the library.
+      store.bySku('NOV-1')!.vendor = 'Someone';
+      const third = await job('/sync/products', { productIds: [p.body.id] });
+      assert.equal(third.result.updated, 1);
+      assert.equal(store.bySku('NOV-1')!.vendor, 'Demo Shop');
+    } finally {
+      store.blankVendorAs = null;
+    }
   });
 
   it('links to an existing channel product instead of duplicating it', async () => {
@@ -457,6 +487,7 @@ describe('product push', () => {
       options: [],
       variants: [{ externalId: 'V-EXIST', inventoryItemExternalId: 'II-EXIST', sku: 'MUG-1', title: '', optionValues: {}, price: '5.00', compareAtPrice: null, barcode: null, weightGrams: null }],
     });
+    const size = store.products.size;
     const p = await root.post('/v1/products', { code: 'MUG', name: 'Mug' });
     ids.mug = p.body.id;
     const v = await root.post(`/v1/products/${ids.mug}/variants`, { sku: 'MUG-1' });
@@ -464,7 +495,7 @@ describe('product push', () => {
     await publish(ids.mug!);
     const j = await job('/sync/products', { productIds: [ids.mug] });
     assert.equal(j.result.linked, 1);
-    assert.equal(store.products.size, 2);
+    assert.equal(store.products.size, size, 'no duplicate created');
     assert.equal(store.products.get('P-EXIST')!.title, 'Mug');
     assert.equal(store.products.get('P-EXIST')!.variants[0]!.price, '6.00');
   });
@@ -755,6 +786,38 @@ describe('inventory push guard', () => {
     await root.post('/v1/inventory/movements', { action: 'receive', lines: [{ sku: 'CAP-RED', locationId: ids.loc, quantity: 7 }] });
     await job('/sync/inventory');
     assert.equal(store.levels.get(`${capItem()}|L1`), 6);
+  });
+
+  it('ships units the library never held stock of without getting stuck (v3.0)', async () => {
+    const p = await root.post('/v1/products', { code: 'NOSTOCK', name: 'No stock here' });
+    await root.post(`/v1/products/${p.body.id}/variants`, { sku: 'NS-1' });
+    const o = order([{ sku: 'NS-1', qty: 2 }]);
+    store.orders.push(o);
+    await job('/sync/orders');
+    let l = await level('NS-1');
+    assert.deepEqual([l.available, l.committed, l.onHand], [-2, 2, 0]);
+    // Shipped on the channel: nothing on hand to ship from, so the reservation is released.
+    o.lines[0]!.fulfilledQuantity = 2;
+    touch(o, { fulfillmentStatus: 'fulfilled' });
+    await job('/sync/orders');
+    l = await level('NS-1');
+    assert.deepEqual([l.available, l.committed, l.onHand], [0, 0, 0]);
+    const local = (await root.get('/v1/orders?q=' + encodeURIComponent(o.name))).body.data[0];
+    const d = (await root.get(`/v1/orders/${local.id}`)).body;
+    assert.equal(d.inventoryError, null);
+    assert.equal(d.lineItems[0].shippedQuantity, 2);
+    assert.ok(d.timeline.some((e: any) => e.kind === 'stock.unbooked' && /NS-1 × 2/.test(e.message)), JSON.stringify(d.timeline));
+
+    // Once the library holds stock of its own, a shortage is a real error again.
+    await root.post('/v1/inventory/movements', { action: 'receive', lines: [{ sku: 'NS-1', locationId: ids.loc, quantity: 1 }] });
+    const o2 = order([{ sku: 'NS-1', qty: 2 }]);
+    store.orders.push(o2);
+    await job('/sync/orders');
+    o2.lines[0]!.fulfilledQuantity = 2;
+    touch(o2, { fulfillmentStatus: 'fulfilled' });
+    await job('/sync/orders');
+    const local2 = (await root.get('/v1/orders?q=' + encodeURIComponent(o2.name))).body.data[0];
+    assert.match((await root.get(`/v1/orders/${local2.id}`)).body.inventoryError ?? '', /Insufficient on_hand/);
   });
 });
 

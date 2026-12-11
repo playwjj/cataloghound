@@ -25,6 +25,8 @@ export const SYNC_JOB = {
 export interface PushProductsPayload {
   productIds?: string[];
   all?: boolean;
+  /** Write every product even when nothing differs (re-assert the library over channel edits to fields that are not compared). */
+  force?: boolean;
 }
 export interface PushInventoryPayload {
   inventoryItemIds?: string[];
@@ -101,7 +103,7 @@ export class SyncJobs {
     await run.ctx.progress(0, ids.length);
     for (const [i, id] of ids.entries()) {
       try {
-        counts[await this.productSync.push(run, id)]++;
+        counts[await this.productSync.push(run, id, { force: payload.force })]++;
       } catch (e) {
         if (e instanceof PermanentJobError) throw e;
         counts.failed++;
@@ -114,7 +116,7 @@ export class SyncJobs {
     }
     await run.ctx.log(
       counts.failed ? 'warn' : 'info',
-      `Created ${counts.created}, updated ${counts.updated}, linked ${counts.linked}, skipped ${counts.skipped}, failed ${counts.failed}`,
+      `Created ${counts.created}, updated ${counts.updated}, linked ${counts.linked}, unchanged ${counts.unchanged}, skipped ${counts.skipped}, failed ${counts.failed}`,
     );
     if (counts.created || counts.linked) await this.productsLinked(run);
     return { ...counts, errors };

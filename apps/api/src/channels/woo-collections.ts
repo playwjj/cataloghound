@@ -172,8 +172,33 @@ export class WooCollections implements CollectionClient {
     return this.changeMembership(externalId, productIds, false);
   }
 
+  /**
+   * Delete the collection term, then read it back: some hosts and firewalls
+   * answer a DELETE request with 200 without passing it to WordPress, which
+   * left the sub-category in place while the job reported success. If the
+   * term is still there, the delete is sent again as a POST with WordPress's
+   * method override; if it still survives, the job fails instead of
+   * reporting a deletion that did not happen.
+   */
   async deleteCollection(externalId: string) {
-    await this.call('DELETE', `products/categories/${encodeURIComponent(externalId)}?force=true`);
+    const path = `products/categories/${encodeURIComponent(externalId)}`;
+    const gone = async () =>
+      this.call('GET', path).then(
+        () => false,
+        (e: { status?: number }) => {
+          if (e.status === 404) return true;
+          throw e;
+        },
+      );
+    await this.call('DELETE', `${path}?force=true`).catch((e: { status?: number }) => {
+      if (e.status !== 404) throw e;
+    });
+    if (await gone()) return;
+    await this.call('POST', `${path}?force=true&_method=DELETE`);
+    if (await gone()) return;
+    throw new Error(
+      `WooCommerce still has category ${externalId} after deleting it twice (DELETE and POST with _method=DELETE); check that the host passes these requests to WordPress, or delete it in WordPress`,
+    );
   }
 }
 

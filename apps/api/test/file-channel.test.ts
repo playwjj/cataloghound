@@ -3,7 +3,7 @@ import { after, before, describe, it } from 'node:test';
 import type { INestApplication } from '@nestjs/common';
 import ExcelJS from 'exceljs';
 import { Client, csvForm, resetDatabase, startApp, testEnv, waitJob } from './helpers.js';
-import { cellText, readXlsx } from '../src/transfer/sheet.js';
+import { cellText, decode, readXlsx } from '../src/transfer/sheet.js';
 import { utf8FileName } from '../src/common/idempotency.interceptor.js';
 import { applyMapping, detectHeaderRow, suggestMapping } from '../src/transfer/mapping.js';
 
@@ -71,6 +71,16 @@ describe('file channel: reading and mapping (unit)', () => {
     assert.deepEqual(m.map((c) => c.target), ['product_code', 'name', 'brand', 'barcode', 'price']);
     const shop = suggestMapping('products', ['Handle', 'Title', 'Body (HTML)', 'Vendor', 'Option1 Name', 'Option1 Value', 'Variant SKU', 'Variant Grams', 'Variant Price', 'Variant Compare At Price', 'Variant Barcode', 'Image Src'], [], []);
     assert.deepEqual(shop.map((c) => c.target), ['product_code', 'name', 'description', 'brand', 'option_name:1', 'option_value:1', 'sku', 'weight_grams', 'price', 'compare_at_price', 'barcode', null]);
+  });
+
+  it('maps a bare 编码 header from a GBK file to the code (v3.0)', () => {
+    // "编码,名称,售价" saved by Excel on Chinese Windows.
+    const gbk = Buffer.from([0xb1, 0xe0, 0xc2, 0xeb, 0x2c, 0xc3, 0xfb, 0xb3, 0xc6, 0x2c, 0xca, 0xdb, 0xbc, 0xdb]);
+    const header = decode(gbk).split(',');
+    assert.deepEqual(header, ['编码', '名称', '售价']);
+    assert.deepEqual(suggestMapping('products', header, [], []).map((c) => c.target), ['product_code', 'name', 'price']);
+    assert.equal(suggestMapping('inventory', ['编码', '仓库', '数量'], [], [])[0]!.target, 'sku');
+    assert.equal(suggestMapping('prices', ['编码', '币种', '价格'], [], [])[0]!.target, 'sku');
   });
 
   it('carries Shopify option names over a product\'s rows and drops Default Title', () => {
@@ -181,7 +191,7 @@ describe('file channel: sessions', () => {
   });
 
   it('saves a template and applies it to the next file with the same layout', async () => {
-    const tsv = 'Our code\tOur name\n' + 'X1\tThing one';
+    const tsv = 'Our ref\tOur label\n' + 'X1\tThing one';
     const s = await root.post('/v1/imports/sessions/paste', { entity: 'products', text: tsv });
     assert.equal(s.status, 201, JSON.stringify(s.body));
     assert.deepEqual(s.body.mappingErrors.length > 0, true, 'unknown headers need mapping');
@@ -189,7 +199,7 @@ describe('file channel: sessions', () => {
     assert.deepEqual(mapped.body.mappingErrors, []);
     const t = await root.post(`/v1/imports/sessions/${s.body.id}/template`, { name: 'Our ERP' });
     assert.equal(t.status, 201, JSON.stringify(t.body));
-    const again = await root.post('/v1/imports/sessions/paste', { entity: 'products', text: 'Our code\tOur name\nX2\tThing two' });
+    const again = await root.post('/v1/imports/sessions/paste', { entity: 'products', text: 'Our ref\tOur label\nX2\tThing two' });
     assert.equal(again.body.templateId, t.body.id);
     assert.deepEqual(again.body.columns.map((c: any) => c.target), ['product_code', 'name']);
     assert.equal((await root.get('/v1/import-templates?entity=products')).body.length, 1);

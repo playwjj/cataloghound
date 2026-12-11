@@ -101,6 +101,13 @@ describe('product translations', () => {
     assert.equal(main.status, 422);
     assert.match(main.body.error.message, /main content language/);
 
+    // Only the fields given change: the French description stays.
+    const merged = await edit(ids.p1, { translations: { fr: { seoTitle: 'T-shirt | Marque' } } });
+    assert.deepEqual(merged.translations.fr, { name: 'T-shirt coton', description: '<p>Coton doux</p>', seoTitle: 'T-shirt | Marque', seoDescription: null });
+    const cleared = await edit(ids.p1, { translations: { fr: { seoTitle: null } } });
+    assert.equal(cleared.translations.fr.seoTitle, null, 'null clears one field');
+    assert.equal(cleared.translations.fr.name, 'T-shirt coton');
+
     // Empty content removes a language.
     const removed = await edit(ids.p1, { translations: { 'pt-BR': { name: '  ' } } });
     assert.equal(removed.translations['pt-BR'], undefined);
@@ -134,7 +141,7 @@ describe('pushing translations to a store', () => {
   });
 
   it('sends a changed translation and removes one cleared in the library', async () => {
-    await edit(ids.p1, { translations: { fr: { name: 'T-shirt en coton' } } });
+    await edit(ids.p1, { translations: { fr: { name: 'T-shirt en coton', description: null } } });
     await publish(ids.p1);
     await push([ids.p1]);
     assert.deepEqual(store.translations.get(ids.ext1)!.fr, { title: 'T-shirt en coton' }, 'the description translation was cleared and removed');
@@ -163,6 +170,8 @@ describe('pushing translations to a store', () => {
     assert.equal(j.result.translationProblems, 1);
     const logs = (await root.get(`/v1/jobs/${j.id}/logs`)).body as any[];
     assert.ok(logs.some((l) => /translations not fully sent - it: Locale it is not enabled/.test(l.message)), JSON.stringify(logs));
+    assert.ok(logs.some((l) => /languages could not be read/.test(l.message)), 'the locale error says why every language was tried');
+    assert.equal(logs.filter((l) => /did not let CatalogHound read its languages/.test(l.message)).length, 1, 'said once per job');
     const writes = store.translationWrites.length;
     await push([ids.p1]);
     assert.equal(store.translationWrites.length, writes + 1, 'retried');
@@ -326,5 +335,21 @@ describe('connector protocol 1.1', () => {
     } finally {
       for (const s of servers) s.close();
     }
+  });
+});
+
+describe('Shopify translation problems', () => {
+  it('reports a refused locale once, not once per field', async () => {
+    const { ShopifyTranslations } = await import('../src/channels/shopify-translations.js');
+    const gql = async (query: string) => {
+      if (query.includes('translatableResource')) {
+        return { translatableResource: { translatableContent: ['title', 'body_html', 'meta_title', 'meta_description'].map((key) => ({ key, digest: `d-${key}` })) } };
+      }
+      return { translationsRegister: { userErrors: ['title', 'body_html', 'meta_title', 'meta_description'].map((f) => ({ field: [f], message: 'Locale is not a valid locale', code: 'INVALID_LOCALE' })) } };
+    };
+    const problems = await new ShopifyTranslations(gql).setProductTranslations('gid://shopify/Product/1', {
+      it: { title: 'Maglietta', descriptionHtml: '<p>x</p>', seoTitle: 'a', seoDescription: 'b' },
+    });
+    assert.deepEqual(problems, [{ locale: 'it', message: 'Locale is not a valid locale' }]);
   });
 });

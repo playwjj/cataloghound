@@ -175,7 +175,7 @@ export class UpdateProductDto {
   @ArrayMaxSize(50)
   @IsString({ each: true })
   tags?: string[];
-  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'locale -> {name, description, seoTitle, seoDescription}; a locale given replaces it, null removes it (v3.1)' })
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'locale -> {name, description, seoTitle, seoDescription}; per locale only the fields given change (null or empty clears one), null removes the locale (v3.1)' })
   @IsOptional()
   @IsObject()
   translations?: Record<string, { name?: string | null; description?: string | null; seoTitle?: string | null; seoDescription?: string | null } | null>;

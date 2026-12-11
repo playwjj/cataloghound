@@ -237,6 +237,17 @@ describe('file channel orders', () => {
       f.append('file', new Blob(['product_code,name\nNEW1,Brand new\nMUG,Renamed mug']), 'pd.csv');
       return f;
     })());
+    // Importing the same name again changes nothing: counted as unchanged, not updated.
+    const same = await job('/v1/imports', (() => {
+      const f = new FormData();
+      f.append('entity', 'products');
+      f.append('file', new Blob(['product_code,name\nMUG,Renamed mug']), 'same.csv');
+      return f;
+    })());
+    assert.equal(same.result.updated, 0, JSON.stringify(same.result));
+    assert.equal(same.result.unchanged, 1);
+    const rbSame = await job(`/v1/imports/${same.id}/rollback`);
+    assert.doesNotMatch((rbSame.result.notes ?? []).join(' '), /existing products were changed/);
     const rb = await job(`/v1/imports/${pd.id}/rollback`);
     assert.equal(rb.result.reversed, 1);
     assert.match(rb.result.notes.join(' '), /1 existing products were changed/);

@@ -144,6 +144,7 @@ async function act(action: 'cancel' | 'retry') {
           <el-descriptions-item :label="t('Rows')">{{ report.rows }}</el-descriptions-item>
           <el-descriptions-item :label="t('Created')">{{ report.created }}</el-descriptions-item>
           <el-descriptions-item :label="t('Updated')">{{ report.updated }}</el-descriptions-item>
+          <el-descriptions-item v-if="report.unchanged" :label="t('No change')">{{ report.unchanged }}</el-descriptions-item>
           <el-descriptions-item :label="t('Skipped')">{{ report.skipped }}</el-descriptions-item>
           <el-descriptions-item :label="t('Failed')">
             <span :class="{ danger: report.failed }">{{ report.failed }}</span>

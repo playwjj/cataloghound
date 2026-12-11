@@ -151,7 +151,9 @@ describe('product import / export', () => {
     const before = (await root.get(`/v1/products/${ids.shirt}`)).body;
     const job = await runImport(root, 'products', out);
     assert.equal(job.status, 'succeeded');
-    assert.equal(job.result.updated, 2);
+    // Nothing differs from the library: both products count as unchanged (v3.2.1).
+    assert.equal(job.result.unchanged, 2, JSON.stringify(job.result));
+    assert.equal(job.result.updated, 0);
     assert.equal(job.result.failed, 0, JSON.stringify(job.result.errors));
     const afterImport = (await root.get(`/v1/products/${ids.shirt}`)).body;
     assert.deepEqual(afterImport.attributes, before.attributes);

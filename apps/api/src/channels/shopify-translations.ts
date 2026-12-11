@@ -87,7 +87,9 @@ export class ShopifyTranslations implements TranslationClient {
         for (const e of d.translationsRemove?.userErrors ?? []) problems.push({ locale, message: e.message });
       }
     }
-    return problems;
+    // Shopify reports a refused locale once per field: keep one per locale and message.
+    const seen = new Set<string>();
+    return problems.filter((p) => !seen.has(`${p.locale}\n${p.message}`) && !!seen.add(`${p.locale}\n${p.message}`));
   }
 
   async getProductTranslations(externalId: string, locales: string[]) {

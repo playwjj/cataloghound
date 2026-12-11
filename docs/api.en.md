@@ -3,7 +3,7 @@
 > English version. The [Chinese original](api.md) is canonical.
 > Companion docs: [Proposal](proposal.md), [Architecture and Authorisation](architecture-auth.md), [Deployment and Releases](deployment.en.md), [Outbound Webhooks](webhooks.md)
 
-CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v2.7.x (connectors in v2.7, collections are new in v2.0, order review in v2.1, the file channel in v2.2 / v2.4, shipping batches and gifts in v2.5, purchasing in v2.6; everything else is unchanged since v1.4.1).
+CatalogHound is API-first: everything the admin console can do goes through the same REST API, and third-party systems (your own storefront, an ERP, scripts) integrate through it too. This guide is the human-readable contract — authentication, permissions, pagination, errors and idempotency are pinned down here; per-endpoint request/response fields live in the OpenAPI document served by the instance itself. The behaviour described matches v3.2.x (bulk changes, saved views, sync health and reorder alerts in v3.2, multi-language content in v3.1, data quality, readiness and notifications in v3.0, connectors in v2.7, purchasing in v2.6, shipping batches and gifts in v2.5, the file channel in v2.2 / v2.4, order review in v2.1, collections in v2.0; everything else is unchanged since v1.4.1).
 
 ## 1. Overview
 

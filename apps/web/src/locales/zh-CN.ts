@@ -1457,6 +1457,7 @@ const zhCN: Record<string, string> = {
   "health.disabled": "已停用",
   "Rule \"{name}\" deleted": "规则“{name}”已删除",
   "Gift rule \"{name}\" deleted": "赠品规则“{name}”已删除",
+  "No change": "无变化",
 };
 
 export default zhCN;

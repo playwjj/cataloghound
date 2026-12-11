@@ -6,6 +6,8 @@ import { buildTree, loadCategories, type CategoryNode } from '../categories';
 import { showError } from '../errors';
 import { t } from '../i18n';
 import { CHECKS, checkLabel, statusLabel } from '../readiness';
+import { display } from '../format';
+import { localeName } from '../locales';
 
 /**
  * Readiness rules of one connection (v3.0): what a product needs before it is
@@ -18,7 +20,7 @@ interface Row {
   check: string;
   severity: 'block' | 'warn';
   categoryId: string | null;
-  params: { minLength?: number; min?: number; currency?: string };
+  params: { minLength?: number; min?: number; currency?: string; locales?: string[] };
   enabled: boolean;
 }
 const rows = ref<Row[]>([]);
@@ -39,7 +41,7 @@ async function load() {
   dirty.value = false;
 }
 
-const hasParam = (check: string) => ['description', 'images', 'completeness', 'price'].includes(check);
+const hasParam = (check: string) => ['description', 'images', 'completeness', 'price', 'translations'].includes(check);
 
 function add() {
   rows.value.push({ check: 'barcode', severity: 'warn', categoryId: null, params: {}, enabled: true });
@@ -59,7 +61,7 @@ async function save() {
       severity: r.severity,
       categoryId: r.categoryId || null,
       enabled: r.enabled,
-      params: Object.fromEntries(Object.entries(r.params).filter(([, v]) => v !== undefined && v !== null && v !== '')),
+      params: Object.fromEntries(Object.entries(r.params).filter(([, v]) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length))),
     }));
     await api.put(`/channels/connections/${props.connectionId}/readiness-rules`, { rules });
     ElMessage.success(t('Saved. Products are checked again against the new rules.'));
@@ -139,6 +141,19 @@ onMounted(load);
             <el-input-number v-if="row.check === 'description'" v-model="row.params.minLength" :min="1" size="small" controls-position="right" :placeholder="t('min. characters')" :disabled="!editable" style="width: 110px" @change="dirty = true" />
             <el-input-number v-else-if="row.check === 'images'" v-model="row.params.min" :min="1" :max="50" size="small" controls-position="right" :placeholder="t('min. images')" :disabled="!editable" style="width: 110px" @change="dirty = true" />
             <el-input-number v-else-if="row.check === 'completeness'" v-model="row.params.min" :min="1" :max="100" size="small" controls-position="right" placeholder="%" :disabled="!editable" style="width: 110px" @change="dirty = true" />
+            <el-select
+              v-else-if="row.check === 'translations'"
+              v-model="row.params.locales"
+              multiple
+              collapse-tags
+              size="small"
+              :placeholder="t('all content languages')"
+              :disabled="!editable"
+              style="width: 180px"
+              @change="dirty = true"
+            >
+              <el-option v-for="l in display.contentLocales" :key="l" :label="localeName(l)" :value="l" />
+            </el-select>
             <el-input v-else v-model="row.params.currency" size="small" maxlength="3" :placeholder="t('store currency')" :disabled="!editable" style="width: 110px" @change="dirty = true" />
           </template>
         </template>

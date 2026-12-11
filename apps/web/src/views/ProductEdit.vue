@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
-import { useRoute } from 'vue-router';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus';
+import { localeName } from '../locales';
+import { productNav } from '../productNav';
 import { api, ApiError, errorText } from '../api';
 import { showError } from '../errors';
 import { buildTree, loadCategories, type CategoryNode } from '../categories';
@@ -46,6 +48,7 @@ interface MediaItem {
 }
 
 const route = useRoute();
+const router = useRouter();
 const id = route.params.id as string;
 const p = ref<any>(null);
 const tab = ref('basic');
@@ -58,8 +61,40 @@ const form = reactive({
   brand: '',
   categoryId: '' as string | null,
   description: '',
+  seoTitle: '',
+  seoDescription: '',
   options: [] as Array<{ name: string; values: string[] }>,
 });
+interface Tr {
+  name: string;
+  description: string;
+  seoTitle: string;
+  seoDescription: string;
+}
+/** Translations being edited (v3.1), one entry per content language. */
+const translations = reactive<Record<string, Tr>>({});
+const locales = computed(() => display.contentLocales);
+const trLocale = ref('');
+const formRef = ref<FormInstance>();
+const rules: FormRules = {
+  name: [
+    { required: true, message: () => t('A product needs a name'), trigger: 'blur' },
+    { max: 255, message: () => t('At most {n} characters', { n: 255 }), trigger: 'change' },
+  ],
+  seoTitle: [{ max: 255, message: () => t('At most {n} characters', { n: 255 }), trigger: 'change' }],
+  seoDescription: [{ max: 1024, message: () => t('At most {n} characters', { n: 1024 }), trigger: 'change' }],
+};
+const plainText = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').trim();
+/** Fields of a language that still need a translation (the main content has them). */
+function missingIn(l: string) {
+  const tr = translations[l];
+  const out: string[] = [];
+  if (!tr?.name.trim()) out.push('name');
+  if (plainText(form.description) && !plainText(tr?.description ?? '')) out.push('description');
+  if (form.seoTitle && !tr?.seoTitle.trim()) out.push('seoTitle');
+  if (form.seoDescription && !tr?.seoDescription.trim()) out.push('seoDescription');
+  return out;
+}
 const attrValues = reactive<Record<string, any>>({});
 const media = ref<MediaItem[]>([]);
 const mediaDirty = ref(false);
@@ -70,7 +105,15 @@ function fill(data: any) {
   form.brand = data.brand ?? '';
   form.categoryId = data.categoryId;
   form.description = data.description ?? '';
+  form.seoTitle = data.seoTitle ?? '';
+  form.seoDescription = data.seoDescription ?? '';
   form.options = data.options.map((o: any) => ({ name: o.name, values: [...o.values] }));
+  for (const k of Object.keys(translations)) delete translations[k];
+  for (const l of display.contentLocales) {
+    const tr = data.translations?.[l] ?? {};
+    translations[l] = { name: tr.name ?? '', description: tr.description ?? '', seoTitle: tr.seoTitle ?? '', seoDescription: tr.seoDescription ?? '' };
+  }
+  if (!trLocale.value || !translations[trLocale.value]) trLocale.value = display.contentLocales[0] ?? '';
   for (const k of Object.keys(attrValues)) delete attrValues[k];
   for (const a of data.attributes as Attr[]) {
     if (a.type === 'measure') attrValues[a.code] = a.value ? { ...a.value } : { amount: undefined, unit: a.rules.units?.[0] ?? a.unit };
@@ -79,7 +122,32 @@ function fill(data: any) {
   }
   media.value = data.media.map((m: any) => ({ ...m }));
   mediaDirty.value = false;
+  saved.value = currentState();
 }
+
+// ------------------------------------------------- save state and autosave
+/** What the editor would save; compared with the last saved state to know about unsaved changes. */
+function currentState() {
+  return JSON.stringify({ form, attrValues, translations });
+}
+const saved = ref('');
+const dirty = computed(() => !!p.value && (currentState() !== saved.value || mediaDirty.value));
+const saveStatus = ref<'idle' | 'saving' | 'saved' | 'error'>('idle');
+const savedAt = ref<Date | null>(null);
+const AUTOSAVE_KEY = 'ch.autosave';
+const autosave = ref(localStorage.getItem(AUTOSAVE_KEY) !== '0');
+watch(autosave, (v) => localStorage.setItem(AUTOSAVE_KEY, v ? '1' : '0'));
+let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+watch(
+  () => currentState(),
+  () => {
+    if (autosaveTimer) clearTimeout(autosaveTimer);
+    if (!autosave.value || !editable.value || !dirty.value) return;
+    autosaveTimer = setTimeout(() => {
+      if (dirty.value && !saving.value) save({ auto: true });
+    }, 4000);
+  },
+);
 
 async function load() {
   fill(await api.get(`/products/${id}`));
@@ -106,8 +174,28 @@ async function handleConflict(e: unknown) {
   return false;
 }
 
-async function save() {
+function translationPayload() {
+  return Object.fromEntries(
+    Object.entries(translations).map(([l, tr]) => [
+      l,
+      { name: tr.name.trim() || null, description: plainText(tr.description) ? tr.description : null, seoTitle: tr.seoTitle.trim() || null, seoDescription: tr.seoDescription.trim() || null },
+    ]),
+  );
+}
+
+async function save(opts: { auto?: boolean } = {}) {
+  if (saving.value) return;
+  const valid = await formRef.value?.validate().catch(() => false);
+  if (valid === false) {
+    saveStatus.value = 'error';
+    if (!opts.auto) {
+      tab.value = 'basic';
+      ElMessage.warning(t('Correct the fields marked in red first.'));
+    }
+    return;
+  }
   saving.value = true;
+  saveStatus.value = 'saving';
   try {
     const categoryChanged = form.categoryId !== p.value.categoryId;
     const data = await api.patch(`/products/${id}`, {
@@ -116,21 +204,72 @@ async function save() {
       brand: form.brand || null,
       categoryId: form.categoryId || null,
       description: form.description || null,
+      seoTitle: form.seoTitle.trim() || null,
+      seoDescription: form.seoDescription.trim() || null,
+      ...(Object.keys(translations).length ? { translations: translationPayload() } : {}),
       options: form.options.filter((o) => o.name),
       // Attributes belong to the old template when the category changes; send them next time.
       ...(categoryChanged ? {} : { attributes: attributePayload() }),
     });
+    const keepMedia = mediaDirty.value;
     fill(data);
-    if (mediaDirty.value) await saveMedia();
-    ElMessage.success(categoryChanged ? t('Saved. Attributes now follow the new category template.') : t('Saved'));
+    if (keepMedia) await saveMedia(true);
+    saveStatus.value = 'saved';
+    savedAt.value = new Date();
+    if (categoryChanged) ElMessage.success(t('Saved. Attributes now follow the new category template.'));
   } catch (e) {
+    saveStatus.value = 'error';
     if (!(await handleConflict(e))) showError(e);
   } finally {
     saving.value = false;
   }
 }
 
+// Leaving with unsaved changes: ask (in the console) or let the browser warn (tab close, reload).
+onBeforeRouteLeave(async () => {
+  if (!dirty.value || !editable.value) return true;
+  return ElMessageBox.confirm(t('This product has unsaved changes. Leave without saving?'), t('Unsaved changes'), {
+    type: 'warning',
+    confirmButtonText: t('Leave'),
+    cancelButtonText: t('Stay'),
+  })
+    .then(() => true)
+    .catch(() => false);
+});
+function beforeUnload(e: BeforeUnloadEvent) {
+  if (dirty.value && editable.value) e.preventDefault();
+}
+
+// ------------------------------------------------------- keyboard and nav
+const nav = computed(() => productNav(id));
+function go(to: string | null) {
+  if (to) router.push(`/products/${to}`);
+}
+function onKey(e: KeyboardEvent) {
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    if (editable.value) save();
+  } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    e.preventDefault();
+    go(e.key === 'ArrowUp' ? nav.value.prev : nav.value.next);
+  }
+}
+onMounted(() => {
+  window.addEventListener('keydown', onKey);
+  window.addEventListener('beforeunload', beforeUnload);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey);
+  window.removeEventListener('beforeunload', beforeUnload);
+  if (autosaveTimer) clearTimeout(autosaveTimer);
+});
+
 async function publish() {
+  if (dirty.value && editable.value) {
+    await save();
+    if (dirty.value) return;
+  }
   try {
     const { value: note } = await ElMessageBox.prompt(t('Optional note for this version'), t('Publish'), {
       inputPlaceholder: t('What changed?'),
@@ -228,7 +367,9 @@ async function setVariantArchived(v: Variant, archived: boolean) {
 
 // ------------------------------------------------------------------ media
 const uploading = ref(false);
+const uploadingCount = ref(0);
 async function upload(file: File) {
+  uploadingCount.value++;
   uploading.value = true;
   try {
     const fd = new FormData();
@@ -248,11 +389,32 @@ async function upload(file: File) {
       mediaDirty.value = true;
     }
   } catch (e) {
-    ElMessage.error(String((e as Error).message));
+    ElMessage.error(`${file.name}: ${String((e as Error).message)}`);
   } finally {
-    uploading.value = false;
+    uploadingCount.value--;
+    uploading.value = uploadingCount.value > 0;
   }
   return false;
+}
+/** Paste an image (screenshot, copied picture) while the media tab is open. */
+function onPaste(e: ClipboardEvent) {
+  if (tab.value !== 'media' || !editable.value) return;
+  const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+  if (!files.length) return;
+  e.preventDefault();
+  for (const f of files) upload(f.name === 'image.png' ? new File([f], `pasted-${Date.now()}.png`, { type: f.type }) : f);
+}
+onMounted(() => window.addEventListener('paste', onPaste));
+onBeforeUnmount(() => window.removeEventListener('paste', onPaste));
+/** Drag a media tile onto another to move it there. */
+const dragFrom = ref<number | null>(null);
+function dropOn(i: number) {
+  const from = dragFrom.value;
+  dragFrom.value = null;
+  if (from === null || from === i) return;
+  const [m] = media.value.splice(from, 1);
+  media.value.splice(i, 0, m!);
+  mediaDirty.value = true;
 }
 function moveMedia(i: number, d: number) {
   const arr = media.value;
@@ -269,13 +431,13 @@ function removeMedia(i: number) {
   media.value.splice(i, 1);
   mediaDirty.value = true;
 }
-async function saveMedia() {
+async function saveMedia(quiet = false) {
   try {
     const data = await api.put(`/products/${id}/media`, {
       items: media.value.map((m) => ({ assetId: m.assetId, variantId: m.variantId, isPrimary: m.isPrimary })),
     });
     fill(data);
-    ElMessage.success(t('Media saved'));
+    if (!quiet) ElMessage.success(t('Media saved'));
   } catch (e) {
     showError(e);
   }
@@ -327,7 +489,25 @@ onMounted(async () => {
         </h2>
       </div>
       <div class="toolbar">
-        <el-button v-if="editable" type="primary" :loading="saving" @click="save">{{ t('Save draft') }}</el-button>
+        <span v-if="editable" class="save-status" :class="saveStatus">
+          <template v-if="saveStatus === 'saving'">{{ t('Saving…') }}</template>
+          <template v-else-if="saveStatus === 'error'">
+            {{ t('Not saved') }} · <el-button link type="primary" @click="save()">{{ t('Try again') }}</el-button>
+          </template>
+          <template v-else-if="dirty">{{ t('Unsaved changes') }}</template>
+          <template v-else-if="savedAt">{{ t('Saved {time}', { time: savedAt.toLocaleTimeString() }) }}</template>
+        </span>
+        <el-tooltip v-if="editable" :content="t('Save the draft automatically a few seconds after each change')">
+          <el-switch v-model="autosave" :active-text="t('Autosave')" size="small" />
+        </el-tooltip>
+        <el-button-group v-if="nav.total > 1 && nav.index >= 0">
+          <el-tooltip :content="t('Previous product (Alt+↑)')"><el-button :disabled="!nav.prev" @click="go(nav.prev)">‹</el-button></el-tooltip>
+          <el-button disabled>{{ nav.index + 1 }} / {{ nav.total }}</el-button>
+          <el-tooltip :content="t('Next product (Alt+↓)')"><el-button :disabled="!nav.next" @click="go(nav.next)">›</el-button></el-tooltip>
+        </el-button-group>
+        <el-tooltip v-if="editable" :content="t('Ctrl/⌘ + S')">
+          <el-button type="primary" :loading="saving" @click="save()">{{ t('Save draft') }}</el-button>
+        </el-tooltip>
         <el-button
           v-if="can('catalog.publish') && p.status !== 'archived'"
           type="success"
@@ -361,8 +541,8 @@ onMounted(async () => {
     <el-card shadow="never">
       <el-tabs v-model="tab" @tab-change="onTab">
         <el-tab-pane :label="t('Basic')" name="basic">
-          <el-form label-width="120px" :disabled="!editable" style="max-width: 760px">
-            <el-form-item :label="t('Name')" required><el-input v-model="form.name" /></el-form-item>
+          <el-form ref="formRef" :model="form" :rules="rules" label-width="120px" :disabled="!editable" style="max-width: 760px" @submit.prevent>
+            <el-form-item :label="t('Name')" prop="name"><el-input v-model="form.name" maxlength="255" /></el-form-item>
             <el-form-item :label="t('Brand')"><el-input v-model="form.brand" /></el-form-item>
             <el-form-item :label="t('Category')">
               <el-tree-select
@@ -377,6 +557,14 @@ onMounted(async () => {
             </el-form-item>
             <el-form-item :label="t('Description')">
               <RichTextEditor v-model="form.description" :disabled="!editable" />
+            </el-form-item>
+            <el-form-item :label="t('SEO title')" prop="seoTitle">
+              <el-input v-model="form.seoTitle" maxlength="255" show-word-limit :placeholder="t('Defaults to the name')" />
+              <div v-if="form.seoTitle.length > 70" class="field-hint">{{ t('Search engines usually show about 70 characters.') }}</div>
+            </el-form-item>
+            <el-form-item :label="t('SEO description')" prop="seoDescription">
+              <el-input v-model="form.seoDescription" type="textarea" :rows="2" maxlength="1024" show-word-limit :placeholder="t('Defaults to the start of the description')" />
+              <div v-if="form.seoDescription.length > 160" class="field-hint">{{ t('Search engines usually show about 160 characters.') }}</div>
             </el-form-item>
             <el-form-item :label="t('Options')">
               <div style="width: 100%">
@@ -404,6 +592,51 @@ onMounted(async () => {
               </div>
             </el-form-item>
           </el-form>
+        </el-tab-pane>
+
+        <el-tab-pane v-if="locales.length" name="translations">
+          <template #label>
+            {{ t('Translations') }}
+            <el-badge v-if="locales.some((l) => missingIn(l).length)" is-dot type="warning" class="tab-dot" />
+          </template>
+          <div class="toolbar" style="margin-bottom: 12px">
+            <el-radio-group v-model="trLocale" size="small">
+              <el-radio-button v-for="l in locales" :key="l" :value="l">
+                {{ localeName(l) }}
+                <el-badge v-if="missingIn(l).length" :value="missingIn(l).length" type="warning" class="inline-badge" />
+              </el-radio-button>
+            </el-radio-group>
+            <span class="muted">{{ t('Empty fields fall back to the main language ({lang}).', { lang: localeName(display.defaultLocale) }) }}</span>
+          </div>
+          <div v-if="translations[trLocale]" class="tr-grid">
+            <div class="tr-head muted">{{ localeName(display.defaultLocale) }}</div>
+            <div class="tr-head muted">{{ localeName(trLocale) }}</div>
+
+            <div class="tr-main"><div class="tr-label">{{ t('Name') }}</div>{{ form.name }}</div>
+            <div>
+              <div class="tr-label">{{ t('Name') }} <el-tag v-if="missingIn(trLocale).includes('name')" size="small" type="warning" effect="plain">{{ t('missing') }}</el-tag></div>
+              <el-input v-model="translations[trLocale]!.name" maxlength="255" :disabled="!editable" :placeholder="form.name" />
+            </div>
+
+            <div class="tr-main"><div class="tr-label">{{ t('Description') }}</div><div class="tr-html" v-html="form.description || '—'" /></div>
+            <div>
+              <div class="tr-label">{{ t('Description') }} <el-tag v-if="missingIn(trLocale).includes('description')" size="small" type="warning" effect="plain">{{ t('missing') }}</el-tag></div>
+              <RichTextEditor :key="trLocale" v-model="translations[trLocale]!.description" :disabled="!editable" />
+            </div>
+
+            <div class="tr-main"><div class="tr-label">{{ t('SEO title') }}</div>{{ form.seoTitle || '—' }}</div>
+            <div>
+              <div class="tr-label">{{ t('SEO title') }} <el-tag v-if="missingIn(trLocale).includes('seoTitle')" size="small" type="warning" effect="plain">{{ t('missing') }}</el-tag></div>
+              <el-input v-model="translations[trLocale]!.seoTitle" maxlength="255" show-word-limit :disabled="!editable" />
+            </div>
+
+            <div class="tr-main"><div class="tr-label">{{ t('SEO description') }}</div>{{ form.seoDescription || '—' }}</div>
+            <div>
+              <div class="tr-label">{{ t('SEO description') }} <el-tag v-if="missingIn(trLocale).includes('seoDescription')" size="small" type="warning" effect="plain">{{ t('missing') }}</el-tag></div>
+              <el-input v-model="translations[trLocale]!.seoDescription" type="textarea" :rows="2" maxlength="1024" show-word-limit :disabled="!editable" />
+            </div>
+          </div>
+          <p class="muted help">{{ t('Translations are part of the draft: save, then publish to send them to stores that take them.') }}</p>
         </el-tab-pane>
 
         <el-tab-pane :label="t('Attributes')" name="attributes">
@@ -489,14 +722,25 @@ onMounted(async () => {
         </el-tab-pane>
 
         <el-tab-pane :label="`${t('Media')} (${media.length})`" name="media">
-          <div class="toolbar" style="margin-bottom: 12px">
-            <el-upload v-if="editable" :show-file-list="false" :before-upload="upload" accept="image/*,application/pdf">
-              <el-button size="small" :loading="uploading">{{ t('Upload') }}</el-button>
-            </el-upload>
-            <el-button v-if="editable && mediaDirty" size="small" type="primary" @click="saveMedia">{{ t('Save media') }}</el-button>
+          <el-upload v-if="editable" drag multiple :show-file-list="false" :before-upload="upload" accept="image/*,application/pdf" class="media-drop">
+            <div v-loading="uploading">{{ t('Drop images here, click to choose, or paste a copied image (Ctrl/⌘ + V)') }}</div>
+          </el-upload>
+          <div class="toolbar" style="margin: 8px 0 12px">
+            <span v-if="media.length > 1 && editable" class="muted">{{ t('Drag images to change their order; the first is shown first.') }}</span>
+            <el-button v-if="editable && mediaDirty" size="small" type="primary" @click="saveMedia()">{{ t('Save media') }}</el-button>
           </div>
           <div class="media-grid">
-            <div v-for="(m, i) in media" :key="m.assetId" class="media-item" :class="{ primary: m.isPrimary }">
+            <div
+              v-for="(m, i) in media"
+              :key="m.assetId"
+              class="media-item"
+              :class="{ primary: m.isPrimary, dragging: dragFrom === i }"
+              :draggable="editable"
+              @dragstart="dragFrom = i"
+              @dragend="dragFrom = null"
+              @dragover.prevent
+              @drop.prevent="dropOn(i)"
+            >
               <img v-if="m.mimeType.startsWith('image/')" :src="m.url" :alt="m.filename" />
               <div v-else class="file">{{ m.filename }}</div>
               <div class="muted ellipsis">{{ m.filename }}</div>
@@ -637,5 +881,66 @@ h2 {
   font-size: 12px;
   white-space: pre-wrap;
   margin: 4px 0 0;
+}
+.save-status {
+  font-size: 12px;
+  color: #8a919f;
+  margin-right: 4px;
+}
+.save-status.error {
+  color: var(--el-color-danger);
+}
+.save-status.saving {
+  color: var(--el-color-primary);
+}
+.field-hint {
+  font-size: 12px;
+  color: var(--el-color-warning-dark-2);
+  line-height: 1.4;
+}
+.tab-dot {
+  margin-left: 2px;
+}
+.inline-badge :deep(.el-badge__content) {
+  position: static;
+  transform: none;
+  margin-left: 4px;
+}
+.tr-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 24px;
+  max-width: 1100px;
+}
+.tr-head {
+  font-size: 12px;
+  text-transform: uppercase;
+}
+.tr-label {
+  font-size: 12px;
+  color: #606266;
+  margin-bottom: 4px;
+}
+.tr-main {
+  background: var(--el-fill-color-light);
+  border-radius: 4px;
+  padding: 8px 10px;
+  word-break: break-word;
+}
+.tr-html {
+  max-height: 260px;
+  overflow: auto;
+}
+.media-drop :deep(.el-upload-dragger) {
+  padding: 18px;
+}
+.media-item.dragging {
+  opacity: 0.4;
+}
+.media-item[draggable='true'] {
+  cursor: grab;
+}
+.help {
+  font-size: 12px;
 }
 </style>

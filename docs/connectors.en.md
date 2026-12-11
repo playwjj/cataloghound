@@ -35,7 +35,7 @@ Understand these five steps and the field tables below are just detail.
 
 ### Capabilities
 
-`product.push`, `product.pull`, `inventory.push`, `order.pull`, `fulfillment.push`, `collection.sync` - declare only what is implemented; CatalogHound only calls operations of declared capabilities. `comparableFields` lists the fields the platform stores and returns faithfully (`title`, `descriptionHtml`, `vendor`, `productType`, `price`, `compareAtPrice`, `barcode`); only those are compared three-way.
+`product.push`, `product.pull`, `inventory.push`, `order.pull`, `fulfillment.push`, `collection.sync`, `product.translations` (v1.1) - declare only what is implemented; CatalogHound only calls operations of declared capabilities. `comparableFields` lists the fields the platform stores and returns faithfully (`title`, `descriptionHtml`, `vendor`, `productType`, `price`, `compareAtPrice`, `barcode`); only those are compared three-way.
 
 ### Operations
 
@@ -56,8 +56,20 @@ Data shapes are those of the built-in adapters (`apps/api/src/channels/model.ts`
 | `orders.fulfill` (write) | `{ orderExternalId, request }` | `{ externalId }` |
 | `collections.list` / `get` / `members` | see the collections part of Data shapes | |
 | `collections.create` / `update` / `addMembers` / `removeMembers` / `reorder` / `delete` (write) | see the collections part of Data shapes | `{}` or `{ externalId }` |
+| `translations.locales` (v1.1) | `{}` | `[{ locale, primary, published }]`, or `null` when the platform cannot list its languages |
+| `translations.get` (v1.1) | `{ externalId, locales }` | `{ <locale>: { title?, descriptionHtml?, seoTitle?, seoDescription? } }` - only values the platform has |
+| `translations.set` (v1.1, write) | `{ externalId, content: { <locale>: { <field>: value \| null } } }` | `{ problems: [{ locale, message }] }`; `null` = remove that translation |
 
 Pagination: the `cursor` / `page` format of `products.list`, `orders.pull` and `collections.list` is defined by the connector; the core does not interpret it and passes it back unchanged. A `next` of `null` means there is no further page.
+
+### Protocol 1.1: translations (CatalogHound 3.1)
+
+A backward-compatible addition; 1.0 connectors keep working unchanged. A connector that stores multi-language content declares `product.translations` and implements the three `translations.*` operations. Localized fields are `title`, `descriptionHtml`, `seoTitle`, `seoDescription`; locales are BCP 47 codes. The core:
+
+- calls `translations.set` after `products.upsert` succeeded, only for the store's non-primary languages (from `translations.locales`; when that returns `null` every content language is sent and per-language `problems` are reported to the merchant);
+- sends only fields whose main value is set, and `null` for a field it sent before that is now empty;
+- never fails the product on translation problems: report them in `problems` rather than as an error, and keep going with the other languages;
+- calls `translations.get` only when the merchant pulls translations; return just what the platform has (skip stale translations if the platform knows them).
 
 ## Data shapes
 
@@ -67,7 +79,7 @@ Conventions: money is always a decimal string (e.g. `"14.25"`, never a number); 
 
 | Field | Meaning |
 |---|---|
-| `protocol` | always `"1"` |
+| `protocol` | `"1"` or `"1.1"` (major version 1; CatalogHound since 3.1 answers `"1.1"`) |
 | `platform` / `displayName` | platform identifier / display name |
 | `capabilities` | the capability array (above) |
 | `comparableFields` | fields the platform stores and returns faithfully; only these are compared three-way |
@@ -89,6 +101,7 @@ Conventions: money is always a decimal string (e.g. `"14.25"`, never a number); 
 | `options` | option axes, e.g. `[{"name": "Size", "values": ["S", "M"]}]`; an empty array when there are none |
 | `variants` | the variant array (below) |
 | `images` | optional; **absent = leave the platform's images alone** |
+| `seo` | optional (v1.1) `{ title, description }` in the main language, sent only when the library has an SEO title or description; absent = leave the platform's SEO fields alone |
 | `metafields` | optional platform metafields `[{namespace, key, type, value}]` |
 
 Each entry of `variants`:

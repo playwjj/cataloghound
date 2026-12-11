@@ -22,6 +22,7 @@ const TYPE_LABELS: Record<string, string> = {
   'sync.collections.discover': 'Find store collections',
   'sync.collections.adopt': 'Take over store collections',
   'sync.collections.delete_remote': 'Delete collection from store',
+  'sync.translations.pull': 'Pull translations',
 };
 
 export function jobTypeLabel(type: string): string {

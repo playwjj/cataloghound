@@ -35,7 +35,7 @@ CatalogHound 内置 Shopify、WooCommerce、文件通道与手工店。其他平
 
 ### 能力（capabilities）
 
-`product.push`、`product.pull`、`inventory.push`、`order.pull`、`fulfillment.push`、`collection.sync`——只声明真正实现了的；CatalogHound 只调用已声明能力对应的操作。`comparableFields` 列出平台原样保存并能读回的字段（`title`、`descriptionHtml`、`vendor`、`productType`、`price`、`compareAtPrice`、`barcode`），只有这些参与三方比较。
+`product.push`、`product.pull`、`inventory.push`、`order.pull`、`fulfillment.push`、`collection.sync`、`product.translations`（v1.1）——只声明真正实现了的；CatalogHound 只调用已声明能力对应的操作。`comparableFields` 列出平台原样保存并能读回的字段（`title`、`descriptionHtml`、`vendor`、`productType`、`price`、`compareAtPrice`、`barcode`），只有这些参与三方比较。
 
 ### 操作
 
@@ -56,8 +56,20 @@ CatalogHound 内置 Shopify、WooCommerce、文件通道与手工店。其他平
 | `orders.fulfill`（写） | `{ orderExternalId, request }` | `{ externalId }` |
 | `collections.list` / `get` / `members` | 见《数据形状》的集合一节 | |
 | `collections.create` / `update` / `addMembers` / `removeMembers` / `reorder` / `delete`（写） | 见《数据形状》的集合一节 | `{}` 或 `{ externalId }` |
+| `translations.locales`（v1.1） | `{}` | `[{ locale, primary, published }]`；平台无法列出语言时返回 `null` |
+| `translations.get`（v1.1） | `{ externalId, locales }` | `{ <语言>: { title?, descriptionHtml?, seoTitle?, seoDescription? } }`——只返回平台上有的值 |
+| `translations.set`（v1.1，写） | `{ externalId, content: { <语言>: { <字段>: 值 \| null } } }` | `{ problems: [{ locale, message }] }`；`null` = 删除该翻译 |
 
 分页说明：`products.list`、`orders.pull`、`collections.list` 的 `cursor` / `page` 格式由连接器自己定义，核心不解读、原样回传；响应里的 `next` 为 `null` 表示没有下一页了。
+
+### 协议 1.1：翻译（CatalogHound 3.1）
+
+向后兼容的新增；1.0 的连接器无需改动照常工作。能保存多语言内容的连接器声明 `product.translations` 并实现三个 `translations.*` 操作。可翻译字段为 `title`、`descriptionHtml`、`seoTitle`、`seoDescription`；语言用 BCP 47 代码。核心：
+
+- 在 `products.upsert` 成功后调用 `translations.set`，只发店铺的非主语言（来自 `translations.locales`；它返回 `null` 时发送全部内容语言，并把各语言的 `problems` 报告给商家）；
+- 只发主值已填的字段；以前发过、现在为空的字段发 `null`；
+- 翻译问题绝不让产品失败：请放在 `problems` 中返回而不是报错，并继续处理其他语言；
+- 只在商家拉取翻译时调用 `translations.get`；只返回平台上有的内容（平台知道某翻译已过时的话就跳过）。
 
 ## 数据形状
 
@@ -67,7 +79,7 @@ CatalogHound 内置 Shopify、WooCommerce、文件通道与手工店。其他平
 
 | 字段 | 含义 |
 |---|---|
-| `protocol` | 固定 `"1"` |
+| `protocol` | `"1"` 或 `"1.1"`（主版本 1；CatalogHound 3.1 起自身回答 `"1.1"`） |
 | `platform` / `displayName` | 平台标识 / 展示名 |
 | `capabilities` | 能力数组（见上文） |
 | `comparableFields` | 平台能原样保存并读回的字段数组，只有这些参与三方比较 |
@@ -89,6 +101,7 @@ CatalogHound 内置 Shopify、WooCommerce、文件通道与手工店。其他平
 | `options` | 选项轴，如 `[{"name": "Size", "values": ["S", "M"]}]`；无选项时为空数组 |
 | `variants` | 变体数组（见下） |
 | `images` | 可选；**不出现 = 不要动平台上的图片** |
+| `seo` | 可选（v1.1）主语言的 `{ title, description }`，仅当产品库有 SEO 标题或描述时发送；不出现 = 不要动平台上的 SEO 字段 |
 | `metafields` | 可选，平台元字段 `[{namespace, key, type, value}]` |
 
 变体（`variants` 每项）：

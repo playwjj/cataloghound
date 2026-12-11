@@ -30,6 +30,8 @@ const COLUMNS: Record<Entity, Array<[string, string]>> = {
     ['price, compare_at_price', 'Optional; in the library default currency'],
     ['option:<Name>', 'Variant option value, e.g. option:Size'],
     ['attr:<code>', 'Attribute value; multi-select a|b, measure "12.5 kg", boolean true/false'],
+    ['seo_title, seo_description', 'Optional SEO fields'],
+    ['name@<lang>, description@<lang>, seo_title@<lang>, seo_description@<lang>', 'Translation for a content language, e.g. name@fr; empty cells leave the translation unchanged'],
   ],
   inventory: [
     ['sku, location_code', 'Required'],

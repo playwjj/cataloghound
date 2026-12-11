@@ -135,6 +135,11 @@ const en: Record<string, string> = {
   'count.unmatched': 'Unmatched',
   'count.ambiguous': 'Ambiguous',
   'count.deleted': 'Deleted',
+  'count.translationsSent': 'Translations sent',
+  'count.translationProblems': 'Translation problems',
+  'count.checked': 'Checked',
+  'count.fieldsFilled': 'Fields filled',
+  'check.translations': 'Translations',
 };
 
 export default en;

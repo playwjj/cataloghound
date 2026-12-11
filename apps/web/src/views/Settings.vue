@@ -6,12 +6,15 @@ import { showError } from '../errors';
 import { display } from '../format';
 import { t } from '../i18n';
 import { can, loadSession, session } from '../session';
+import { COMMON_LOCALES, localeName } from '../locales';
 
 const form = reactive({
   timezone: 'UTC',
   defaultCurrency: 'USD',
   completenessThreshold: 80,
   twoFactor: 'off' as 'off' | 'optional' | 'required',
+  defaultLocale: 'en',
+  contentLocales: [] as string[],
 });
 const zones = (Intl as any).supportedValuesOf?.('timeZone') ?? ['UTC'];
 /** The settings response only carries the two-factor policy for settings managers. */
@@ -32,6 +35,8 @@ async function save() {
   try {
     Object.assign(form, await api.put('/settings', form));
     display.timezone = form.timezone;
+    display.defaultLocale = form.defaultLocale;
+    display.contentLocales = [...form.contentLocales];
     // The policy changes what the console asks of this user (setup dialog, menu item).
     await loadSession();
     ElMessage.success(t('Saved'));
@@ -61,6 +66,21 @@ onMounted(async () => {
         <el-form-item :label="t('Default currency')"><el-input v-model="form.defaultCurrency" maxlength="3" style="width: 100px" /></el-form-item>
         <el-form-item :label="t('Completeness threshold')">
           <el-input-number v-model="form.completenessThreshold" :min="0" :max="100" /> <span class="muted">&nbsp;%</span>
+        </el-form-item>
+        <el-divider content-position="left">{{ t('Content languages') }}</el-divider>
+        <el-form-item :label="t('Main content language')">
+          <el-select v-model="form.defaultLocale" filterable allow-create default-first-option style="width: 240px">
+            <el-option v-for="l in COMMON_LOCALES" :key="l" :label="localeName(l)" :value="l" />
+          </el-select>
+          <div class="muted help">{{ t('The language product names and descriptions are written in. Use the language of your stores’ main market.') }}</div>
+        </el-form-item>
+        <el-form-item :label="t('Translated into')">
+          <el-select v-model="form.contentLocales" multiple filterable allow-create default-first-option :placeholder="t('Single language')" style="width: 100%">
+            <el-option v-for="l in COMMON_LOCALES.filter((x) => x !== form.defaultLocale)" :key="l" :label="localeName(l)" :value="l" />
+          </el-select>
+          <div class="muted help">
+            {{ t('Each product gets a translation of its name, description and SEO fields for these languages; empty fields fall back to the main language. Shopify receives them for the languages the store has; the built-in WooCommerce channel does not take translations. Removing a language hides its translations but keeps them.') }}
+          </div>
         </el-form-item>
         <el-divider content-position="left">{{ t('Security') }}</el-divider>
         <el-form-item v-if="twoFactorKnown" :label="t('Two-factor sign-in')">

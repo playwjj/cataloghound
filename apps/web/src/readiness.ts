@@ -1,7 +1,7 @@
 import { t } from './i18n';
 
 /** Channel readiness (v3.0): labels for checks, statuses and issues. */
-export const CHECKS = ['title', 'description', 'images', 'variants', 'price', 'barcode', 'weight', 'category', 'brand', 'completeness'] as const;
+export const CHECKS = ['title', 'description', 'images', 'variants', 'price', 'barcode', 'weight', 'category', 'brand', 'completeness', 'translations'] as const;
 
 export function checkLabel(check: string): string {
   return t(`check.${check}`);
@@ -39,6 +39,14 @@ export function issueText(i: { check: string; message: string; detail?: any }): 
       return t('No brand');
     case 'completeness':
       return t('Completeness {have}% is below {min}%', { have: d.have, min: d.min });
+    case 'translations':
+      return Array.isArray(d.missing)
+        ? t('Not translated: {list}', {
+            list: d.missing
+              .map((m: { locale: string; fields: string[] }) => `${m.locale} (${m.fields.map((f) => t(f === 'title' ? 'Name' : 'Description')).join(', ')})`)
+              .join('; '),
+          })
+        : i.message;
     default:
       return i.message;
   }

@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
-import { api, errorText, type Page } from '../api';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { api, ApiError, errorText, type Page } from '../api';
 import { showError } from '../errors';
 import { buildTree, loadCategories, type CategoryNode } from '../categories';
 import { fmtDate } from '../format';
 import { t } from '../i18n';
 import { can } from '../session';
 import { issueText, statusLabel, statusTag } from '../readiness';
+import { rememberProductList } from '../productNav';
+import { typingIn, useTablePrefs } from '../tablePrefs';
+import type { TableInstance } from 'element-plus';
 
 interface Row {
   id: string;
@@ -22,7 +25,9 @@ interface Row {
   publishedVersion: number | null;
   skuCount: number;
   updatedAt: string;
+  lockVersion: number;
   readiness?: Array<{ connectionId: string; status: string; issues: any[] }>;
+  prices?: Array<{ variantId: string; sku: string; currency: string; amount: string | null; compareAtAmount: string | null }>;
 }
 
 const route = useRoute();
@@ -32,41 +37,212 @@ const q = reactive({
   status: (route.query.status as string) ?? '',
   categoryId: (route.query.categoryId as string) ?? '',
   hasUnpublishedChanges: (route.query.hasUnpublishedChanges as string) ?? '',
-  completenessBelow: undefined as number | undefined,
+  completenessBelow: route.query.completenessBelow ? Number(route.query.completenessBelow) : (undefined as number | undefined),
   sort: (route.query.sort as string) ?? '-updatedAt',
   readinessConnectionId: (route.query.readinessConnectionId as string) ?? '',
   readiness: (route.query.readiness as string) ?? '',
   withReadiness: false,
-  page: 1,
-  pageSize: 20,
+  withPrices: true,
+  page: Number(route.query.page) || 1,
+  pageSize: Number(route.query.pageSize) || Number(localStorage.getItem('ch.products.pageSize')) || 20,
 });
+const table = ref<TableInstance>();
+const { prefs, shown, toggle, width, onResize, reset: resetColumns } = useTablePrefs('products', { hidden: ['brand'] });
+const COLUMNS = ['name', 'brand', 'category', 'price', 'skus', 'completeness', 'status', 'channels', 'updated'] as const;
+const columnLabel: Record<(typeof COLUMNS)[number], string> = {
+  name: 'Name',
+  brand: 'Brand',
+  category: 'Category',
+  price: 'Price',
+  skus: 'SKUs',
+  completeness: 'Completeness',
+  status: 'Status',
+  channels: 'Channels',
+  updated: 'Updated',
+};
 /** Connections that receive products (readiness columns and filter). */
 const channels = ref<Array<{ connectionId: string; connectionName: string }>>([]);
 const filtered = computed(() => !!(q.q || q.status || q.categoryId || q.hasUnpublishedChanges || q.completenessBelow || q.readiness));
 function clearFilters() {
-  Object.assign(q, { q: '', status: '', categoryId: '', hasUnpublishedChanges: '', completenessBelow: undefined, readiness: '', readinessConnectionId: '' });
+  Object.assign(q, { q: '', status: '', categoryId: '', hasUnpublishedChanges: '', completenessBelow: undefined, readiness: '', readinessConnectionId: channels.value.length === 1 ? channels.value[0]!.connectionId : '' });
   search();
 }
 const page = ref<Page<Row>>({ data: [], page: 1, pageSize: 20, total: 0 });
 const loading = ref(false);
 const tree = ref<CategoryNode[]>([]);
 const categoryNames = ref(new Map<string, string>());
+/** Selected products, kept across pages (and across searches until cleared). */
 const selected = ref<Row[]>([]);
+function clearSelection() {
+  table.value?.clearSelection();
+  selected.value = [];
+}
+const selectingAll = ref(false);
+/** Select every product matching the filters, up to the batch limit (500). */
+async function selectAllMatching() {
+  selectingAll.value = true;
+  try {
+    const all = new Map(selected.value.map((r) => [r.id, r]));
+    for (let p = 1; all.size < 500; p++) {
+      const res = await api.get<Page<Row>>('/products', { ...listQuery(), withReadiness: false, withPrices: false, page: p, pageSize: 200 });
+      for (const r of res.data) if (all.size < 500) all.set(r.id, r);
+      if (p * 200 >= res.total) break;
+    }
+    selected.value = [...all.values()];
+    for (const r of page.value.data) table.value?.toggleRowSelection(r, true, false);
+  } catch (e) {
+    showError(e);
+  } finally {
+    selectingAll.value = false;
+  }
+}
+function onSelect(rows: Row[]) {
+  // Element Plus reports the rows it knows about: keep the off-page selection.
+  const onPage = new Set(page.value.data.map((r) => r.id));
+  selected.value = [...selected.value.filter((r) => !onPage.has(r.id)), ...rows.filter((r) => onPage.has(r.id))];
+}
 
 const createOpen = ref(false);
 const createForm = reactive({ code: '', name: '', categoryId: '' });
 const batchOpen = ref(false);
 const batchForm = reactive({ brand: '', categoryId: '' });
 
+function listQuery() {
+  return { ...q, readiness: q.readiness && q.readinessConnectionId ? q.readiness : undefined, readinessConnectionId: q.readiness ? q.readinessConnectionId : undefined };
+}
+/** The filters as URL query: the address can be shared and survives a reload. */
+function urlQuery() {
+  const out: Record<string, string> = {};
+  for (const k of ['q', 'status', 'categoryId', 'hasUnpublishedChanges', 'readiness', 'readinessConnectionId'] as const) if (q[k]) out[k] = q[k];
+  if (q.completenessBelow) out.completenessBelow = String(q.completenessBelow);
+  if (q.sort !== '-updatedAt') out.sort = q.sort;
+  if (q.page > 1) out.page = String(q.page);
+  return out;
+}
+async function copyLink() {
+  const url = router.resolve({ path: '/products', query: urlQuery() }).href;
+  try {
+    await navigator.clipboard.writeText(new URL(url, location.href).href);
+    ElMessage.success(t('Link copied'));
+  } catch {
+    ElMessage.info(new URL(url, location.href).href);
+  }
+}
+
 async function load() {
   loading.value = true;
   try {
-    const query = { ...q, readiness: q.readiness && q.readinessConnectionId ? q.readiness : undefined, readinessConnectionId: q.readiness ? q.readinessConnectionId : undefined };
-    page.value = await api.get('/products', query);
+    page.value = await api.get('/products', listQuery());
+    router.replace({ query: urlQuery() }).catch(() => {});
+    rememberProductList(page.value.data.map((r) => r.id));
+    localStorage.setItem('ch.products.pageSize', String(q.pageSize));
+    await nextTick();
+    // Rows selected on an earlier visit of this page show as selected again.
+    const ids = new Set(selected.value.map((r) => r.id));
+    for (const r of page.value.data) if (ids.has(r.id)) table.value?.toggleRowSelection(r, true, false);
+    current.value = Math.min(current.value, page.value.data.length - 1);
   } catch (e) {
     showError(e);
   } finally {
     loading.value = false;
+  }
+}
+
+// ------------------------------------------------------- keyboard in the list
+/** Row with keyboard focus: ↑/↓ (or j/k) move, Enter opens, x selects. */
+const current = ref(-1);
+function setCurrent(i: number) {
+  current.value = Math.max(0, Math.min(i, page.value.data.length - 1));
+  table.value?.setCurrentRow(page.value.data[current.value]);
+  nextTick(() => document.querySelector('.products-table .current-row')?.scrollIntoView({ block: 'nearest' }));
+}
+function onKey(e: KeyboardEvent) {
+  if (typingIn(e) || e.metaKey || e.ctrlKey || e.altKey || !page.value.data.length) return;
+  const rows = page.value.data;
+  if (e.key === 'ArrowDown' || e.key === 'j') {
+    e.preventDefault();
+    if (current.value === rows.length - 1 && q.page * q.pageSize < page.value.total) {
+      q.page++;
+      current.value = 0;
+      load().then(() => setCurrent(0));
+    } else setCurrent(current.value + 1);
+  } else if (e.key === 'ArrowUp' || e.key === 'k') {
+    e.preventDefault();
+    if (current.value <= 0 && q.page > 1) {
+      q.page--;
+      load().then(() => setCurrent(page.value.data.length - 1));
+    } else setCurrent(current.value - 1);
+  } else if (e.key === 'Enter' && current.value >= 0) {
+    e.preventDefault();
+    router.push(`/products/${rows[current.value]!.id}`);
+  } else if (e.key === 'x' && current.value >= 0) {
+    const r = rows[current.value]!;
+    table.value?.toggleRowSelection(r, !selected.value.some((s) => s.id === r.id));
+  } else if (e.key === '/') {
+    e.preventDefault();
+    (document.querySelector('.products-search input') as HTMLInputElement | null)?.focus();
+  }
+}
+onMounted(() => window.addEventListener('keydown', onKey));
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
+
+// ------------------------------------------------------ inline quick edit
+/** Price editing in the row: one input per active variant, in the library currency. */
+const priceEdit = reactive<{ id: string; values: Record<string, string>; saving: boolean }>({ id: '', values: {}, saving: false });
+function openPrice(row: Row) {
+  priceEdit.id = row.id;
+  priceEdit.values = Object.fromEntries((row.prices ?? []).map((p) => [p.sku, p.amount ?? '']));
+}
+async function savePrice(row: Row) {
+  const items = (row.prices ?? [])
+    .filter((p) => (priceEdit.values[p.sku] ?? '') !== (p.amount ?? '') && priceEdit.values[p.sku] !== '')
+    .map((p) => ({ sku: p.sku, currency: p.currency, amount: priceEdit.values[p.sku]!.trim(), compareAtAmount: p.compareAtAmount }));
+  if (!items.length) {
+    priceEdit.id = '';
+    return;
+  }
+  priceEdit.saving = true;
+  try {
+    await api.post('/prices/batch', { items });
+    for (const p of row.prices ?? []) if (items.some((i) => i.sku === p.sku)) p.amount = Number(priceEdit.values[p.sku]).toFixed(2);
+    priceEdit.id = '';
+    ElMessage.success(t('Price saved'));
+  } catch (e) {
+    showError(e);
+  } finally {
+    priceEdit.saving = false;
+  }
+}
+function priceText(row: Row) {
+  const amounts = (row.prices ?? []).map((p) => p.amount).filter((a): a is string => a !== null).map(Number);
+  if (!amounts.length) return '—';
+  const cur = row.prices![0]!.currency;
+  const lo = Math.min(...amounts);
+  const hi = Math.max(...amounts);
+  return lo === hi ? `${cur} ${lo.toFixed(2)}` : `${cur} ${lo.toFixed(2)}–${hi.toFixed(2)}`;
+}
+
+/** Status from the row: publish the draft, archive or restore. */
+async function statusAction(row: Row, action: 'publish' | 'archive' | 'restore') {
+  try {
+    if (action === 'archive') {
+      const ok = await ElMessageBox.confirm(t('Archive {code}? It can be restored later.', { code: row.code }), t('Archive'), { type: 'warning' }).catch(() => false);
+      if (!ok) return;
+    }
+    const res = await api.post(`/products/${row.id}/${action}`, action === 'publish' ? { lockVersion: row.lockVersion } : undefined);
+    Object.assign(row, {
+      status: res.status,
+      lockVersion: res.lockVersion,
+      hasUnpublishedChanges: res.hasUnpublishedChanges,
+      publishedVersion: res.publishedVersion,
+      updatedAt: res.updatedAt,
+    });
+    ElMessage.success(action === 'publish' ? t('Published version {n}', { n: res.publishedVersion }) : t('Saved'));
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'version_conflict') {
+      ElMessage.warning(t('Someone else saved this product meanwhile. The list was reloaded.'));
+      load();
+    } else showError(e);
   }
 }
 
@@ -152,7 +328,8 @@ onMounted(async () => {
       <div class="toolbar" style="margin-bottom: 12px">
         <el-input
           v-model="q.q"
-          :placeholder="t('Search name, code, brand, SKU, barcode')"
+          class="products-search"
+          :placeholder="t('Search name, code, brand, SKU, barcode') + ' ( / )'"
           clearable
           style="width: 300px"
           @keyup.enter="search"
@@ -206,7 +383,44 @@ onMounted(async () => {
         </template>
         <el-button @click="search">{{ t('Search') }}</el-button>
         <el-button v-if="filtered" link type="primary" @click="clearFilters">{{ t('Clear filters') }}</el-button>
+        <span class="spacer" />
+        <el-tooltip :content="t('Copy a link to this list with its filters')">
+          <el-button link @click="copyLink">🔗 {{ t('Share link') }}</el-button>
+        </el-tooltip>
+        <el-radio-group v-model="prefs.density" size="small">
+          <el-tooltip :content="t('Compact rows')"><el-radio-button value="small">≡</el-radio-button></el-tooltip>
+          <el-tooltip :content="t('Normal rows')"><el-radio-button value="default">☰</el-radio-button></el-tooltip>
+          <el-tooltip :content="t('Roomy rows')"><el-radio-button value="large">▤</el-radio-button></el-tooltip>
+        </el-radio-group>
+        <el-popover trigger="click" width="220" placement="bottom-end">
+          <template #reference><el-button size="small">{{ t('Columns') }}</el-button></template>
+          <div class="col-list">
+            <el-checkbox
+              v-for="c in COLUMNS.filter((c) => c !== 'channels' || channels.length)"
+              :key="c"
+              :model-value="shown(c)"
+              :label="t(columnLabel[c])"
+              @change="toggle(c, !!$event)"
+            />
+          </div>
+          <el-divider style="margin: 8px 0" />
+          <div class="muted" style="font-size: 12px">{{ t('Drag a column edge to resize it. Your choices are remembered in this browser.') }}</div>
+          <el-button link type="primary" size="small" @click="resetColumns">{{ t('Reset columns') }}</el-button>
+        </el-popover>
       </div>
+
+      <el-alert v-if="selected.length" type="info" :closable="false" class="selection-bar">
+        <template #title>
+          {{ t('{n} selected', { n: selected.length }) }}
+          <template v-if="selected.length < Math.min(page.total, 500)">
+            · <el-button link type="primary" :loading="selectingAll" @click="selectAllMatching">
+              {{ page.total > 500 ? t('Select the first 500 matching') : t('Select all {n} matching', { n: page.total }) }}
+            </el-button>
+          </template>
+          · <el-button link @click="clearSelection">{{ t('Clear selection') }}</el-button>
+          <span class="muted"> · {{ t('The selection is kept when you change page.') }}</span>
+        </template>
+      </el-alert>
 
       <el-empty v-if="!loading && !page.total && !filtered" :description="t('No products yet. Create one, bring them in from a spreadsheet, or link the products of a store you already run.')">
         <el-button v-if="can('catalog.write')" type="primary" @click="createOpen = true">{{ t('New product') }}</el-button>
@@ -216,39 +430,87 @@ onMounted(async () => {
 
       <el-table
         v-else
+        ref="table"
         v-loading="loading"
         :data="page.data"
         row-key="id"
-        @selection-change="selected = $event"
+        class="products-table"
+        :size="prefs.density"
+        highlight-current-row
+        border
+        @selection-change="onSelect"
         @sort-change="onSort"
+        @header-dragend="onResize"
+        @row-dblclick="(row: Row) => router.push(`/products/${row.id}`)"
+        @current-change="(row: Row | null) => row && (current = page.data.indexOf(row))"
       >
-        <el-table-column type="selection" width="40" />
-        <el-table-column :label="t('Code')" prop="code" sortable="custom" width="150">
+        <el-table-column type="selection" width="40" reserve-selection />
+        <el-table-column column-key="code" :label="t('Code')" prop="code" sortable="custom" :width="width('code', 150)">
           <template #default="{ row }">
             <router-link :to="`/products/${row.id}`" class="mono">{{ row.code }}</router-link>
           </template>
         </el-table-column>
-        <el-table-column :label="t('Name')" prop="name" sortable="custom" min-width="200" />
-        <el-table-column :label="t('Brand')" prop="brand" width="130" />
-        <el-table-column :label="t('Category')" width="140">
+        <el-table-column v-if="shown('name')" column-key="name" :label="t('Name')" prop="name" sortable="custom" :min-width="200" :width="prefs.widths.name" />
+        <el-table-column v-if="shown('brand')" column-key="brand" :label="t('Brand')" prop="brand" :width="width('brand', 130)" />
+        <el-table-column v-if="shown('category')" column-key="category" :label="t('Category')" :width="width('category', 140)">
           <template #default="{ row }">{{ row.categoryId ? categoryNames.get(row.categoryId) : '—' }}</template>
         </el-table-column>
-        <el-table-column :label="t('SKUs')" prop="skuCount" width="70" align="right" />
-        <el-table-column :label="t('Completeness')" prop="completeness" sortable="custom" width="150">
+        <el-table-column v-if="shown('price')" column-key="price" :label="t('Price')" :width="width('price', 150)">
+          <template #default="{ row }">
+            <el-popover
+              v-if="can('pricing.write') && row.prices?.length && row.status !== 'archived'"
+              :visible="priceEdit.id === row.id"
+              placement="bottom-start"
+              width="320"
+            >
+              <template #reference>
+                <span class="quick-edit" :title="t('Click to edit')" @click.stop="openPrice(row)">{{ priceText(row) }} ✎</span>
+              </template>
+              <div v-for="pr in row.prices" :key="pr.sku" class="price-row">
+                <span class="mono ellipsis">{{ pr.sku }}</span>
+                <el-input v-model="priceEdit.values[pr.sku]" size="small" style="width: 150px" @keyup.enter="savePrice(row)" @keyup.esc="priceEdit.id = ''">
+                  <template #prepend>{{ pr.currency }}</template>
+                </el-input>
+              </div>
+              <div class="muted" style="font-size: 12px; margin: 4px 0">{{ t('Changes the selling price right away; publish is not needed.') }}</div>
+              <div style="text-align: right">
+                <el-button size="small" @click="priceEdit.id = ''">{{ t('Cancel') }}</el-button>
+                <el-button size="small" type="primary" :loading="priceEdit.saving" @click="savePrice(row)">{{ t('Save') }}</el-button>
+              </div>
+            </el-popover>
+            <span v-else>{{ priceText(row) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="shown('skus')" column-key="skus" :label="t('SKUs')" prop="skuCount" :width="width('skus', 70)" align="right" />
+        <el-table-column v-if="shown('completeness')" column-key="completeness" :label="t('Completeness')" prop="completeness" sortable="custom" :width="width('completeness', 150)">
           <template #default="{ row }">
             <el-progress :percentage="row.completeness" :color="completenessColor(row.completeness)" />
           </template>
         </el-table-column>
-        <el-table-column :label="t('Status')" width="170">
+        <el-table-column v-if="shown('status')" column-key="status" :label="t('Status')" :width="width('status', 190)">
           <template #default="{ row }">
-            <el-tag :type="statusType(row.status)" size="small">{{ t(row.status) }}</el-tag>
+            <el-dropdown v-if="can('catalog.write') || can('catalog.publish')" trigger="click" @command="(c: any) => statusAction(row, c)">
+              <span class="quick-edit">
+                <el-tag :type="statusType(row.status)" size="small">{{ t(row.status) }} ▾</el-tag>
+              </span>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item v-if="can('catalog.publish') && row.status !== 'archived'" command="publish" :disabled="!row.hasUnpublishedChanges">
+                    {{ t('Publish') }}
+                  </el-dropdown-item>
+                  <el-dropdown-item v-if="can('catalog.write') && row.status !== 'archived'" command="archive">{{ t('Archive') }}</el-dropdown-item>
+                  <el-dropdown-item v-if="can('catalog.write') && row.status === 'archived'" command="restore">{{ t('Restore') }}</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <el-tag v-else :type="statusType(row.status)" size="small">{{ t(row.status) }}</el-tag>
             <span v-if="row.publishedVersion" class="muted"> v{{ row.publishedVersion }}</span>
             <el-tag v-if="row.hasUnpublishedChanges && row.status !== 'archived'" size="small" type="danger" effect="plain" style="margin-left: 4px">
               {{ t('changed') }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column v-if="channels.length" :label="t('Channels')" width="150">
+        <el-table-column v-if="channels.length && shown('channels')" column-key="channels" :label="t('Channels')" :width="width('channels', 150)">
           <template #default="{ row }">
             <el-tooltip v-for="r in row.readiness ?? []" :key="r.connectionId" placement="top" :disabled="!r.issues.length">
               <template #content>
@@ -261,11 +523,12 @@ onMounted(async () => {
             </el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column :label="t('Updated')" prop="updatedAt" sortable="custom" width="160">
+        <el-table-column v-if="shown('updated')" column-key="updated" :label="t('Updated')" prop="updatedAt" sortable="custom" :width="width('updated', 160)">
           <template #default="{ row }">{{ fmtDate(row.updatedAt) }}</template>
         </el-table-column>
       </el-table>
       <div class="pager">
+        <span class="muted keys-hint">{{ t('↑ ↓ move · Enter open · x select · / search') }}</span>
         <el-pagination
           v-model:current-page="q.page"
           v-model:page-size="q.pageSize"
@@ -325,3 +588,37 @@ onMounted(async () => {
     </el-dialog>
   </div>
 </template>
+
+<style scoped>
+.spacer {
+  flex: 1;
+}
+.col-list {
+  display: flex;
+  flex-direction: column;
+}
+.selection-bar {
+  margin-bottom: 8px;
+}
+.quick-edit {
+  cursor: pointer;
+}
+.quick-edit:hover {
+  color: var(--el-color-primary);
+}
+.price-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.keys-hint {
+  font-size: 12px;
+  margin-right: auto;
+}
+.pager {
+  display: flex;
+  align-items: center;
+}
+</style>

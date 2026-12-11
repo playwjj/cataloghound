@@ -13,6 +13,7 @@ export const CAPABILITIES = [
   'order.pull',
   'fulfillment.push',
   'collection.sync',
+  'product.translations',
 ] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 

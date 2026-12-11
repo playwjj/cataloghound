@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { SYSTEM_ACTOR } from '../auth/actor.js';
+import { SettingsService } from '../settings/settings.service.js';
+import { sameLocale } from '../common/locales.js';
 import { CategoriesService } from '../catalog/categories.service.js';
 import { MediaService, MAX_UPLOAD_BYTES } from '../catalog/media.service.js';
 import { ProductsService } from '../catalog/products.service.js';
@@ -21,6 +23,7 @@ export const SYNC_JOB = {
   pullOrders: 'sync.orders.pull',
   linkProducts: 'sync.products.link',
   fulfillOrder: 'sync.orders.fulfill',
+  pullTranslations: 'sync.translations.pull',
 } as const;
 
 export interface PushProductsPayload {
@@ -60,6 +63,7 @@ export class SyncJobs {
     private readonly inventory: InventoryService,
     private readonly feed: ChangeFeed,
     private readonly notifications: NotificationsService,
+    private readonly settings: SettingsService,
   ) {}
 
   /** Tell the dispatcher that products got linked here (materialized collections may gain members). */
@@ -77,6 +81,7 @@ export class SyncJobs {
       { type: SYNC_JOB.pushInventory, maxAttempts: 5, run: (ctx) => this.base.run(ctx, (r) => this.pushInventory(r)) },
       { type: SYNC_JOB.pullOrders, maxAttempts: 5, run: (ctx) => this.base.run(ctx, (r) => this.pullOrders(r)) },
       { type: SYNC_JOB.linkProducts, maxAttempts: 2, run: (ctx) => this.base.run(ctx, (r) => this.linkProducts(r)) },
+      { type: SYNC_JOB.pullTranslations, maxAttempts: 3, run: (ctx) => this.base.run(ctx, (r) => this.pullTranslations(r)) },
     ];
   }
 
@@ -143,7 +148,91 @@ export class SyncJobs {
         permission: 'sync.operate',
       });
     }
-    return { ...counts, errors, blockedProducts, conflictsOpened: run.stats.newConflicts };
+    return {
+      ...counts,
+      errors,
+      blockedProducts,
+      conflictsOpened: run.stats.newConflicts,
+      ...(run.stats.translated || run.stats.translationProblems
+        ? { translationsSent: run.stats.translated ?? 0, translationProblems: run.stats.translationProblems ?? 0 }
+        : {}),
+    };
+  }
+
+  // -------------------------------------------------------- translations
+
+  /**
+   * Bring translations the store already has into the library (v3.1): for
+   * linked products and the content languages, fill only fields the library
+   * has no translation for - library translations are never overwritten.
+   * Changes land in the working draft; publishing sends them on.
+   */
+  private async pullTranslations(run: SyncRun) {
+    const client = run.client.translations;
+    if (!client) throw new PermanentJobError(`${run.connection.platform} does not support translations`);
+    const { contentLocales } = await this.settings.get();
+    if (!contentLocales.length) throw new PermanentJobError('No content languages are set (Settings → Content languages)');
+    const store = await client.locales().catch(() => null);
+    const locales = store ? contentLocales.filter((l) => store.some((s) => !s.primary && sameLocale(s.locale, l))) : contentLocales;
+    const remoteOf = (l: string) => store?.find((s) => sameLocale(s.locale, l))?.locale ?? l;
+    if (!locales.length) {
+      await run.ctx.log('warn', `The store has none of the content languages (${contentLocales.join(', ')})`);
+      return { checked: 0, updated: 0, fieldsFilled: 0, failed: 0 };
+    }
+    const mapped = await this.db
+      .selectFrom('channel_mappings as m')
+      .innerJoin('products as p', 'p.id', 'm.internal_id')
+      .select(['m.internal_id as id', 'm.external_id as externalId', 'p.code'])
+      .where('m.connection_id', '=', run.connection.id)
+      .where('m.object_type', '=', 'product')
+      .where('p.status', '!=', 'archived')
+      .orderBy('p.code')
+      .execute();
+    await run.ctx.progress(0, mapped.length);
+    const actor = { ...SYSTEM_ACTOR, name: `sync: ${run.connection.name}` };
+    let updated = 0;
+    let fieldsFilled = 0;
+    let failed = 0;
+    const errors: Array<{ productId: string; code: string; message: string }> = [];
+    for (const [i, m] of mapped.entries()) {
+      try {
+        const remote = await client.getProductTranslations(m.externalId, locales.map(remoteOf));
+        const library = await this.products.translations(m.id);
+        const patch: Record<string, { name: string | null; description: string | null; seoTitle: string | null; seoDescription: string | null }> = {};
+        for (const l of locales) {
+          const r = remote[remoteOf(l)];
+          if (!r) continue;
+          const have = Object.entries(library).find(([k]) => sameLocale(k, l))?.[1] ?? { name: null, description: null, seoTitle: null, seoDescription: null };
+          const next = { ...have };
+          let filled = 0;
+          const fill = (k: keyof typeof next, v: string | null | undefined) => {
+            if (!next[k] && v) {
+              next[k] = v;
+              filled++;
+            }
+          };
+          fill('name', r.title);
+          fill('description', r.descriptionHtml);
+          fill('seoTitle', r.seoTitle);
+          fill('seoDescription', r.seoDescription);
+          if (filled) {
+            patch[l] = next;
+            fieldsFilled += filled;
+          }
+        }
+        if (Object.keys(patch).length) {
+          await this.products.update(actor, m.id, null, { translations: patch });
+          updated++;
+        }
+      } catch (e) {
+        failed++;
+        if (errors.length < 200) errors.push({ productId: m.id, code: m.code, message: message(e) });
+        await run.ctx.log('warn', `${m.code}: ${message(e)}`);
+      }
+      await run.ctx.progress(i + 1);
+    }
+    await run.ctx.log('info', `Checked ${mapped.length}, filled ${fieldsFilled} field(s) on ${updated} product(s), failed ${failed}`);
+    return { checked: mapped.length, updated, fieldsFilled, failed, errors };
   }
 
   // ----------------------------------------------------------- inventory

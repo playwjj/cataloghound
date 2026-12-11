@@ -5,6 +5,7 @@
  * to that channel, "warn" lets it through but flags it. This file is the
  * pure part: rule definitions, factory defaults and evaluation.
  */
+import { canonicalLocale, sameLocale } from '../common/locales.js';
 
 export const CHECK_TYPES = [
   'title',
@@ -17,6 +18,7 @@ export const CHECK_TYPES = [
   'category',
   'brand',
   'completeness',
+  'translations',
 ] as const;
 export type CheckType = (typeof CHECK_TYPES)[number];
 export const SEVERITIES = ['block', 'warn'] as const;
@@ -30,6 +32,8 @@ export interface RuleParams {
   min?: number;
   /** price: currency to require (default: the connection's store currency). */
   currency?: string;
+  /** translations: languages to require (default: every content language in the settings). */
+  locales?: string[];
 }
 
 export interface ReadinessRule {
@@ -47,7 +51,14 @@ export interface ReadinessIssue {
   check: CheckType;
   severity: Severity;
   message: string;
-  detail?: { skus?: string[]; min?: number; have?: number; currency?: string | null };
+  detail?: {
+    skus?: string[];
+    min?: number;
+    have?: number;
+    currency?: string | null;
+    /** translations: per language, the fields without a translation (title, description). */
+    missing?: Array<{ locale: string; fields: string[] }>;
+  };
 }
 
 /** What is checked: the working copy (console) or the published snapshot (pre-sync check). */
@@ -64,6 +75,8 @@ export interface ReadinessSubject {
   variants: Array<{ id: string; sku: string; barcode: string | null; weightGrams: number | null }>;
   /** Variant id -> currency -> amount (decimal string). */
   prices: Map<string, Map<string, string>>;
+  /** locale -> translated title / description (v3.1). */
+  translations?: Record<string, { name: string | null; description: string | null }>;
 }
 
 type DefaultRule = Omit<ReadinessRule, 'id' | 'categoryId' | 'enabled'>;
@@ -124,6 +137,12 @@ export function cleanParams(check: CheckType, params: RuleParams | undefined): R
     case 'price':
       if (p.currency === undefined || p.currency === null || p.currency === '') return {};
       return /^[A-Za-z]{3}$/.test(String(p.currency)) ? { currency: String(p.currency).toUpperCase() } : 'currency must be a 3-letter code';
+    case 'translations': {
+      if (p.locales === undefined || p.locales === null) return {};
+      if (!Array.isArray(p.locales) || p.locales.some((l) => typeof l !== 'string' || !canonicalLocale(l))) return 'locales must be language codes (BCP 47)';
+      const locales = [...new Set(p.locales.map((l) => canonicalLocale(l)!))];
+      return locales.length ? { locales } : {};
+    }
     default:
       return {};
   }
@@ -158,7 +177,7 @@ export function applicableRules(rules: ReadinessRule[], categoryPath: string[]):
 export function evaluate(
   subject: ReadinessSubject,
   rules: ReadinessRule[],
-  ctx: { currency: string | null },
+  ctx: { currency: string | null; locales?: string[] },
 ): { status: ReadinessStatus; issues: ReadinessIssue[] } {
   const issues: ReadinessIssue[] = [];
   const add = (r: ReadinessRule, message: string, detail?: ReadinessIssue['detail']) =>
@@ -213,6 +232,19 @@ export function evaluate(
       case 'brand':
         if (!subject.brand?.trim()) add(r, 'No brand');
         break;
+      case 'translations': {
+        const want = r.params.locales ?? ctx.locales ?? [];
+        const missing: Array<{ locale: string; fields: string[] }> = [];
+        for (const locale of want) {
+          const t = Object.entries(subject.translations ?? {}).find(([l]) => sameLocale(l, locale))?.[1];
+          const fields: string[] = [];
+          if (!t?.name?.trim()) fields.push('title');
+          if (plain(subject.description) && !plain(t?.description ?? null)) fields.push('description');
+          if (fields.length) missing.push({ locale, fields });
+        }
+        if (missing.length) add(r, `Not translated: ${missing.map((m) => `${m.locale} (${m.fields.join(', ')})`).join('; ')}`, { missing });
+        break;
+      }
       case 'completeness': {
         const min = r.params.min ?? 100;
         if (subject.completeness < min) add(r, `Completeness ${subject.completeness}% is below ${min}%`, { min, have: subject.completeness });

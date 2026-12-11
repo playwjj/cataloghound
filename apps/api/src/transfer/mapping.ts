@@ -1,3 +1,4 @@
+import { canonicalLocale } from '../common/locales.js';
 /**
  * Column mapping for the file channel (v2.2): any table a merchant has -
  * another platform's export, an ERP report, a hand-made sheet - is mapped onto
@@ -29,6 +30,8 @@ export const FIELDS: Record<Entity, FieldSpec[]> = {
     F('brand', ['vendor', 'brand', 'manufacturer', '品牌', '厂商', '供应商']),
     F('category_code', ['category code', 'category', '类目编码', '分类编码', '类目', '分类']),
     F('description', ['body (html)', 'body html', 'description', 'body', '描述', '商品描述', '详情']),
+    F('seo_title', ['seo title', 'meta title', 'page title', 'seo 标题', 'seo标题', '页面标题']),
+    F('seo_description', ['seo description', 'meta description', 'seo 描述', 'seo描述', '页面描述']),
     F('sku', ['variant sku', 'sku', 'sku code', 'item sku', '规格编码', 'sku编码', '商家编码']),
     F('variant_title', ['variant title', 'variant name', '规格名称', '规格']),
     F('barcode', ['variant barcode', 'barcode', 'ean', 'upc', 'gtin', 'isbn', 'jan', '条码', '条形码', '商品条码'], { code: true, looksLike: 'barcode' }),
@@ -112,6 +115,7 @@ function isTarget(entity: Entity, t: string, attributeCodes: string[]): boolean 
   if (FIELDS[entity].some((f) => f.key === t)) return true;
   if (entity !== 'products') return false;
   if (t === OPTION_TARGET || /^option_(name|value):[1-9]$/.test(t)) return true;
+  if (/^(name|description|seo_title|seo_description)@[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(t)) return true;
   return t.startsWith('attr:') && attributeCodes.includes(t.slice(5));
 }
 
@@ -188,6 +192,18 @@ export function suggestMapping(entity: Entity, header: string[], samples: string
       if (pair) {
         candidates.push({ index, target: `option_${pair[2]}:${pair[1]}`, score: 0.95 });
         return;
+      }
+      // A translated column (v3.1): "Title (fr)", "name@fr", "Description [pt-BR]".
+      const loc = /^(.*?)\s*(?:@|\(|\[|（)\s*([a-z]{2,3}(?:[-_][a-z0-9]{2,8})*)\s*[)\]）]?$/i.exec(h.trim());
+      if (loc) {
+        const locale = canonicalLocale(loc[2]!);
+        const field = ['name', 'description', 'seo_title', 'seo_description']
+          .map((k) => ({ k, s: headerScore(FIELDS.products.find((f) => f.key === k)!, loc[1]!) }))
+          .sort((a, b) => b.s - a.s)[0]!;
+        if (locale && field.s >= 0.6) {
+          candidates.push({ index, target: `${field.k}@${locale}`, score: 0.9 });
+          return;
+        }
       }
       const n = normaliseHeader(h);
       const attr = attributes.find((a) => normaliseHeader(a.code) === n || normaliseHeader(a.name) === n);

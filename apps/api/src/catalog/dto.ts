@@ -8,6 +8,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  Length,
   Matches,
   Max,
   MaxLength,
@@ -133,6 +134,12 @@ export class CreateProductDto {
   @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() @MaxLength(128) brand?: string | null;
   @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() categoryId?: string | null;
   @ApiPropertyOptional({ type: 'string', nullable: true, description: 'Rich text (HTML)' }) @IsOptional() @IsString() description?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true, description: 'Search-engine title (v3.1)' }) @IsOptional() @IsString() @MaxLength(255) seoTitle?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true, description: 'Search-engine description (v3.1)' }) @IsOptional() @IsString() @MaxLength(1024) seoDescription?: string | null;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'locale -> {name, description, seoTitle, seoDescription}; null removes the locale (v3.1)' })
+  @IsOptional()
+  @IsObject()
+  translations?: Record<string, { name?: string | null; description?: string | null; seoTitle?: string | null; seoDescription?: string | null } | null>;
   @ApiPropertyOptional({ type: [ProductOptionDto] })
   @IsOptional()
   @IsArray()
@@ -153,6 +160,12 @@ export class UpdateProductDto {
   @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() @MaxLength(128) brand?: string | null;
   @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() categoryId?: string | null;
   @ApiPropertyOptional({ type: 'string', nullable: true }) @IsOptional() @IsString() description?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true, description: 'Search-engine title (v3.1)' }) @IsOptional() @IsString() @MaxLength(255) seoTitle?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true, description: 'Search-engine description (v3.1)' }) @IsOptional() @IsString() @MaxLength(1024) seoDescription?: string | null;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'locale -> {name, description, seoTitle, seoDescription}; a locale given replaces it, null removes it (v3.1)' })
+  @IsOptional()
+  @IsObject()
+  translations?: Record<string, { name?: string | null; description?: string | null; seoTitle?: string | null; seoDescription?: string | null } | null>;
   @ApiPropertyOptional({ type: [ProductOptionDto] })
   @IsOptional()
   @IsArray()
@@ -197,6 +210,12 @@ export class ProductListQuery extends PageQuery {
   @IsIn(['ready', 'warning', 'blocked', 'not_ready'])
   readiness?: string;
   @ApiPropertyOptional({ description: 'Add each product\'s channel readiness to the rows' }) @IsOptional() @Transform(toBoolean) @IsBoolean() withReadiness?: boolean;
+  @ApiPropertyOptional({ description: 'Add the active variants\' prices in priceCurrency (default: the library currency) to the rows (v3.1)' })
+  @IsOptional()
+  @Transform(toBoolean)
+  @IsBoolean()
+  withPrices?: boolean;
+  @ApiPropertyOptional({ description: 'Currency for withPrices' }) @IsOptional() @IsString() @Length(3, 3) priceCurrency?: string;
 }
 
 export class CreateVariantDto {

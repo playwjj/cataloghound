@@ -196,12 +196,20 @@ export class ProductsController {
   @RequirePermissions('catalog.read')
   @ApiOkResponse({ type: PageDto(ProductListItemView, 'ProductPage') })
   async list(@Query() q: ProductListQuery) {
-    if (!q.readiness && !q.withReadiness) return this.products.list(q);
-    await this.readiness.refreshStale();
+    if (q.readiness || q.withReadiness) await this.readiness.refreshStale();
     const page = await this.products.list(q);
-    if (!q.withReadiness) return page;
-    const r = await this.readiness.forProducts(page.data.map((p) => p.id));
-    return { ...page, data: page.data.map((p) => ({ ...p, readiness: r.get(p.id) ?? [] })) };
+    const ids = page.data.map((p) => p.id);
+    const r = q.withReadiness ? await this.readiness.forProducts(ids) : null;
+    const prices = q.withPrices ? await this.products.listPrices(ids, q.priceCurrency) : null;
+    if (!r && !prices) return page;
+    return {
+      ...page,
+      data: page.data.map((p) => ({
+        ...p,
+        ...(r ? { readiness: r.get(p.id) ?? [] } : {}),
+        ...(prices ? { prices: prices.get(p.id) ?? [] } : {}),
+      })),
+    };
   }
 
   @Post()

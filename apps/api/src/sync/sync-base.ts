@@ -17,7 +17,9 @@ export interface SyncRun {
   client: ChannelClient;
   ctx: JobContext;
   /** Counters a job collects while it runs (v3.0: conflicts newly opened). */
-  stats?: { newConflicts: number };
+  stats?: { newConflicts: number; translated?: number; translationProblems?: number };
+  /** Per-run memo (v3.1): the store's languages, warnings already logged. */
+  memo?: { storeLocales?: Promise<string[] | null>; warned?: Set<string> };
 }
 
 /** Per-field values last sent to the channel, plus channel-side pins from conflict resolutions. */
@@ -34,6 +36,8 @@ export interface ProductSyncState {
   echoes?: Record<string, { sent: unknown; stored: unknown }>;
   /** Hash of the last payload written, to skip writes when nothing changed. */
   payloadHash?: string | null;
+  /** Translations last written (v3.1): hash of what was sent, and the fields written per language. */
+  translations?: { hash: string; sent: Record<string, string[]> };
 }
 
 

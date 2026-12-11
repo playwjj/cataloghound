@@ -17,7 +17,7 @@ const SHOP_DOMAIN = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
 export const shopifyAdapter: ChannelAdapter = {
   platform: 'shopify',
   displayName: 'Shopify',
-  capabilities: ['product.push', 'product.pull', 'inventory.push', 'order.pull', 'fulfillment.push', 'collection.sync'],
+  capabilities: ['product.push', 'product.pull', 'inventory.push', 'order.pull', 'fulfillment.push', 'collection.sync', 'product.translations'],
   collections: SHOPIFY_COLLECTION_CAPS,
   settingsFields: [
     {
@@ -49,7 +49,7 @@ export const shopifyAdapter: ChannelAdapter = {
   ],
   setupGuide: [
     '1. Open the Shopify **Dev Dashboard** (dev.shopify.com) with the account that owns the store and create an app.',
-    '2. In the app version, select Admin API scopes: `read_products, write_products, read_inventory, write_inventory, read_locations, read_orders, read_customers, read_merchant_managed_fulfillment_orders, write_merchant_managed_fulfillment_orders`; release the version. Customer names and addresses on orders also need **protected customer data** access (without it, orders are pulled without customer details).',
+    '2. In the app version, select Admin API scopes: `read_products, write_products, read_inventory, write_inventory, read_locations, read_orders, read_customers, read_merchant_managed_fulfillment_orders, write_merchant_managed_fulfillment_orders, read_locales, write_translations`; release the version (the last two send product translations; without them products still sync). Customer names and addresses on orders also need **protected customer data** access (without it, orders are pulled without customer details).',
     '3. Install the app on your store (the store must belong to the same organization as the app).',
     '4. Copy the **Client ID** and **Client secret** from the app settings. CatalogHound requests short-lived access tokens with them (client credentials grant).',
     '5. Already have a legacy custom app from the Shopify admin? Enter its **Admin API access token** (`shpat_…`) instead, plus its API secret key as client secret for webhooks.',

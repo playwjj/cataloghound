@@ -7,7 +7,10 @@ import type {
   ChannelProduct,
   FulfillmentRequest,
   InventorySet,
+  LocalizedContent,
   RemoteProduct,
+  StoreLocale,
+  TranslationClient,
   WebhookRequest,
 } from '../src/channels/model.js';
 import { ShopifyError } from '../src/channels/shopify.js';
@@ -33,6 +36,20 @@ export class FakeStore {
   collections = new Map<string, FakeCollection>();
   /** Collection write calls received (to prove what a push did or did not send). */
   collectionWrites: string[] = [];
+  /** Translations per product id and locale (v3.1). */
+  translations = new Map<string, Record<string, Record<string, string>>>();
+  /** The store's languages; null = the store cannot say (missing permission). */
+  storeLocales: StoreLocale[] | null = [
+    { locale: 'en', primary: true, published: true },
+    { locale: 'fr', primary: false, published: true },
+    { locale: 'de', primary: false, published: false },
+  ];
+  /** Languages the store really has (also when it cannot list them). */
+  enabledLocales = ['en', 'fr', 'de'];
+  /** Translation write calls received. */
+  translationWrites: Array<{ id: string; content: Record<string, LocalizedContent> }> = [];
+  /** Last product payload received by upsertProduct. */
+  lastUpsert: ChannelProduct | null = null;
   private seq = 100;
   id(prefix: string) {
     return `${prefix}-${++this.seq}`;
@@ -135,8 +152,37 @@ class FakeCollections implements CollectionClient {
   }
 }
 
+class FakeTranslations implements TranslationClient {
+  async locales() {
+    return store.storeLocales ? structuredClone(store.storeLocales) : null;
+  }
+  async setProductTranslations(id: string, content: Record<string, LocalizedContent>) {
+    store.translationWrites.push({ id, content: structuredClone(content) });
+    const problems: Array<{ locale: string; message: string }> = [];
+    const all = store.translations.get(id) ?? {};
+    for (const [locale, fields] of Object.entries(content)) {
+      if (!store.enabledLocales.includes(locale)) {
+        problems.push({ locale, message: `Locale ${locale} is not enabled` });
+        continue;
+      }
+      const t = (all[locale] ??= {});
+      for (const [f, v] of Object.entries(fields)) {
+        if (v === null) delete t[f];
+        else if (v !== undefined) t[f] = v;
+      }
+    }
+    store.translations.set(id, all);
+    return problems;
+  }
+  async getProductTranslations(id: string, locales: string[]) {
+    const all = store.translations.get(id) ?? {};
+    return Object.fromEntries(locales.filter((l) => all[l] && Object.keys(all[l]!).length).map((l) => [l, structuredClone(all[l]!)])) as Record<string, LocalizedContent>;
+  }
+}
+
 export class FakeClient implements ChannelClient {
   readonly collections = new FakeCollections();
+  readonly translations = new FakeTranslations();
   readonly comparableFields = ['title', 'descriptionHtml', 'vendor', 'productType', 'price', 'compareAtPrice', 'barcode'] as const;
   async listLocations() {
     return [
@@ -158,6 +204,7 @@ export class FakeClient implements ChannelClient {
   }
   async upsertProduct(p: ChannelProduct, externalId: string | null) {
     store.upserts++;
+    store.lastUpsert = structuredClone(p);
     const id = externalId ?? store.id('P');
     const old = store.products.get(id);
     const variants = p.variants.map((v) => {
@@ -252,7 +299,7 @@ export class FakeClient implements ChannelClient {
 export const fakeAdapter: ChannelAdapter = {
   platform: 'fakeshop',
   displayName: 'Fake shop',
-  capabilities: ['product.push', 'product.pull', 'inventory.push', 'order.pull', 'fulfillment.push', 'collection.sync'],
+  capabilities: ['product.push', 'product.pull', 'inventory.push', 'order.pull', 'fulfillment.push', 'collection.sync', 'product.translations'],
   collections: FAKE_COLLECTION_CAPS,
   settingsFields: [{ key: 'url', label: 'URL', type: 'url', required: true }],
   credentialFields: [{ key: 'token', label: 'Token', type: 'secret', required: true }],

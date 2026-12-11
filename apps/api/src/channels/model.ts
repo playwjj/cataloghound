@@ -40,6 +40,31 @@ export interface ChannelProduct {
   /** Undefined = leave remote images alone. */
   images?: ChannelImage[];
   metafields?: ChannelMetafield[];
+  /** Search-engine title / description of the main content (v3.1); undefined = none set, leave the channel's. */
+  seo?: { title: string | null; description: string | null };
+}
+
+/** Translatable product fields (v3.1). */
+export const LOCALIZED_FIELDS = ['title', 'descriptionHtml', 'seoTitle', 'seoDescription'] as const;
+export type LocalizedField = (typeof LOCALIZED_FIELDS)[number];
+/** Content of one language: a string writes the translation, null removes it, an absent field is left alone. */
+export type LocalizedContent = Partial<Record<LocalizedField, string | null>>;
+
+export interface StoreLocale {
+  /** BCP 47 code as the platform names it. */
+  locale: string;
+  primary: boolean;
+  published: boolean;
+}
+
+/** Product translations (v3.1, capability product.translations). */
+export interface TranslationClient {
+  /** Languages the store has; null when it cannot say (e.g. the app lacks the permission). */
+  locales(): Promise<StoreLocale[] | null>;
+  /** Write translations of a product; returns the problems per language (empty = all written). */
+  setProductTranslations(externalId: string, content: Record<string, LocalizedContent>): Promise<Array<{ locale: string; message: string }>>;
+  /** Current translations of a product for these languages (only fields that have one, and that are not outdated). */
+  getProductTranslations(externalId: string, locales: string[]): Promise<Record<string, LocalizedContent>>;
 }
 
 /** A product image as the channel holds it (used when importing). */
@@ -228,6 +253,8 @@ export interface ChannelClient {
   verifyWebhook(req: WebhookRequest, secret: string): string | null;
   /** Collection operations (v2.0); absent when the platform has no collection support yet. */
   readonly collections?: CollectionClient;
+  /** Product translations (v3.1); absent when the platform does not support them. */
+  readonly translations?: TranslationClient;
 }
 
 export interface ClientEnv {

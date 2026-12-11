@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 import { MediaService } from '../catalog/media.service.js';
 import { ProductsService } from '../catalog/products.service.js';
 import { MappingsService } from '../channels/mappings.service.js';
-import type { ChannelProduct, ChannelVariant, ComparableField, RemoteProduct } from '../channels/model.js';
+import { LOCALIZED_FIELDS, type ChannelProduct, type ChannelVariant, type ComparableField, type LocalizedContent, type RemoteProduct } from '../channels/model.js';
+import { SettingsService } from '../settings/settings.service.js';
+import { sameLocale } from '../common/locales.js';
 import { newId } from '../common/ids.js';
 import { PermanentJobError } from '../jobs/jobs.types.js';
 import { MetafieldsService } from '../metafields/metafields.module.js';
@@ -81,6 +83,7 @@ export class ProductSync {
     private readonly metafields: MetafieldsService,
     private readonly media: MediaService,
     private readonly readiness: ReadinessService,
+    private readonly settings: SettingsService,
   ) {}
 
   private get db() {
@@ -147,8 +150,11 @@ export class ProductSync {
       variants,
       metafields,
       images,
+      // Only when set, so products without SEO fields keep their payload (and the channel's own SEO).
+      ...(snap.seoTitle || snap.seoDescription ? { seo: { title: snap.seoTitle ?? null, description: snap.seoDescription ?? null } } : {}),
     };
-    return { product, versionNo: snap.versionNo as number, mediaHash, hasMedia: media.length > 0 };
+    const translations = (snap.translations ?? {}) as Record<string, { name: string | null; description: string | null; seoTitle: string | null; seoDescription: string | null }>;
+    return { product, versionNo: snap.versionNo as number, mediaHash, hasMedia: media.length > 0, translations };
   }
 
   private async openConflict(
@@ -254,7 +260,7 @@ export class ProductSync {
       if (pre.blocking.length) throw new ReadinessBlocked(pre.blocking);
     }
 
-    const { product, versionNo, mediaHash, hasMedia } = await this.desired(run, productId, archived);
+    const { product, versionNo, mediaHash, hasMedia, translations } = await this.desired(run, productId, archived);
     const state: ProductSyncState = (await this.base.getState(c, 'product', productId)) ?? { fields: {}, pins: {} };
 
     // Find the platform product: mapped, or an existing one with our SKUs (link instead of duplicating).
@@ -364,7 +370,8 @@ export class ProductSync {
     if (remote && !opts.force && !differs && !product.images && outcome !== 'linked' && payloadHash === state.payloadHash) {
       const remoteSkus = new Set(remote.variants.map((v) => v.sku));
       if (remoteSkus.size === product.variants.length && product.variants.every((v) => remoteSkus.has(v.sku))) {
-        await this.base.saveState(c, 'product', productId, { ...state, fields: nextFields, pins }, { error: null });
+        const tr = await this.pushTranslations(run, p.code, remote.externalId, product, translations, state.translations, opts.force);
+        await this.base.saveState(c, 'product', productId, { ...state, fields: nextFields, pins, translations: tr }, { error: null });
         return 'unchanged';
       }
     }
@@ -393,6 +400,7 @@ export class ProductSync {
     }
 
     const learnt = await this.readBack(run, p.code, result.externalId, product, nextFields);
+    const tr = archived ? state.translations : await this.pushTranslations(run, p.code, result.externalId, product, translations, state.translations, opts.force);
 
     await this.base.saveState(
       c,
@@ -404,10 +412,103 @@ export class ProductSync {
         mediaHash: product.images ? mediaHash : state.mediaHash ?? mediaHash,
         echoes: learnt ?? echoes,
         payloadHash,
+        translations: tr,
       },
       { pushedVersion: versionNo, pushed: true, error: null },
     );
     return outcome === 'linked' ? 'linked' : remote ? outcome : 'created';
+  }
+
+  /** Languages the store has (other than its main one), once per run; null when it cannot say. */
+  private storeLocales(run: SyncRun): Promise<string[] | null> {
+    run.memo ??= {};
+    run.memo.storeLocales ??= run.client
+      .translations!.locales()
+      .then((ls) => (ls ? ls.filter((l) => !l.primary).map((l) => l.locale) : null))
+      .catch(async (e) => {
+        await run.ctx.log('warn', `Could not read the store's languages (${e instanceof Error ? e.message : e}); trying every content language`);
+        return null;
+      });
+    return run.memo.storeLocales;
+  }
+
+  private async warnOnce(run: SyncRun, key: string, message: string) {
+    run.memo ??= {};
+    run.memo.warned ??= new Set();
+    if (run.memo.warned.has(key)) return;
+    run.memo.warned.add(key);
+    await run.ctx.log('warn', message);
+  }
+
+  /**
+   * Send the published translations of a product (v3.1) to channels that
+   * support them, for the content languages the store has. Only fields with
+   * a translation are written; a field written before and now empty is
+   * removed. Skipped when nothing changed since the last write (the main
+   * content counts too: the store keys translations to it). Problems are
+   * logged and retried on the next push; they never fail the product.
+   */
+  private async pushTranslations(
+    run: SyncRun,
+    code: string,
+    externalId: string,
+    product: ChannelProduct,
+    library: Record<string, { name: string | null; description: string | null; seoTitle: string | null; seoDescription: string | null }>,
+    prev: ProductSyncState['translations'],
+    force?: boolean,
+  ): Promise<ProductSyncState['translations']> {
+    const { contentLocales } = await this.settings.get();
+    const wanted = contentLocales.filter((l) => Object.keys(library).some((k) => sameLocale(k, l)) || prev?.sent[l]?.length);
+    if (!wanted.length) return prev;
+    if (!run.client.translations) {
+      await this.warnOnce(run, 'unsupported', `Translations are not sent: ${run.connection.platform} does not support multi-language content in CatalogHound`);
+      return prev;
+    }
+    const store = await this.storeLocales(run);
+    const locales: Array<[string, string]> = [];
+    for (const l of wanted) {
+      const remote = store ? store.find((s) => sameLocale(s, l)) : l;
+      if (remote) locales.push([l, remote]);
+      else await this.warnOnce(run, `locale:${l}`, `${l} is not a language of this store: its translations are not sent (add the language in the store first)`);
+    }
+    const main: Record<string, string | null> = {
+      title: product.title,
+      descriptionHtml: product.descriptionHtml || null,
+      seoTitle: product.seo?.title ?? null,
+      seoDescription: product.seo?.description ?? null,
+    };
+    const payload: Record<string, LocalizedContent> = {};
+    const sent: Record<string, string[]> = {};
+    for (const [l, remote] of locales) {
+      const t = Object.entries(library).find(([k]) => sameLocale(k, l))?.[1];
+      const value: Record<string, string | null> = { title: t?.name ?? null, descriptionHtml: t?.description ?? null, seoTitle: t?.seoTitle ?? null, seoDescription: t?.seoDescription ?? null };
+      const content: LocalizedContent = {};
+      for (const f of LOCALIZED_FIELDS) {
+        // Nothing to translate when the main content is empty.
+        if (value[f] && main[f]) content[f] = value[f];
+        else if (prev?.sent[l]?.includes(f)) content[f] = null;
+      }
+      if (!Object.keys(content).length) continue;
+      payload[remote] = content;
+      sent[l] = LOCALIZED_FIELDS.filter((f) => typeof content[f] === 'string');
+    }
+    const hash = createHash('sha256').update(JSON.stringify({ main, payload })).digest('hex');
+    if (!force && prev?.hash === hash) return prev;
+    if (!Object.keys(payload).length) return { hash, sent };
+    let problems: Array<{ locale: string; message: string }>;
+    try {
+      problems = await run.client.translations.setProductTranslations(externalId, payload);
+    } catch (e) {
+      problems = [{ locale: '*', message: e instanceof Error ? e.message : String(e) }];
+    }
+    if (problems.length) {
+      if (run.stats) run.stats.translationProblems = (run.stats.translationProblems ?? 0) + 1;
+      await run.ctx.log('warn', `${code}: translations not fully sent - ${problems.map((p) => `${p.locale}: ${p.message}`).join('; ')}`);
+      // Keep what was written, but not the hash: the next push tries again.
+      return { hash: '', sent: { ...(prev?.sent ?? {}), ...sent } };
+    }
+    if (run.stats) run.stats.translated = (run.stats.translated ?? 0) + 1;
+    return { hash, sent };
   }
 
   /**

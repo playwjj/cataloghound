@@ -148,8 +148,20 @@ export class ProductSummaryView {
   @ApiProperty(DT) updatedAt: string;
 }
 
+export class ListPriceView {
+  @ApiProperty() variantId: string;
+  @ApiProperty() sku: string;
+  @ApiProperty() currency: string;
+  @ApiProperty(SN) amount: string | null;
+  @ApiProperty(SN) compareAtAmount: string | null;
+}
+
 export class ProductListItemView extends ProductSummaryView {
   @ApiProperty() skuCount: number;
+  @ApiPropertyOptional({ type: 'array', items: { type: 'object', additionalProperties: true }, description: 'With withReadiness: per connection {connectionId, status, issues}' })
+  readiness?: unknown[];
+  @ApiPropertyOptional({ type: [ListPriceView], description: 'With withPrices: active variants and their price in priceCurrency (v3.1)' })
+  prices?: ListPriceView[];
 }
 
 export class CategoryRefView {
@@ -232,9 +244,24 @@ export class ProductAttributeValueView {
   value: unknown;
 }
 
+export class ProductTranslationView {
+  @ApiProperty(SN) name: string | null;
+  @ApiProperty(SN) description: string | null;
+  @ApiProperty(SN) seoTitle: string | null;
+  @ApiProperty(SN) seoDescription: string | null;
+}
+
 export class ProductDetailView extends ProductSummaryView {
   @ApiProperty({ type: CategoryRefView, nullable: true }) category: CategoryRefView | null;
   @ApiProperty(SN) description: string | null;
+  @ApiProperty(SN) seoTitle: string | null;
+  @ApiProperty(SN) seoDescription: string | null;
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: { type: 'object', properties: { name: SN, description: SN, seoTitle: SN, seoDescription: SN } },
+    description: 'locale -> translated content (v3.1); a null field falls back to the main content',
+  })
+  translations: Record<string, ProductTranslationView>;
   @ApiProperty({ type: [ProductOptionView] }) options: ProductOptionView[];
   @ApiProperty({ type: [ProductAttributeValueView] }) attributes: ProductAttributeValueView[];
   @ApiProperty({ type: 'object', additionalProperties: true, description: 'Values of attributes outside the category template, by code' })
@@ -540,6 +567,8 @@ export class SettingsView {
   @ApiProperty({ example: 80 }) completenessThreshold: number;
   @ApiProperty({ enum: ['off', 'optional', 'required'], description: 'Global two-factor sign-in policy' })
   twoFactor: string;
+  @ApiProperty({ example: 'en', description: 'Language of the main product content (BCP 47)' }) defaultLocale: string;
+  @ApiProperty({ type: [String], example: ['fr', 'de'], description: 'Languages products are translated into' }) contentLocales: string[];
 }
 
 /** What callers without settings.manage may see: display settings only, no security policy. */
@@ -547,6 +576,8 @@ export class PublicSettingsView {
   @ApiProperty({ example: 'Asia/Shanghai' }) timezone: string;
   @ApiProperty({ example: 'USD' }) defaultCurrency: string;
   @ApiProperty({ example: 80 }) completenessThreshold: number;
+  @ApiProperty({ example: 'en', description: 'Language of the main product content (BCP 47)' }) defaultLocale: string;
+  @ApiProperty({ type: [String], example: ['fr', 'de'], description: 'Languages products are translated into' }) contentLocales: string[];
 }
 
 export class StatsView {
@@ -759,6 +790,10 @@ export class PublishedSnapshotView {
   @ApiProperty(SN) brand: string | null;
   @ApiProperty({ type: CategoryRefView, nullable: true }) category: CategoryRefView | null;
   @ApiProperty(SN) description: string | null;
+  @ApiPropertyOptional(SN) seoTitle?: string | null;
+  @ApiPropertyOptional(SN) seoDescription?: string | null;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'locale -> translated content (v3.1; absent in versions published before)' })
+  translations?: Record<string, unknown>;
   @ApiProperty({ type: [ProductOptionView] }) options: ProductOptionView[];
   @ApiProperty({ type: 'object', additionalProperties: true, description: 'Filled attribute values by code' })
   attributes: Record<string, unknown>;

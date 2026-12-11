@@ -31,6 +31,13 @@
  * sync.operate; CatalogHound then pulls.
  */
 export const PROTOCOL_VERSION = '1';
+/**
+ * Revision within v1 a connector built with this kit reports in describe.
+ * 1.1 (v3.1): optional capability product.translations with the
+ * translations.* operations, and the optional `seo` field on products.upsert.
+ * Older connectors simply do not declare it and are never called for it.
+ */
+export const PROTOCOL_REVISION = '1.1';
 export const PROTOCOL_PATH = '/chp/v1';
 
 /** What a connector says about itself. */
@@ -40,7 +47,7 @@ export interface Describe {
   platform: string;
   /** Shown in the console. */
   displayName: string;
-  /** Subset of the core capabilities: product.push, product.pull, inventory.push, order.pull, fulfillment.push, collection.sync. */
+  /** Subset of the core capabilities: product.push, product.pull, inventory.push, order.pull, fulfillment.push, collection.sync, product.translations (1.1). */
   capabilities: string[];
   /** Fields the platform stores and returns faithfully (compared three-way). */
   comparableFields: string[];
@@ -80,6 +87,10 @@ export const OPERATIONS = {
   'collections.removeMembers': 'collections.removeMembers', // { externalId, productExternalIds } -> {} (write)
   'collections.reorder': 'collections.reorder', // { externalId, productExternalIds } -> {} (write, optional)
   'collections.delete': 'collections.delete', // { externalId } -> {}                       (write)
+  // 1.1, with capability product.translations (TranslationClient in model.ts):
+  'translations.locales': 'translations.locales', // {} -> StoreLocale[] | null
+  'translations.get': 'translations.get', // { externalId, locales } -> Record<locale, LocalizedContent>
+  'translations.set': 'translations.set', // { externalId, content } -> { problems: [{ locale, message }] } (write)
 } as const;
 export type Operation = keyof typeof OPERATIONS;
 
@@ -93,6 +104,7 @@ export const WRITE_OPERATIONS: readonly Operation[] = [
   'collections.removeMembers',
   'collections.reorder',
   'collections.delete',
+  'translations.set',
 ];
 
 export const EVENT_TYPES = ['orders.changed'] as const;

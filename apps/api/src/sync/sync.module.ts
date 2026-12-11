@@ -229,6 +229,13 @@ export class SyncController {
    * Connectors (v2.7) report changes here with an API token holding
    * sync.operate; CatalogHound then pulls (orders.changed -> an order pull).
    */
+  /** Copy translations the store has into the library where the library has none (v3.1). */
+  @Post('channels/connections/:id/sync/translations')
+  async pullTranslations(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    await this.operate(actor, id, 'product.translations');
+    return this.jobs.enqueue(actor, SYNC_JOB.pullTranslations, {}, { connectionId: id });
+  }
+
   @Post('channels/connections/:id/events')
   @HttpCode(202)
   @RequirePermissions('sync.operate')

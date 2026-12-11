@@ -144,6 +144,7 @@ onMounted(async () => {
             <el-button link type="primary" size="small" @click.stop="show(row.id)">{{ t('Details') }} ›</el-button>
           </template>
         </el-table-column>
+        <template #empty><span /></template>
       </el-table>
       <el-empty v-if="!loading && !rows.length" :description="t('No bulk changes yet. Select products in the product list and choose Bulk actions.')" />
       <el-pagination

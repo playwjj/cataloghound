@@ -73,45 +73,45 @@ async function loadSummary() {
 
 const menu = computed(() =>
   [
-    { path: '/', label: t('Dashboard'), icon: DataBoard },
-    { path: '/products', label: t('Products'), icon: Box, perm: 'catalog.read' },
-    { path: '/categories', label: t('Categories'), icon: Collection, perm: 'catalog.read' },
-    { path: '/collections', label: t('Collections'), icon: Grid, perm: 'collections.read' },
-    { path: '/attributes', label: t('Attributes'), icon: Tickets, perm: 'catalog.read' },
-    { path: '/media', label: t('Media'), icon: Picture, perm: 'catalog.read' },
-    { path: '/quality', label: t('Data health'), icon: FirstAidKit, perm: 'catalog.read' },
-    { path: '/bulk', label: t('Bulk changes'), icon: Operation, perm: 'catalog.read' },
-    { path: '/inventory', label: t('Inventory'), icon: Goods, perm: 'inventory.read' },
-    { path: '/inventory/movements', label: t('Stock movements'), icon: List, perm: 'inventory.read' },
-    { path: '/reorder', label: t('Reorder alerts'), icon: Bell, perm: 'inventory.read' },
-    { path: '/locations', label: t('Locations'), icon: Location, perm: 'inventory.read' },
-    { path: '/purchasing', label: t('Purchasing'), icon: ShoppingTrolley, perm: 'purchasing.read' },
+    { path: '/', label: t('Dashboard'), key: 'Dashboard', icon: DataBoard },
+    { path: '/products', label: t('Products'), key: 'Products', icon: Box, perm: 'catalog.read' },
+    { path: '/categories', label: t('Categories'), key: 'Categories', icon: Collection, perm: 'catalog.read' },
+    { path: '/collections', label: t('Collections'), key: 'Collections', icon: Grid, perm: 'collections.read' },
+    { path: '/attributes', label: t('Attributes'), key: 'Attributes', icon: Tickets, perm: 'catalog.read' },
+    { path: '/media', label: t('Media'), key: 'Media', icon: Picture, perm: 'catalog.read' },
+    { path: '/quality', label: t('Data health'), key: 'Data health', icon: FirstAidKit, perm: 'catalog.read' },
+    { path: '/bulk', label: t('Bulk changes'), key: 'Bulk changes', icon: Operation, perm: 'catalog.read' },
+    { path: '/inventory', label: t('Inventory'), key: 'Inventory', icon: Goods, perm: 'inventory.read' },
+    { path: '/inventory/movements', label: t('Stock movements'), key: 'Stock movements', icon: List, perm: 'inventory.read' },
+    { path: '/reorder', label: t('Reorder alerts'), key: 'Reorder alerts', icon: Bell, perm: 'inventory.read' },
+    { path: '/locations', label: t('Locations'), key: 'Locations', icon: Location, perm: 'inventory.read' },
+    { path: '/purchasing', label: t('Purchasing'), key: 'Purchasing', icon: ShoppingTrolley, perm: 'purchasing.read' },
     {
       path: '/import-export',
-      label: t('Import / Export'),
+      label: t('Import / Export'), key: 'Import / Export',
       icon: Sort,
       any: ['catalog.read', 'inventory.read'],
     },
-    { path: '/jobs', label: t('Jobs'), icon: Files },
-    { path: '/orders', label: t('Orders'), icon: ShoppingCart, perm: 'orders.read' },
-    { path: '/orders/review', label: t('Order review'), icon: Checked, perm: 'orders.review', badge: held.value },
-    { path: '/shipping', label: t('Shipping'), icon: Van, perm: 'orders.read' },
-    { path: '/customers', label: t('Customers'), icon: Avatar, perm: 'customers.read' },
-    { path: '/channels', label: t('Channels'), icon: Connection, any: ['channels.manage', 'sync.operate'] },
-    { path: '/sync/health', label: t('Sync health'), icon: Odometer, any: ['channels.manage', 'sync.operate'] },
+    { path: '/jobs', label: t('Jobs'), key: 'Jobs', icon: Files },
+    { path: '/orders', label: t('Orders'), key: 'Orders', icon: ShoppingCart, perm: 'orders.read' },
+    { path: '/orders/review', label: t('Order review'), key: 'Order review', icon: Checked, perm: 'orders.review', badge: held.value },
+    { path: '/shipping', label: t('Shipping'), key: 'Shipping', icon: Van, perm: 'orders.read' },
+    { path: '/customers', label: t('Customers'), key: 'Customers', icon: Avatar, perm: 'customers.read' },
+    { path: '/channels', label: t('Channels'), key: 'Channels', icon: Connection, any: ['channels.manage', 'sync.operate'] },
+    { path: '/sync/health', label: t('Sync health'), key: 'Sync health', icon: Odometer, any: ['channels.manage', 'sync.operate'] },
     {
       path: '/sync/conflicts',
-      label: t('Sync conflicts'),
+      label: t('Sync conflicts'), key: 'Sync conflicts',
       icon: Warning,
       any: ['channels.manage', 'sync.operate'],
       badge: conflicts.value,
     },
-    { path: '/users', label: t('Administrators'), icon: User, perm: 'users.manage' },
-    { path: '/roles', label: t('Roles'), icon: UserFilled, perm: 'users.manage' },
-    { path: '/api-tokens', label: t('API tokens'), icon: Key, perm: 'tokens.manage' },
-    { path: '/webhooks', label: t('Webhooks'), icon: Promotion, perm: 'webhooks.manage' },
-    { path: '/audit', label: t('Audit log'), icon: Document, perm: 'audit.read' },
-    { path: '/settings', label: t('Settings'), icon: Setting },
+    { path: '/users', label: t('Administrators'), key: 'Administrators', icon: User, perm: 'users.manage' },
+    { path: '/roles', label: t('Roles'), key: 'Roles', icon: UserFilled, perm: 'users.manage' },
+    { path: '/api-tokens', label: t('API tokens'), key: 'API tokens', icon: Key, perm: 'tokens.manage' },
+    { path: '/webhooks', label: t('Webhooks'), key: 'Webhooks', icon: Promotion, perm: 'webhooks.manage' },
+    { path: '/audit', label: t('Audit log'), key: 'Audit log', icon: Document, perm: 'audit.read' },
+    { path: '/settings', label: t('Settings'), key: 'Settings', icon: Setting },
   ].filter((m: { perm?: string; any?: string[]; badge?: number }) => (!m.perm || can(m.perm)) && (!m.any || m.any.some(can))),
 );
 
@@ -171,7 +171,7 @@ watch(locked, (now, before) => {
     <el-container class="main-col">
       <el-header class="header">
         <el-button v-if="narrow" :icon="MenuIcon" text class="nav-toggle" :aria-label="t('Menu')" @click="navOpen = true" />
-        <CommandPalette v-if="!locked && !narrow" :pages="menu.map((m) => ({ path: m.path, label: m.label }))" />
+        <CommandPalette v-if="!locked && !narrow" :pages="menu.map((m) => ({ path: m.path, label: m.label, key: m.key }))" />
         <div v-else-if="!narrow" />
         <span v-if="narrow" class="brand-mini">CatalogHound</span>
         <div class="header-right">

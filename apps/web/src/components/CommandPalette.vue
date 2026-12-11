@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { api } from '../api';
-import { t } from '../i18n';
+import { inAllLocales, t } from '../i18n';
 import { can } from '../session';
 
 /**
@@ -10,7 +10,7 @@ import { can } from '../session';
  * barcode, an order by its number, jump to a page or start a common action -
  * all from the keyboard.
  */
-const props = defineProps<{ pages: Array<{ path: string; label: string }> }>();
+const props = defineProps<{ pages: Array<{ path: string; label: string; key?: string }> }>();
 const router = useRouter();
 const open = ref(false);
 const text = ref('');
@@ -28,15 +28,17 @@ interface Item {
 
 const actions = computed(() =>
   [
-    { label: t('New product'), path: '/products?new=1', perm: 'catalog.write' },
-    { label: t('Import from a file'), path: '/import-export', perm: 'catalog.read' },
-    { label: t('Data health and channel readiness'), path: '/quality', perm: 'catalog.read' },
-    { label: t('Failed jobs'), path: '/jobs?status=failed' },
-    { label: t('Open sync conflicts'), path: '/sync/conflicts', perm: 'sync.operate' },
-    { label: t('Orders waiting for review'), path: '/orders/review', perm: 'orders.review' },
-    { label: t('Run a sync (Channels)'), path: '/channels', perm: 'sync.operate' },
-    { label: t('Getting started guide'), path: '/?guide=1' },
-  ].filter((a) => !a.perm || can(a.perm)),
+    { key: 'New product', path: '/products?new=1', perm: 'catalog.write' },
+    { key: 'Import from a file', path: '/import-export', perm: 'catalog.read' },
+    { key: 'Data health and channel readiness', path: '/quality', perm: 'catalog.read' },
+    { key: 'Failed jobs', path: '/jobs?status=failed' },
+    { key: 'Open sync conflicts', path: '/sync/conflicts', perm: 'sync.operate' },
+    { key: 'Orders waiting for review', path: '/orders/review', perm: 'orders.review' },
+    { key: 'Run a sync (Channels)', path: '/channels', perm: 'sync.operate' },
+    { key: 'Getting started guide', path: '/?guide=1' },
+  ]
+    .filter((a) => !a.perm || can(a.perm))
+    .map((a) => ({ ...a, label: t(a.key) })),
 );
 
 const norm = (s: string) => s.toLowerCase().normalize('NFKC');
@@ -57,8 +59,10 @@ const items = computed<Item[]>(() => {
   const out: Item[] = [];
   for (const p of products.value) out.push({ group: t('Products'), label: `${p.code} · ${p.name}`, hint: p.matchedSku, run: go(`/products/${p.id}`) });
   for (const o of orders.value) out.push({ group: t('Orders'), label: o.name, hint: o.customerName ?? '', run: go(`/orders/${o.id}`) });
-  for (const a of actions.value) if (!q || norm(a.label).includes(q)) out.push({ group: t('Actions'), label: a.label, run: go(a.path) });
-  for (const p of props.pages) if (!q || norm(p.label).includes(q)) out.push({ group: t('Go to'), label: p.label, run: go(p.path) });
+  // Actions and pages match in any interface language ("新手引导" finds it in the English interface too).
+  const matches = (label: string, key?: string) => !q || [label, ...(key ? inAllLocales(key) : [])].some((s) => norm(s).includes(q));
+  for (const a of actions.value) if (matches(a.label, a.key)) out.push({ group: t('Actions'), label: a.label, run: go(a.path) });
+  for (const p of props.pages) if (matches(p.label, p.key)) out.push({ group: t('Go to'), label: p.label, run: go(p.path) });
   return out.slice(0, 40);
 });
 

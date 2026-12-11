@@ -209,6 +209,7 @@ onMounted(async () => {
             <el-button link size="small" type="danger" @click="remove(row)">{{ t('Remove') }}</el-button>
           </template>
         </el-table-column>
+        <template #empty><span /></template>
       </el-table>
       <el-empty v-if="!loading && !rows.length" :description="q.below ? t('Nothing to reorder right now.') : t('No reorder points yet. Add one per SKU and warehouse.')" />
       <el-pagination v-if="total > q.pageSize" v-model:current-page="q.page" :page-size="q.pageSize" :total="total" layout="prev, pager, next" style="margin-top: 12px" @current-change="load" />

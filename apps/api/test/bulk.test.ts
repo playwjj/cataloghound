@@ -78,6 +78,18 @@ describe('tags and list filters', () => {
     assert.equal((await root.patch(`/v1/products/${p.a}`, { lockVersion: res.body.lockVersion, tags: ['x'.repeat(65)] })).status, 422);
   });
 
+  it('finds a product by its exact SKU (command palette search)', async () => {
+    const res = await root.post('/v1/products', { code: 'PAL9', name: 'Palette tee' });
+    const id = res.body.id as string;
+    const v = await root.post(`/v1/products/${id}/variants`, { sku: 'ABC-12345-XL', barcode: '4006381333931' });
+    assert.equal(v.status, 201, JSON.stringify(v.body));
+    for (const term of ['ABC-12345-XL', 'abc-12345-xl', 'ABC-12345', '12345']) {
+      const r = await root.get(qs('/v1/products', { q: term, pageSize: 6 }));
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.ok(r.body.data.some((p: any) => p.id === id), `${term}: ${JSON.stringify(r.body.data.map((p: any) => p.code))}`);
+    }
+  });
+
   it('finds products with a SKU without barcode', async () => {
     const list = (await root.get(qs('/v1/products', { missingBarcode: true }))).body;
     assert.deepEqual(list.data.map((r: any) => r.code), ['B-3']);

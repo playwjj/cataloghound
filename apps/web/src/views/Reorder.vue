@@ -37,7 +37,8 @@ const router = useRouter();
 const q = reactive({ q: '', locationId: '', below: true, page: 1, pageSize: 50 });
 const rows = ref<Point[]>([]);
 const total = ref(0);
-const loading = ref(false);
+// true until the first load: no empty state flashes before the data arrives.
+const loading = ref(true);
 const locations = ref<Array<{ id: string; name: string }>>([]);
 const suppliers = ref<Array<{ id: string; name: string }>>([]);
 const selected = ref<Point[]>([]);

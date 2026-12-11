@@ -15,7 +15,8 @@ import { can } from '../session';
  */
 const days = ref(7);
 const data = ref<any[]>([]);
-const loading = ref(false);
+// true until the first load: no empty state flashes before the data arrives.
+const loading = ref(true);
 const busy = ref('');
 
 async function load() {

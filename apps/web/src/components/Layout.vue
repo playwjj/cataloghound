@@ -123,7 +123,8 @@ const active = computed(() => {
 });
 
 async function onCommand(cmd: string) {
-  if (cmd === 'password') pwOpen.value = true;
+  if (cmd === 'guide') router.push('/?guide=1');
+  else if (cmd === 'password') pwOpen.value = true;
   else if (cmd === 'twofactor') tfOpen.value = true;
   else if (cmd === 'sessions') sessionsOpen.value = true;
   else if (cmd === 'logout') {
@@ -187,6 +188,7 @@ watch(locked, (now, before) => {
               >
                 {{ l.label }}
               </el-dropdown-item>
+              <el-dropdown-item divided command="guide">{{ t('Getting started guide') }}</el-dropdown-item>
               <el-dropdown-item divided command="password">{{ t('Change password') }}</el-dropdown-item>
               <el-dropdown-item v-if="showTwoFactorItem" command="twofactor">{{ t('Two-factor sign-in') }}</el-dropdown-item>
               <el-dropdown-item command="sessions">{{ t('Signed-in devices') }}</el-dropdown-item>

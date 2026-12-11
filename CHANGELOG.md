@@ -3,6 +3,15 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 3.2.2
+
+Console polish from hands-on testing.
+
+- Changed: lists (products, bulk changes, reorder alerts, sync health) no longer flash an empty state ("Total 0", the create / import buttons) before their data arrives.
+- Changed: a product search or filter with no results now says so and offers *Clear filters* instead of a bare "No Data".
+- New: the *Getting started* guide can be reopened at any time from the user menu or the command palette (it used to disappear for good once every step was done or it was hidden).
+- Changed: bulk change history opens a batch at once (the items follow) and has a visible *Details* button; the open batch is highlighted.
+
 ## 3.2.1
 
 - Fixed: editing a product's translation through the API with only some fields (for example `{"fr": {"name": "…"}}`) cleared the other fields of that language. Only the fields given now change, as documented; `null` or an empty value still clears a field, and `{"fr": null}` removes the language. The console and file imports were not affected (they always send every field).

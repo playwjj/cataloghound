@@ -19,7 +19,7 @@ curl -fsSLo .env https://github.com/playwjj/cataloghound/releases/latest/downloa
 docker compose up -d
 ```
 
-compose 起两个服务：api（`passport888/cataloghound`，默认 tag `1`，即 1.x 最新版；在 `.env` 设 `CATALOGHOUND_VERSION` 可锁定到具体版本）+ MariaDB（官方镜像），api 等数据库健康检查通过后启动。适合没有现成数据库的商家，这是默认推荐路径。首次启动自动建表并创建 `.env` 里的管理员。
+compose 起两个服务：api（`passport888/cataloghound`，默认 tag `3`，即 3.x 最新版；在 `.env` 设 `CATALOGHOUND_VERSION` 可锁定到具体版本）+ MariaDB（官方镜像），api 等数据库健康检查通过后启动。适合没有现成数据库的商家，这是默认推荐路径。首次启动自动建表并创建 `.env` 里的管理员。
 
 在源码目录里想用本地代码构建镜像：`docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`。
 
@@ -140,7 +140,7 @@ API 令牌不受两步验证影响。错误验证码与错误密码共用登录�
 
 ```bash
 scripts/backup.sh                             # 先备份（见下文「备份、恢复与找回管理员」）
-# 如在 .env 锁定了 CATALOGHOUND_VERSION，改成新版本号；用默认 1 则跟随 1.x
+# 如在 .env 锁定了 CATALOGHOUND_VERSION，改成新版本号；用默认 3 则跟随 3.x
 docker compose pull && docker compose up -d
 docker compose logs api | grep -i migration   # 可看到本次执行了哪些迁移
 ```
@@ -148,6 +148,7 @@ docker compose logs api | grep -i migration   # 可看到本次执行了哪些�
 - 迁移只向前执行，每条只跑一次；已有数据（产品、库存、渠道连接与凭证）保持不变
 - 回退旧版本：换回旧 tag 后用 `scripts/restore.sh` 恢复升级前的备份；旧版本不认识新版本建的表与字段
 - 跨大版本（如 1.x → 2.x）以发布说明为准
+- **旧的 `docker-compose.yml` 默认 tag 是 `1`，只会停在 1.x 最后一个版本**：要升到 v3，重新下载 `docker-compose.yml`（默认 tag 现在是 `3`），或在 `.env` 设 `CATALOGHOUND_VERSION=3`；迁移会从当前版本一路执行到最新
 - 用了 Caddy 的，命令都带上 `-f docker-compose.yml -f docker-compose.caddy.yml`；1.0.x 用默认 tag 的，升级到 1.1 需先重新下载 `docker-compose.yml`（默认 tag 从 `1.0` 改为了 `1`），或在 `.env` 设 `CATALOGHOUND_VERSION=1`
 
 ### 为什么不把数据库打进应用镜像

@@ -262,14 +262,16 @@ export class ProductsCsv {
       seo_title: p.seoTitle,
       seo_description: p.seoDescription,
       status: p.status,
+      options: (p.options as ProductOption[]).map((o) => `${o.name}: ${o.values.join(' / ')}`).join('; ') || null,
     };
     for (const a of p.attributes as Array<{ code: string; value: unknown }>) out[`attr:${a.code}`] = a.value === null || a.value === undefined ? null : JSON.stringify(a.value);
     for (const [locale, tr] of Object.entries(p.translations ?? {}) as unknown as Array<[string, Record<string, string | null>]>) {
       for (const [f, v] of Object.entries(tr)) out[`${f === 'seoTitle' ? 'seo_title' : f === 'seoDescription' ? 'seo_description' : f}@${locale}`] = v;
     }
-    for (const v of p.variants as Array<{ sku: string; title: string; barcode: string | null; weightGrams: number | null; status: string; prices: Array<{ currency: string; amount: string; compareAtAmount: string | null }> }>) {
+    for (const v of p.variants as Array<{ sku: string; title: string; barcode: string | null; weightGrams: number | null; status: string; optionValues: Record<string, string>; prices: Array<{ currency: string; amount: string; compareAtAmount: string | null }> }>) {
       if (v.status !== 'active') continue;
       out[`${v.sku} variant_title`] = v.title;
+      out[`${v.sku} options`] = Object.entries(v.optionValues ?? {}).map(([k, x]) => `${k}=${x}`).join(', ') || null;
       out[`${v.sku} barcode`] = v.barcode;
       out[`${v.sku} weight_grams`] = v.weightGrams === null ? null : String(v.weightGrams);
       for (const pr of v.prices) {
@@ -508,7 +510,7 @@ export class ProductsCsv {
 
     // Group rows by product, remembering CSV line numbers (header is line 1).
     const groups = new Map<string, Array<{ line: number; rec: Record<string, string> }>>();
-    const report: ImportReport = { dryRun, rows: records.length, created: 0, updated: 0, skipped: 0, failed: 0, errors: [], variantsCreated: 0, variantsUpdated: 0 };
+    const report: ImportReport = { dryRun, rows: records.length, created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: [], variantsCreated: 0, variantsUpdated: 0 };
     const fail = (line: number, key: string, message: string, column?: string) => {
       report.failed++;
       if (report.errors.length < MAX_ERRORS) report.errors.push({ row: line, key, message, ...(column && { column }) });
@@ -529,19 +531,19 @@ export class ProductsCsv {
       const lines = rows.map((r) => r.line);
       try {
         const outcome = await this.db.transaction().execute(async (trx) => {
-          // A check of an import session also says what would change (v3.2).
-          const existing = dryRun && outcomes.enabled ? await trx.selectFrom('products').select('id').where('code', '=', code).executeTakeFirst() : undefined;
+          // What changed on an existing product (v3.2): shown by a check, and an
+          // import counts products it left as they were as unchanged, not updated.
+          const existing = await trx.selectFrom('products').select('id').where('code', '=', code).executeTakeFirst();
           const before = existing ? await this.snapshot(trx, existing.id) : null;
           const result = await this.importProduct(trx, ctx, code, rows, { mode, defs, missingAttrs, categories, optionCols, currency });
-          if (dryRun) {
-            const changes = before && !result.created ? diffSnapshots(before, await this.snapshot(trx, result.productId)) : undefined;
-            throw new DryRunRollback(JSON.stringify({ ...result, changes }));
-          }
-          return result;
+          const changes = before && !result.created ? diffSnapshots(before, await this.snapshot(trx, result.productId)) : undefined;
+          if (dryRun) throw new DryRunRollback(JSON.stringify({ ...result, changes }));
+          return { ...result, changes };
         });
         this.count(report, outcome);
         if (outcome.created) createdProducts.push(outcome.productId);
-        for (const l of lines) outcomes.set(l, outcome.created ? 'created' : 'updated');
+        const status = outcome.created ? 'created' : outcome.changes && !outcome.changes.length ? 'unchanged' : 'updated';
+        for (const l of lines) outcomes.set(l, status);
       } catch (e) {
         if (e instanceof DryRunRollback) {
           const o = JSON.parse(e.message);
@@ -584,8 +586,9 @@ export class ProductsCsv {
     return report;
   }
 
-  private count(report: ImportReport, o: { created: boolean; variantsCreated: number; variantsUpdated: number }) {
+  private count(report: ImportReport, o: { created: boolean; variantsCreated: number; variantsUpdated: number; changes?: unknown[] }) {
     if (o.created) report.created++;
+    else if (o.changes && !o.changes.length) report.unchanged = Number(report.unchanged ?? 0) + 1;
     else report.updated++;
     (report.variantsCreated as number) += o.variantsCreated;
     (report.variantsUpdated as number) += o.variantsUpdated;

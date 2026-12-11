@@ -424,7 +424,15 @@ export class ProductSync {
     run.memo ??= {};
     run.memo.storeLocales ??= run.client
       .translations!.locales()
-      .then((ls) => (ls ? ls.filter((l) => !l.primary).map((l) => l.locale) : null))
+      .then(async (ls) => {
+        if (ls) return ls.filter((l) => !l.primary).map((l) => l.locale);
+        await this.warnOnce(
+          run,
+          'locales-denied',
+          `The store did not let CatalogHound read its languages${run.connection.platform === 'shopify' ? ' (the Shopify app lacks the read_locales scope)' : ''}: every content language is tried and the store's answer reported. Add the scope so only the store's languages are sent.`,
+        );
+        return null;
+      })
       .catch(async (e) => {
         await run.ctx.log('warn', `Could not read the store's languages (${e instanceof Error ? e.message : e}); trying every content language`);
         return null;
@@ -503,7 +511,13 @@ export class ProductSync {
     }
     if (problems.length) {
       if (run.stats) run.stats.translationProblems = (run.stats.translationProblems ?? 0) + 1;
-      await run.ctx.log('warn', `${code}: translations not fully sent - ${problems.map((p) => `${p.locale}: ${p.message}`).join('; ')}`);
+      // One line per locale and message (a refused locale fails every field alike).
+      const unique = [...new Set(problems.map((p) => `${p.locale}: ${p.message}`))];
+      const localeRefused = !store && problems.some((p) => /locale/i.test(p.message));
+      const hint = localeRefused
+        ? ` (the store's languages could not be read${run.connection.platform === 'shopify' ? ' - the Shopify app needs the read_locales scope' : ''}; is this language added and published in the store?)`
+        : '';
+      await run.ctx.log('warn', `${code}: translations not fully sent - ${unique.join('; ')}${hint}`);
       // Keep what was written, but not the hash: the next push tries again.
       return { hash: '', sent: { ...(prev?.sent ?? {}), ...sent } };
     }

@@ -41,7 +41,7 @@ services:
       retries: 20
 
   api:
-    image: passport888/cataloghound:${CATALOGHOUND_VERSION:-1}
+    image: passport888/cataloghound:${CATALOGHOUND_VERSION:-3}
     restart: unless-stopped
     depends_on:
       db:
@@ -89,9 +89,10 @@ Upgrade: `docker compose pull && docker compose up -d`; database migrations run 
 ## Tags
 
 - `latest` — the latest stable release
-- `1` — the latest stable 1.x release (what the release compose file uses)
-- `1.0` — the latest stable 1.0.x release
-- `1.0.0` — one specific release
+- `3` — the latest stable 3.x release (what the release compose file uses)
+- `3.2` — the latest stable 3.2.x release
+- `3.2.0` — one specific release
+- `1`, `2` — the last 1.x / 2.x releases (they no longer move)
 
 Pre-releases (for example `1.0.0-beta.1`) are published under their full version tag only and never move `latest`.
 

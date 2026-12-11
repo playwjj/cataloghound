@@ -19,7 +19,7 @@ curl -fsSLo .env https://github.com/playwjj/cataloghound/releases/latest/downloa
 docker compose up -d
 ```
 
-Compose starts two services: api (`passport888/cataloghound`, default tag `1`, i.e. the latest 1.x; set `CATALOGHOUND_VERSION` in `.env` to pin an exact version) and MariaDB (the official image). The api starts once the database passes its health check. This is the recommended default path for merchants without an existing database. On first start it creates the tables automatically and creates the administrator from `.env`.
+Compose starts two services: api (`passport888/cataloghound`, default tag `3`, i.e. the latest 3.x; set `CATALOGHOUND_VERSION` in `.env` to pin an exact version) and MariaDB (the official image). The api starts once the database passes its health check. This is the recommended default path for merchants without an existing database. On first start it creates the tables automatically and creates the administrator from `.env`.
 
 To build the image from local source instead: `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 
@@ -140,7 +140,7 @@ Upgrading means swapping the image tag and restarting; database migrations run a
 
 ```bash
 scripts/backup.sh                             # Back up first (see "Backup, Restore and Recovering the Administrator" above)
-# If CATALOGHOUND_VERSION is pinned in .env, change it to the new version; the default tag 1 follows 1.x
+# If CATALOGHOUND_VERSION is pinned in .env, change it to the new version; the default tag 3 follows 3.x
 docker compose pull && docker compose up -d
 docker compose logs api | grep -i migration   # Shows which migrations this start applied
 ```
@@ -148,6 +148,7 @@ docker compose logs api | grep -i migration   # Shows which migrations this star
 - Migrations only run forwards, each exactly once; existing data (products, inventory, channel connections and credentials) is unchanged
 - To roll back: switch back to the old tag and restore the pre-upgrade backup with `scripts/restore.sh`; the old version does not know the tables and fields the new version created
 - For major-version upgrades (e.g. 1.x → 2.x), follow that version's release notes
+- **An older `docker-compose.yml` defaults to tag `1` and stays on the last 1.x release**: to move to v3, download `docker-compose.yml` again (its default tag is now `3`) or set `CATALOGHOUND_VERSION=3` in `.env`; the migrations run from your version up to the latest
 - With Caddy, pass `-f docker-compose.yml -f docker-compose.caddy.yml` to every command; installations on 1.0.x with the default tag must re-download `docker-compose.yml` before upgrading to 1.1 (the default tag changed from `1.0` to `1`), or set `CATALOGHOUND_VERSION=1` in `.env`
 
 ### Why the Database Is Not Baked into the Application Image

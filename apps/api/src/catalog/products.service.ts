@@ -53,7 +53,7 @@ export interface ProductInput {
   description?: string | null;
   seoTitle?: string | null;
   seoDescription?: string | null;
-  /** locale -> content; a locale given replaces that locale's translation, null removes it (v3.1). */
+  /** locale -> content; per locale only the fields given change (null / empty clears one), null removes the locale (v3.1). */
   translations?: Record<string, TranslationInput | null>;
   /** Library tags (v3.2): replace the product's tags. Not versioned, not sent to stores. */
   tags?: string[];
@@ -260,8 +260,10 @@ export class ProductsService {
   }
 
   /**
-   * Apply translation edits: each locale given replaces that locale's content,
-   * null removes it. Locales must be content languages from the settings.
+   * Apply translation edits: per locale given, only the fields present change
+   * (null or empty clears that field; a field left out keeps its value); a
+   * locale left with no field, or given as null, is removed. Locales must be
+   * content languages from the settings.
    * Returns the audit changes (locale -> before / after), empty when nothing changed.
    */
   private async applyTranslations(trx: Executor, productId: string, input: Record<string, TranslationInput | null>) {
@@ -276,11 +278,11 @@ export class ProductsService {
         if (canon && sameLocale(canon, defaultLocale)) throw invalid(`${canon} is the main content language; edit the product fields instead`);
         throw invalid(`"${raw}" is not one of the content languages (Settings → Content languages)`, { allowed: contentLocales });
       }
-      const next: Translation | null = t
-        ? { name: blank(t.name), description: blank(t.description), seoTitle: blank(t.seoTitle), seoDescription: blank(t.seoDescription) }
-        : null;
-      const empty = !next || Object.values(next).every((v) => v === null);
       const prev = before[locale] ?? null;
+      // Merge: a field that is not in the input keeps its current value.
+      const pick = (k: keyof Translation) => (t && Object.prototype.hasOwnProperty.call(t, k) && t[k] !== undefined ? blank(t[k]) : (prev?.[k] ?? null));
+      const next: Translation | null = t ? { name: pick('name'), description: pick('description'), seoTitle: pick('seoTitle'), seoDescription: pick('seoDescription') } : null;
+      const empty = !next || Object.values(next).every((v) => v === null);
       if (empty) {
         if (!prev) continue;
         await trx.deleteFrom('product_translations').where('product_id', '=', productId).where('locale', '=', locale).execute();

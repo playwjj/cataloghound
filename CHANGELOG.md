@@ -3,6 +3,14 @@
 Each release's section below becomes its GitHub Release notes. Upgrading: see
 [deployment → upgrade](docs/deployment.md#升级); migrations run on start.
 
+## 3.2.1
+
+- Fixed: editing a product's translation through the API with only some fields (for example `{"fr": {"name": "…"}}`) cleared the other fields of that language. Only the fields given now change, as documented; `null` or an empty value still clears a field, and `{"fr": null}` removes the language. The console and file imports were not affected (they always send every field).
+- Fixed: when the Shopify app lacks the `read_locales` scope, the job log now says so once (and that every content language is tried), and a refused language is reported once per product instead of once per field.
+- Fixed: an import now counts existing products it left exactly as they were as *unchanged* (new `unchanged` in the job result) instead of *updated*, so rolling back an import no longer claims that products were changed when they were not.
+- Changed: the default image tag in `docker-compose.yml` and `.env.example` is now `3` (it was still `1`, which stays on the last 1.x release). **Installed with an older `docker-compose.yml` and the default tag?** Download it again or set `CATALOGHOUND_VERSION=3` in `.env`, then `docker compose pull && docker compose up -d`; see [deployment → upgrade](docs/deployment.en.md).
+- Docs: the API reference now says it matches v3.2.x.
+
 ## 3.2.0
 
 Work on many products at once, safely: every bulk change is previewed, recorded and can be undone. Also saved views, a sync health panel, reorder alerts and a console that works on a phone.

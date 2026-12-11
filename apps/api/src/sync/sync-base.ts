@@ -16,6 +16,8 @@ export interface SyncRun {
   settings: SyncSettings;
   client: ChannelClient;
   ctx: JobContext;
+  /** Counters a job collects while it runs (v3.0: conflicts newly opened). */
+  stats?: { newConflicts: number };
 }
 
 /** Per-field values last sent to the channel, plus channel-side pins from conflict resolutions. */

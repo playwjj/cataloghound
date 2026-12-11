@@ -57,6 +57,8 @@ export interface ProductQuery {
   completenessBelow?: number;
   hasUnpublishedChanges?: boolean;
   includeArchived?: boolean;
+  readinessConnectionId?: string;
+  readiness?: string;
 }
 
 export const PRODUCT_STATUSES = ['draft', 'published', 'archived'] as const;
@@ -159,6 +161,13 @@ export class ProductsService {
     if (q.completenessBelow !== undefined) query = query.where('completeness', '<', q.completenessBelow);
     if (q.hasUnpublishedChanges !== undefined) {
       query = query.where('has_unpublished_changes', '=', q.hasUnpublishedChanges ? 1 : 0);
+    }
+    if (q.readiness) {
+      if (!q.readinessConnectionId) throw invalid('readiness needs readinessConnectionId');
+      const statuses = q.readiness === 'not_ready' ? ['warning', 'blocked'] : [q.readiness];
+      query = query.where('id', 'in', (eb) =>
+        eb.selectFrom('product_readiness').select('product_id').where('connection_id', '=', q.readinessConnectionId!).where('status', 'in', statuses),
+      );
     }
     if (q.categoryId) {
       const cat = await this.categories.get(q.categoryId);

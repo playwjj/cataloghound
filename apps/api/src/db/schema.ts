@@ -784,6 +784,52 @@ export interface PurchaseReceiptLinesTable {
   quantity: number;
 }
 
+export interface ReadinessRulesTable {
+  id: string;
+  connection_id: string;
+  /** null = every product; else products in this category and below. */
+  category_id: string | null;
+  check_type: string;
+  params: string;
+  /** block | warn */
+  severity: string;
+  enabled: number;
+  position: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface ProductReadinessTable {
+  product_id: string;
+  connection_id: string;
+  /** ready | warning | blocked */
+  status: string;
+  /** JSON: ReadinessIssue[] */
+  issues: string;
+  evaluated_at: Date;
+}
+
+export interface NotificationsTable {
+  id: Generated<number>;
+  kind: string;
+  /** info | success | warning | error */
+  severity: string;
+  title: string;
+  body: string | null;
+  link: string | null;
+  data: string | null;
+  /** For one user (e.g. the creator of a job); null = everyone holding `permission`. */
+  user_id: string | null;
+  permission: string | null;
+  created_at: Date;
+}
+
+export interface NotificationReadsTable {
+  notification_id: number;
+  user_id: string;
+  read_at: Date;
+}
+
 export interface DB {
   users: UsersTable;
   roles: RolesTable;
@@ -848,4 +894,8 @@ export interface DB {
   purchase_order_lines: PurchaseOrderLinesTable;
   purchase_receipts: PurchaseReceiptsTable;
   purchase_receipt_lines: PurchaseReceiptLinesTable;
+  readiness_rules: ReadinessRulesTable;
+  product_readiness: ProductReadinessTable;
+  notifications: NotificationsTable;
+  notification_reads: NotificationReadsTable;
 }

@@ -55,6 +55,7 @@ import {
   VersionMetaView,
 } from '../common/responses.js';
 import { MAX_UPLOAD_BYTES, MediaService } from './media.service.js';
+import { ReadinessService } from '../quality/readiness.service.js';
 import { ProductsService } from './products.service.js';
 
 @ApiTags('attributes')
@@ -186,13 +187,21 @@ export class CategoriesController {
 @ApiErrorResponses()
 @Controller('products')
 export class ProductsController {
-  constructor(private readonly products: ProductsService) {}
+  constructor(
+    private readonly products: ProductsService,
+    private readonly readiness: ReadinessService,
+  ) {}
 
   @Get()
   @RequirePermissions('catalog.read')
   @ApiOkResponse({ type: PageDto(ProductListItemView, 'ProductPage') })
-  list(@Query() q: ProductListQuery) {
-    return this.products.list(q);
+  async list(@Query() q: ProductListQuery) {
+    if (!q.readiness && !q.withReadiness) return this.products.list(q);
+    await this.readiness.refreshStale();
+    const page = await this.products.list(q);
+    if (!q.withReadiness) return page;
+    const r = await this.readiness.forProducts(page.data.map((p) => p.id));
+    return { ...page, data: page.data.map((p) => ({ ...p, readiness: r.get(p.id) ?? [] })) };
   }
 
   @Post()

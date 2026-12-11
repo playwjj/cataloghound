@@ -9,6 +9,8 @@ import { PermanentJobError } from '../jobs/jobs.types.js';
 import { MetafieldsService } from '../metafields/metafields.module.js';
 import { compareMoney, formatMoney, parseMoney } from '../pricing/money.js';
 import { PricesService } from '../pricing/prices.service.js';
+import { ReadinessService } from '../quality/readiness.service.js';
+import type { ReadinessIssue } from '../quality/readiness.js';
 import { SyncBase, type ProductSyncState, type SyncRun } from './sync-base.js';
 
 const PRODUCT_FIELDS: ComparableField[] = ['title', 'descriptionHtml', 'vendor', 'productType'];
@@ -16,6 +18,13 @@ const VARIANT_FIELDS: ComparableField[] = ['price', 'compareAtPrice', 'barcode']
 const MONEY_FIELDS = new Set<ComparableField>(['price', 'compareAtPrice']);
 
 export type PushOutcome = 'created' | 'updated' | 'linked' | 'skipped' | 'unchanged';
+
+/** The pre-sync check found blocking readiness issues: the product is not sent (v3.0). */
+export class ReadinessBlocked extends Error {
+  constructor(readonly issues: ReadinessIssue[]) {
+    super(`Blocked by readiness rules: ${issues.map((i) => i.message).join('; ')}`);
+  }
+}
 
 /** Field values compare equal when they mean the same thing (money "19.9" == "19.90", null == ""). */
 export function sameValue(field: string, a: unknown, b: unknown): boolean {
@@ -71,6 +80,7 @@ export class ProductSync {
     private readonly mappings: MappingsService,
     private readonly metafields: MetafieldsService,
     private readonly media: MediaService,
+    private readonly readiness: ReadinessService,
   ) {}
 
   private get db() {
@@ -156,7 +166,7 @@ export class ProductSync {
       channel_value: JSON.stringify(c.channel ?? null),
       updated_at: now,
     };
-    await this.db
+    const r = await this.db
       .insertInto('sync_conflicts')
       .values({
         id: newId(),
@@ -174,7 +184,9 @@ export class ProductSync {
         ...values,
       })
       .onDuplicateKeyUpdate(values)
-      .execute();
+      .executeTakeFirst();
+    // MySQL reports 1 for a new row, 2 (or 0) when an open conflict was updated.
+    if (Number(r.numInsertedOrUpdatedRows ?? 0) === 1 && run.stats) run.stats.newConflicts++;
   }
 
   /** Close open conflicts on fields that now agree (someone fixed it on either side). */
@@ -236,6 +248,11 @@ export class ProductSync {
     // Invariant: never-published products never leave the library.
     if (!p.published_version) return 'skipped';
     if (archived && !mapping) return 'skipped';
+    // Pre-sync check (v3.0): blocking readiness issues keep the product off this channel.
+    if (!archived) {
+      const pre = await this.readiness.precheck(run.connection, productId);
+      if (pre.blocking.length) throw new ReadinessBlocked(pre.blocking);
+    }
 
     const { product, versionNo, mediaHash, hasMedia } = await this.desired(run, productId, archived);
     const state: ProductSyncState = (await this.base.getState(c, 'product', productId)) ?? { fields: {}, pins: {} };

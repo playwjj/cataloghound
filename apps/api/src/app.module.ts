@@ -38,6 +38,8 @@ import { CustomersService } from './orders/customers.service.js';
 import { WebhooksModule } from './webhooks/webhooks.module.js';
 import { WebhooksService } from './webhooks/webhooks.service.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
+import { QualityModule } from './quality/quality.module.js';
 
 /** On start: run migrations, seed preset roles, create the first super admin. */
 @Injectable()
@@ -215,6 +217,8 @@ export class SystemController {
     InventoryModule,
     PricingModule,
     JobsModule,
+    NotificationsModule,
+    QualityModule,
     TransferModule,
     ChannelsModule,
     MetafieldsModule,

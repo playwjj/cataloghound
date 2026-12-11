@@ -439,6 +439,7 @@ export class OrdersService {
     financialStatus?: string;
     fulfillmentStatus?: string;
     problems?: boolean;
+    shipmentFailed?: boolean;
     reviewStatus?: string;
     customerId?: string;
     since?: Date;
@@ -453,6 +454,11 @@ export class OrdersService {
     if (q.problems) {
       query = query.where((eb) =>
         eb.or([eb('orders.has_unmatched_lines', '=', 1), eb('orders.inventory_error', 'is not', null)]),
+      );
+    }
+    if (q.shipmentFailed) {
+      query = query.where('orders.id', 'in', (eb) =>
+        eb.selectFrom('order_fulfillments').select('order_id').where('status', '=', 'failed').where('origin', '=', 'library'),
       );
     }
     if (q.q) {

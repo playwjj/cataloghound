@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { InventoryModule } from '../inventory/inventory.module.js';
 import { PricingModule } from '../pricing/pricing.module.js';
+import { QualityModule } from '../quality/quality.module.js';
 import { AttributesService } from './attributes.service.js';
 import {
   AttributesController,
@@ -14,7 +15,7 @@ import { MediaService } from './media.service.js';
 import { ProductsService } from './products.service.js';
 
 @Module({
-  imports: [InventoryModule, PricingModule],
+  imports: [InventoryModule, PricingModule, QualityModule],
   controllers: [
     AttributesController,
     CategoriesController,

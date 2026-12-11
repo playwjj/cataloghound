@@ -21,6 +21,8 @@ import type { Request } from 'express';
 import { can, CurrentActor, type Actor } from '../auth/actor.js';
 import { Public, RequirePermissions } from '../auth/decorators.js';
 import { AuditService } from '../audit/audit.service.js';
+import { QualityModule } from '../quality/quality.module.js';
+import { ReadinessService } from '../quality/readiness.service.js';
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { AdapterRegistry } from '../channels/adapters.js';
 import { ChannelsModule } from '../channels/channels.module.js';
@@ -143,6 +145,7 @@ export class SyncController {
     private readonly conflicts: ConflictsService,
     private readonly audit: AuditService,
     private readonly dispatcher: SyncDispatcher,
+    private readonly readiness: ReadinessService,
   ) {}
 
   private async operate(actor: Actor, id: string, capability?: string) {
@@ -186,6 +189,8 @@ export class SyncController {
       .set({ sync_settings: JSON.stringify(next), updated_at: new Date() })
       .where('id', '=', id)
       .execute();
+    // The price check uses the store currency.
+    if (next.currency !== current.currency) await this.readiness.invalidate(id);
     await this.audit.record(actor, {
       action: 'channel.sync_settings_updated',
       entityType: 'channel_connection',
@@ -613,7 +618,7 @@ export class FulfillmentsController {
 }
 
 @Module({
-  imports: [CatalogModule, ChannelsModule, InventoryModule, PricingModule, MetafieldsModule, OrdersModule, CollectionsModule],
+  imports: [CatalogModule, ChannelsModule, InventoryModule, PricingModule, MetafieldsModule, OrdersModule, CollectionsModule, QualityModule],
   controllers: [SyncController, WebhooksController, FulfillmentsController, CollectionSyncController, ShippingController],
   providers: [SyncBase, ProductSync, SyncJobs, ConflictsService, SyncDispatcher, FulfillmentsService, CollectionSync, ShippingService],
   exports: [SyncDispatcher, SyncBase, FulfillmentsService],
